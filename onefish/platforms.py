@@ -441,9 +441,9 @@ PLATFORM_FIELDS = {
         _t("subtitles", "字幕文件", 0, "SRT/ASS，发布后在字幕管理上传",
            "字幕文件路径"),
         _tog("audience_subtitles", "允许观众投稿字幕", ""),
-        _sel("declaration", "创作声明", _DECL_OPTIONS),
+        _sel("declaration", "创作声明", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.ai_generated", "创作声明 · 含 AI 生成内容",
-             "含 AI 生成时开启"),
+             "可选，开启后标注含 AI 生成内容；不开启不标注"),
         _schedule(),
     ],
     "douyin": [
@@ -454,9 +454,9 @@ PLATFORM_FIELDS = {
                "横、竖各一张"),
         _t("collection", "合集", 0, "", "合集名称"),
         _t("location", "位置", 0, "", "位置"),
-        _sel("declaration", "自主声明", _DECL_OPTIONS),
+        _sel("declaration", "自主声明", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.ai_generated", "自主声明 · 含 AI 生成内容",
-             "含 AI 生成时开启"),
+             "可选，开启后标注含 AI 生成内容；不开启不标注"),
         _sel("save_permission", "保存权限",
              [("", "保留平台默认"), "允许保存", "不允许保存"],
              ""),
@@ -470,7 +470,7 @@ PLATFORM_FIELDS = {
         _t("collection", "合集", 0, "", "合集名称"),
         _t("location", "位置", 0, "", "位置"),
         _chips("mentions", "@用户", 0, "用户名，不带 @，回车添加"),
-        _sel("declaration", "内容类型声明", _DECL_OPTIONS),
+        _sel("declaration", "内容类型声明", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.original", "原创声明", ""),
         _cover(("3x4",), "封面 3:4"),
         _schedule(),
@@ -484,7 +484,7 @@ PLATFORM_FIELDS = {
         _t("location", "位置", 0, "", "位置"),
         _t("linked_article", "关联公众号文章", 0,
            "粘贴已发布文章链接", "文章链接"),
-        _sel("declaration", "视频标注", _DECL_OPTIONS),
+        _sel("declaration", "视频标注", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.original", "原创声明", ""),
         _schedule(),
     ],
@@ -494,7 +494,7 @@ PLATFORM_FIELDS = {
         _cover(("3x4",), "封面 3:4"),
         _t("collection", "合集", 0, "", "合集名称"),
         _t("location", "位置", 0, "", "位置"),
-        _sel("declaration", "作者声明", _DECL_OPTIONS),
+        _sel("declaration", "作者声明", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.original", "原创声明", ""),
         _schedule(),
     ],
@@ -507,7 +507,7 @@ PLATFORM_FIELDS = {
         _t("collection", "合集", 0, "", "合集名称"),
         _t("location", "位置", 0, "", "位置"),
         _chips("poll_options", "投票选项", 8, "最多 8 个，至少 2 个，回车添加"),
-        _sel("declaration", "内容声明", _DECL_OPTIONS),
+        _sel("declaration", "内容声明", _DECL_OPTIONS, "可选，不选保留平台默认"),
         _tog("declarations.original", "原创声明", ""),
         _schedule(),
     ],
@@ -519,7 +519,7 @@ PLATFORM_FIELDS = {
         _t("domain", "领域", 0, "", "领域"),
         _sel("originality", "原创/转载",
              [("", "保留平台默认"), "原创", "转载"]),
-        _sel("declaration", "视频标注", _DECL_OPTIONS),
+        _sel("declaration", "视频标注", _DECL_OPTIONS, "可选，不选保留平台默认"),
     ],
     "xigua": [
         _t("title", "标题", 30, "≤30 字", "标题"),
@@ -861,9 +861,10 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
         return "skip", f"未设置，保留平台推荐"
 
     if kind == "decl_ai":
+        # AI 披露为可选项：未设置不阻塞、不提醒，保留平台默认
         if decl.get("ai_generated"):
             return "done", "已标注 AI 生成"
-        return "done", "无需标注" if p.id == "bilibili" else "无需添加"
+        return "skip", "未设置（可选），保留平台默认"
 
     if kind == "decl_original":
         if decl.get("original"):

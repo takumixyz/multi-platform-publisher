@@ -443,7 +443,7 @@ async def _do_step(page, platform, step, episode, meta):
     if kind == "decl_ai":
         decl = meta.get("declarations") or {}
         if not decl.get("ai_generated"):
-            return True, "无需标注"
+            return True, "未设置 AI 声明（可选），保留平台默认"
         if await _click_text(page, ["AI 生成", "人工智能生成", "含 AI", "AI-generated"]):
             return True, "已标注 AI 生成"
         return False, "没找到 AI 生成声明选项，请手动标注"

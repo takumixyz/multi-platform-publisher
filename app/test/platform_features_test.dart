@@ -19,6 +19,24 @@ StepResult stepOf(String pid, Meta meta, String key) {
 
 void main() {
   group('platform fields', () {
+    test('AI disclosure unset is optional and never blocks', () {
+      final meta = emptyMeta()
+        ..['title'] = 'Title'
+        ..['description'] = 'Body';
+      for (final pid in platformById.keys) {
+        final result = derivePlatformResult(
+          pid,
+          buildDemoEpisodes().first,
+          meta,
+        );
+        for (final s in result.steps) {
+          if (['decl_ai', 'declaration', 'ai_label'].contains(s.step.key)) {
+            expect(s.status, 'skip', reason: '$pid ${s.step.key}');
+          }
+        }
+      }
+    });
+
     test('every platform has its new fields', () {
       const expected = <String, List<String>>{
         'douyin': ['collection', 'location', 'declaration'],

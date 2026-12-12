@@ -54,7 +54,8 @@ class TestDerivation(unittest.TestCase):
         self.assertEqual(steps["schedule"]["status"], "skip")      # 没设定时
         self.assertIn("未设定时", steps["schedule"]["note"])
         self.assertEqual(steps["cover"]["status"], "done")
-        self.assertEqual(steps["decl_ai"]["note"], "无需标注")
+        self.assertEqual(steps["decl_ai"]["status"], "skip")  # AI 披露可选，未设置不阻塞
+        self.assertIn("可选", steps["decl_ai"]["note"])
 
     def test_ep1_all_thirteen_platforms(self):
         ep = self.episodes["第01期-洱海骑行"]
@@ -326,6 +327,18 @@ class TestPollAndThread(unittest.TestCase):
         meta["thread"] = True
         self.assertEqual(self.derive("x", "thread", meta)[0], "done")
         self.assertEqual(self.derive("x", "body", meta)[0], "done")
+
+    def test_ai_disclosure_unset_never_blocks(self):
+        # AI/内容声明为可选项：全部未设置时，相关步骤只能 skip，不能 fail，
+        # 平台状态也不受影响（使用者自己决定要不要勾选）。
+        meta = empty_meta()
+        meta["title"] = "标题"
+        meta["description"] = "简介"
+        for pid in PLATFORMS:
+            result = derive_platform_result(pid, {"video": None}, meta)
+            for step in result["steps"]:
+                if step["key"] in ("decl_ai", "declaration", "ai_label"):
+                    self.assertEqual(step["status"], "skip", (pid, step))
 
     def test_stepdef_defaults(self):
         step = StepDef("k", "标签", "opt_chips")

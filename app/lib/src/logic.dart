@@ -508,7 +508,8 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           : ('skip', loc.t('note.keepRecommended'));
     case 'decl_ai':
       if (asBool(decl['ai_generated'])) return ('done', loc.t('note.aiLabeled'));
-      return ('done', loc.t(p.id == 'bilibili' ? 'note.noLabelNeeded' : 'note.noAddNeeded'));
+      // AI disclosure is optional: unset never blocks readiness.
+      return ('skip', loc.t('note.keepDefault'));
     case 'decl_original':
       return asBool(decl['original'])
           ? ('done', loc.t('note.originalDeclared'))

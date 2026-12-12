@@ -697,7 +697,7 @@ final Map<String, List<FieldDef>> platformFields = {
       ('自己的品牌', 'opt.自己的品牌'),
       ('付费合作', 'opt.付费合作'),
     ], 'help.branded'),
-    _tog('ai_label', 'field.aiLabel'),
+    _tog('ai_label', 'field.aiLabel', 'help.aiDecl'),
     _sel('privacy', 'field.privacy', [
       ('', 'opt.keepDefault'),
       ('公开', 'opt.公开'),
@@ -728,7 +728,7 @@ final Map<String, List<FieldDef>> platformFields = {
     _chips('collab', 'field.collab', 3, 'help.collab'),
     _location(),
     _chips('mentions', 'field.mentions', 20),
-    _tog('ai_label', 'field.aiLabel'),
+    _tog('ai_label', 'field.aiLabel', 'help.aiDecl'),
     _cover(['3x4']),
   ],
   'facebook': [

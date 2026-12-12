@@ -116,7 +116,7 @@ playwright install chromium
 | Instagram | instagram | instagram.com | 3:4 | 说明 ≤2200 |
 | Facebook | facebook | business.facebook.com | 3:4 | — |
 
-各平台专属字段（标题/简介/封面之外）：合集/播放列表与位置（抖音、小红书、视频号、B站、快手、微博、西瓜、YouTube、TikTok、Facebook）、国内六类内容声明标签、B站话题/转载来源/字幕文件、视频号关联公众号文章、微博超话与投票、知乎领域与原创/转载、西瓜同步抖音、YouTube 类别/面向儿童/许可/字幕/章节校验、TikTok 评论/合拍/拼接开关与商业内容披露、X 长文拆串/替代文本/投票、Instagram 合作者邀请/@提及、Facebook 字幕与交叉发布。均为可选，按平台存入 `publish.json`，并按现行上限校验。调研记录见 `docs/platform-research-2026-12.md`。
+各平台专属字段（标题/简介/封面之外）：合集/播放列表与位置（抖音、小红书、视频号、B站、快手、微博、西瓜、YouTube、TikTok、Facebook）、国内六类内容声明标签、B站话题/转载来源/字幕文件、视频号关联公众号文章、微博超话与投票、知乎领域与原创/转载、西瓜同步抖音、YouTube 类别/面向儿童/许可/字幕/章节校验、TikTok 评论/合拍/拼接开关与商业内容披露、X 长文拆串/替代文本/投票、Instagram 合作者邀请/@提及、Facebook 字幕与交叉发布。均为可选，按平台存入 `publish.json`，并按现行上限校验。AI/内容声明类字段均为可选项，默认不选；不主动选择则不做任何声明。调研记录见 `docs/platform-research-2026-12.md`。
 
 ## 限制
 
