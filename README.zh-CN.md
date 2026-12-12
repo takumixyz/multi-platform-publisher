@@ -138,6 +138,4 @@ tests/      测试
 
 平台图标来自 [Simple Icons](https://simpleicons.org)（CC0），商标归各权利人所有。西瓜视频图标为手绘。
 
-灵感来自 @jinchenma_ai 的帖子与麦当的发布助手，本项目为独立实现。
-
 MIT License
