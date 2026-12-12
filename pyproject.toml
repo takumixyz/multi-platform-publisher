@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onefish-publisher"
+version = "0.1.0"
+description = "多平台视频发布填写工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+real-fill = ["playwright>=1.40"]
+
+[tool.setuptools]
+packages = ["onefish"]

@@ -1,0 +1,142 @@
+# 多平台发布助手
+
+把本地文件夹里的视频、封面和文案填入 13 个平台的上传表单。不点击发布，发布由用户在各平台页面确认。
+
+![多平台发布助手](docs/images/main.png)
+
+界面语言默认英语，可在设置中切换：English / 简体中文 / 繁體中文 / 日本語 / 한국어 / Español。
+
+两个版本共用同一套文件夹约定：
+
+- `app/`：Flutter 桌面版（Windows / macOS）。扫描、编辑、检查；填写为打开上传页并复制文案。
+- Python 版：本地 Web 界面。装 Playwright 后可自动填写上传页。
+
+## 下载
+
+打包发行版在 GitHub Releases 页面：
+
+- Windows：`Multi-Platform-Publisher-<版本>-windows-setup.exe`（安装包）或 `-windows-portable.zip`（解压即用）。安装包未签名，SmartScreen 首次可能警告，选「更多信息」→「仍要运行」。
+- macOS：`Multi-Platform-Publisher-<版本>-macos.dmg`，打开后把应用拖到「应用程序」（另有 `.zip`）。应用为 ad-hoc 签名、未公证；首次打开请右键应用 →「打开」。
+
+首次启动有配置引导：语言、根目录、默认平台、登录检查。选择未确认登录的平台时会提醒并提供检查入口；登录状态保存在本地，7 天后重新检查。
+
+发行版由 `.github/workflows/release.yml` 在 `v*` 标签时构建（Windows 安装包用 Inno Setup，macOS DMG 用 `packaging/macos/make-dmg.sh`）。
+
+## 从源码运行
+
+### Flutter 版
+
+需要 Flutter SDK（stable）。
+
+```bash
+cd app
+flutter pub get
+flutter run -d windows    # 或 macos
+flutter build windows --release
+flutter build macos --release
+```
+
+仓库带 GitHub Actions（`.github/workflows/build.yml`），构建 Windows 与 macOS 产物。
+
+### Python 版
+
+需要 Python 3.10+。Windows 双击 `启动-Windows.bat`，macOS 双击 `启动-macOS.command`，浏览器打开 <http://127.0.0.1:8765>。
+
+```bash
+python -m onefish serve            # --no-open 不自动开浏览器，--port 换端口
+python -m onefish check <一期目录>  # 检查一期，JSON 输出
+python -m unittest discover -s tests
+```
+
+自动填写需要 Playwright：
+
+```bash
+pip install -r requirements-optional.txt
+playwright install chromium
+```
+
+首次打开先选择成品根目录（会记住，下次自动扫描）。点「填写」后在打开的浏览器里登录各平台。
+
+## 文件夹约定
+
+根目录下每个子文件夹为一期：
+
+```
+成品/
+  第01期-洱海骑行/
+    正片.mp4            # .mp4/.mov/.mkv/.webm，多个时取最大的
+    封面-4x3.jpg        # 也认 cover-4x3.jpg
+    封面-3x4.jpg
+    封面-16x9.jpg
+    publish.json        # 或 发布素材.md
+    links.json          # 发布链接，工具写入
+```
+
+`publish.json`：
+
+```json
+{
+  "title": "周末去大理：沿洱海骑行 40 公里",
+  "short_title": "洱海骑行40公里",
+  "description": "从才村码头出发，沿生态廊道骑到喜洲。",
+  "tags": ["旅行", "大理", "洱海"],
+  "schedule": "2026-12-13T20:00:00+08:00",
+  "declarations": {"ai_generated": false, "original": true},
+  "category": "生活",
+  "type": "自制",
+  "save_permission": "允许保存",
+  "chapters": "智能生成",
+  "privacy": "公开",
+  "platforms": {
+    "xiaohongshu": {"title": "洱海骑行40公里"}
+  }
+}
+```
+
+- `schedule` 不写为不定时。`category` 不写为平台推荐。`short_title` 为视频号短标题（6–16 字）。`x_char_limit` 为 X 正文上限，默认 280。
+- `platforms.<id>` 覆盖该平台的任意字段。界面里保存的修改也写到这里。
+- 也可以用 `发布素材.md`，格式见 `examples/sample-episode/`（格式参考）。
+
+## 平台
+
+| 平台 | id | 上传入口 | 封面 | 字数 |
+|---|---|---|---|---|
+| 抖音 | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | 标题 ≤55 |
+| 小红书 | xiaohongshu | creator.xiaohongshu.com/publish/publish | 3:4 | 标题 ≤20 |
+| 视频号 | shipinhao | channels.weixin.qq.com/platform/post/create | 3:4 | 短标题 ≤16 |
+| B站 | bilibili | member.bilibili.com/platform/upload/video/frame | 4:3 | 标题 ≤80 |
+| 快手 | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | 标题 ≤50 |
+| 微博 | weibo | studio.weibo.com | 16:9 | 正文 ≤2000 |
+| 知乎 | zhihu | zhihu.com/creator | 16:9 | 标题 ≤50 |
+| 西瓜视频 | xigua | studio.ixigua.com | 16:9 | 标题 ≤30 |
+| YouTube | youtube | studio.youtube.com | 16:9 | 标题 ≤100 |
+| TikTok | tiktok | tiktok.com/tiktokstudio/upload | 3:4 | 文案 ≤2200 |
+| X | x | x.com/compose/post | — | 正文 ≤280 |
+| Instagram | instagram | instagram.com | 3:4 | 说明 ≤2200 |
+| Facebook | facebook | business.facebook.com | 3:4 | — |
+
+## 限制
+
+自动化填写/上传可能违反部分平台的使用条款，请自行评估风险；账号与内容后果由使用者自行承担。
+
+- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.onefish/snapshots/`）；按快照改 `onefish/platforms.py` 的 `selectors`。
+- 微博、知乎、西瓜、Instagram、Facebook 的上传入口需首次使用时校准。
+- Flutter 版不做浏览器自动化：打开上传页后粘贴复制的文案。自动填写用 Python 版。
+- 登录在浏览器中完成。工具不保存密码与 Cookie；登录态在本地浏览器 profile（`~/.onefish/browser-profile/`）。
+- 本地运行，界面只绑 `127.0.0.1`。
+
+## 目录
+
+```
+app/        Flutter 桌面版
+onefish/    Python 核心（扫描、解析、校验、填写）
+web/        Python 版界面
+examples/   格式参考
+tests/      测试
+```
+
+平台图标来自 [Simple Icons](https://simpleicons.org)（CC0），商标归各权利人所有。西瓜视频图标为手绘。
+
+灵感来自 @jinchenma_ai 的帖子与麦当的发布助手，本项目为独立实现。
+
+MIT License

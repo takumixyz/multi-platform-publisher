@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多平台发布助手</title>
+<script>
+  /* 主题：默认跟随系统；用户手动选过则记住（localStorage） */
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("onefish-theme"); } catch (e) {}
+    document.documentElement.dataset.theme =
+      (saved === "light" || saved === "dark" || saved === "system") ? saved : "system";
+  })();
+</script>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23007aff'/%3E%3Cpath d='M8 16c3-4.5 7-7 11-7 2.6 0 5 1 5 1s-1.6 3.4-1.6 6S24 22 24 22s-2.4 1-5 1c-4 0-8-2.5-11-7z' fill='white'/%3E%3Ccircle cx='13' cy='14.5' r='1.4' fill='%23007aff'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="20" height="20"><path d="M4 16c3.6-5.4 8.4-8.4 13.2-8.4C20.4 7.6 23.2 8.8 23.2 8.8S21.3 12.9 21.3 16s1.9 7.2 1.9 7.2S20.4 24.4 17.2 24.4C12.4 24.4 7.6 21.4 4 16z" fill="currentColor"/><circle cx="11" cy="14.2" r="1.7" fill="var(--accent)"/><path d="M23.2 8.8 28 5.6v20.8l-4.8-3.2z" fill="currentColor" opacity=".65"/></svg>
+    </span>
+    <div class="brand-text">
+      <div class="brand-name">多平台发布助手</div>
+          </div>
+  </div>
+  <div class="topbar-right">
+    <span class="pill pill-muted" id="pw-pill">Playwright 检测中…</span>
+    <button class="icon-btn" id="btn-settings" title="设置" aria-label="打开设置">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01A1.7 1.7 0 0 0 10 2.99V3a2 2 1 1 1 4 0v.09c0 .68.4 1.3 1 1.55.61.26 1.32.13 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01c.26.6.87 1 1.55 1H21a2 2 0 1 1 0 4h-.09c-.68 0-1.3.4-1.51 1z"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ================= 三栏工作台 ================= -->
+<div class="shell">
+
+  <!-- ===== 左栏：成品根目录 + 各期 + 历史 ===== -->
+  <aside class="sidebar">
+    <section class="side-block">
+      <div class="side-head">
+        <h2>根目录</h2>
+        <div class="btns">
+          <button class="btn ghost small" id="btn-refresh" title="重新扫描根目录">刷新</button>
+          <button class="btn ghost small" id="btn-choose">选择…</button>
+        </div>
+      </div>
+      <div class="root-name" id="root-name">（未设置）</div>
+      <div class="root-path" id="root-path">未设置</div>
+      <div id="root-editor" class="root-editor hidden">
+        <input id="root-input" type="text" spellcheck="false"
+               placeholder="C:\Users\你\成品  或  /Users/你/成品">
+        <p class="hint">Windows 例：<code>C:\Users\you\Videos\成品</code><br>
+                      macOS 例：<code>/Users/you/Movies/成品</code></p>
+        <div class="btns">
+          <button class="btn primary small" id="btn-root-save">确定</button>
+          <button class="linklike" id="btn-sample">载入示例</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="side-block episodes-block">
+      <div class="side-head">
+        <h2>各期</h2>
+        
+      </div>
+      <div id="episode-list" class="episode-list">
+        <p class="hint">暂无内容</p>
+      </div>
+    </section>
+
+    <section class="side-block history-block hidden" id="history-block">
+      <div class="side-head">
+        <h2>历史记录</h2>
+        <button class="btn ghost small" id="btn-history">刷新</button>
+      </div>
+      <div id="history-list" class="history-list"><p class="hint">暂无记录</p></div>
+    </section>
+
+    <footer class="side-foot">
+      <button class="linklike" id="btn-history-toggle">历史记录</button>
+    </footer>
+  </aside>
+
+  <!-- ===== 中栏：当前期 + 平台列表 + 操作条 ===== -->
+  <section class="midcol">
+    <div class="mid-scroll">
+      <div class="mid-head">
+        <div class="min0">
+                    <h1 class="cur-name" id="cur-name">未选择</h1>
+          <div class="cur-path" id="cur-path"></div>
+        </div>
+        <button class="btn outline small" id="btn-validate">文件检查</button>
+      </div>
+      <div id="assets-strip" class="assets-strip"></div>
+
+      <div class="section-head">
+        <h2>平台</h2>
+        <span class="selected-count" id="selected-count"></span>
+        <span class="spacer"></span>
+        <button class="linklike" id="btn-select-all">全选</button>
+        <span class="sep">·</span>
+        <button class="linklike" id="btn-select-none">清空</button>
+      </div>
+            <div id="platform-groups"></div>
+    </div>
+
+    <div class="mid-footer">
+      <div class="options-row">
+        <div class="segmented" id="seg-parallel" role="group" aria-label="填写方式">
+          <button type="button" data-value="parallel" class="active">并行</button>
+          <button type="button" data-value="serial">串行</button>
+        </div>
+        <label class="switch-wrap" title="日志">
+          <span class="option-label">日志</span>
+          <span class="switch"><input type="checkbox" id="opt-debug" checked><span class="track"></span></span>
+        </label>
+      </div>
+      <div class="schedule-note" id="schedule-note">未设定时</div>
+      <p class="hint" id="playwright-note"></p>
+      <div class="actions">
+        <button class="btn primary big" id="btn-fill">填写</button>
+        <button class="btn outline" id="btn-login">登录状态</button>
+        <button class="btn outline" id="btn-links">发布链接</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 右栏：选中平台的详情表单（常驻） ===== -->
+  <section class="rightcol" id="detail-panel" aria-label="平台详情">
+    <div id="detail-content">
+      <div class="detail-empty">
+        <p>未选择平台</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 覆盖面板：填写进度 / 发布链接 / 文件检查 / 日志 ===== -->
+  <section class="sheet hidden" id="sheet" aria-label="结果面板">
+    <div class="sheet-head">
+      <button class="btn outline small" id="btn-sheet-back">← 返回</button>
+      <h2 class="sheet-title" id="sheet-title">填写</h2>
+      <span class="spacer"></span>
+      <span class="pill pill-muted hidden" id="progress-state"></span>
+    </div>
+    <div class="sheet-body">
+      <section id="progress-section" class="hidden">
+        <h2 class="progress-title" id="progress-title"></h2>
+        <div id="progress-cards" class="progress-grid"></div>
+      </section>
+
+      <section class="card hidden" id="links-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">发布链接</h2>
+            <p class="hint">保存到 <code>links.json</code></p>
+          </div>
+          <button class="btn primary" id="btn-links-save">保存</button>
+        </div>
+        <div id="links-form" class="links-grid"></div>
+        <div id="links-saved" class="links-saved"></div>
+      </section>
+
+      <section class="card hidden" id="validate-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">文件检查</h2>
+            <p class="hint">文件、封面、标题与定时</p>
+          </div>
+        </div>
+        <div id="validate-result"></div>
+      </section>
+
+      <section class="card hidden" id="log-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">日志</h2>
+            <p class="hint" id="log-summary"></p>
+          </div>
+          <div class="btns">
+            <button class="btn ghost small" id="btn-toggle-log">展开</button>
+            <button class="btn outline small" id="btn-copy-log">复制日志</button>
+          </div>
+        </div>
+        <pre id="log-body" class="log-body hidden"></pre>
+      </section>
+    </div>
+  </section>
+</div>
+
+<!-- 设置 -->
+<div id="settings-backdrop" class="drawer-backdrop hidden"></div>
+<div id="settings-modal" class="settings-modal hidden" role="dialog" aria-label="设置">
+  <div class="settings-head">
+    <h2>设置</h2>
+    <button class="drawer-close" id="settings-close" aria-label="关闭设置">×</button>
+  </div>
+  <div class="settings-body">
+    <section class="settings-section">
+      <h3>外观</h3>
+            <div class="theme-cards" id="theme-cards">
+        <button type="button" class="theme-card" data-theme-value="system">
+          <span class="theme-preview preview-system"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
+          <span class="theme-card-name">跟随系统</span>
+          <span class="theme-card-note">系统</span>
+        </button>
+        <button type="button" class="theme-card" data-theme-value="light">
+          <span class="theme-preview preview-light"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
+          <span class="theme-card-name">浅色</span>
+          <span class="theme-card-note">浅色</span>
+        </button>
+        <button type="button" class="theme-card" data-theme-value="dark">
+          <span class="theme-preview preview-dark"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
+          <span class="theme-card-name">深色</span>
+          <span class="theme-card-note">深色</span>
+        </button>
+      </div>
+      <div class="settings-group" style="margin-top:12px">
+        <div class="settings-row">
+          <div>
+            <div class="settings-label">玻璃透明度</div>
+            <div class="settings-sub"><span id="glass-value">标准</span></div>
+          </div>
+          <input type="range" class="glass-slider" id="set-glass" min="45" max="130" step="1" value="100"
+                 aria-label="玻璃透明度">
+        </div>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h3>填写</h3>
+            <div class="settings-group">
+      <div class="settings-row">
+        <span class="settings-label">填写方式</span>
+        <div class="segmented" id="set-parallel">
+          <button type="button" data-value="parallel">并行</button>
+          <button type="button" data-value="serial">串行</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-label">日志</span>
+        <span class="switch"><input type="checkbox" id="set-debug"><span class="track"></span></span>
+      </div>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h3>关于</h3>
+      <p class="settings-note">多平台发布助手<br>填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与 Cookie。</p>
+    </section>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

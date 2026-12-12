@@ -1,0 +1,5 @@
+# 核心零依赖（Python 3.10+ 标准库）。
+# 只有自动填写需要 Playwright：
+#   pip install -r requirements-optional.txt
+#   playwright install chromium
+playwright>=1.40

@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.venv/
+.onefish/
+browser-profile/
+snapshots/
+# 生成的媒体不入库
+examples/sample-episode/*.mp4
+examples/sample-episode/*.jpg
+examples/sample-episode/links.json
+onefish-sample/
+ref/
+# Generated raster icons (packaging/generate_icons.py)
+app/assets/logo-1024.png
+app/macos/Runner/Assets.xcassets/AppIcon.appiconset/*.png
+app/windows/runner/resources/app_icon.ico
+app/web/favicon.png
+app/web/icons/*.png
+.idea/
+*.iml
+**/ephemeral/
