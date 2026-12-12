@@ -654,12 +654,29 @@ class IoBridge implements FsBridge {
   /// Canonical form for same/nested checks: absolute, symlinks
   /// resolved when the path exists, no trailing separator.
   String _canonical(String path) {
-    var p = _expandHome(path);
-    try {
-      p = Directory(p).resolveSymbolicLinksSync();
-    } catch (_) {
-      p = Directory(p).absolute.path;
+    var p = Directory(
+      _expandHome(path).replaceAll('/', Platform.pathSeparator),
+    ).absolute.path;
+    // Resolve symlinks on the longest existing ancestor, then
+    // re-append the remainder: a not-yet-existing nested target
+    // (e.g. <from>/sub) must canonicalize under the resolved
+    // <from> (/var -> /private/var on macOS), or the nested
+    // prefix check below misses it.
+    final sep = Platform.pathSeparator;
+    var rest = <String>[];
+    var cur = p;
+    while (true) {
+      try {
+        cur = Directory(cur).resolveSymbolicLinksSync();
+        break;
+      } catch (_) {
+        final i = cur.lastIndexOf(sep);
+        if (i <= 0) break;
+        rest.insert(0, cur.substring(i + 1));
+        cur = cur.substring(0, i);
+      }
     }
+    p = rest.isEmpty ? cur : [cur, ...rest].join(sep);
     while (p.length > 1 && (p.endsWith('/') || p.endsWith('\\'))) {
       p = p.substring(0, p.length - 1);
     }

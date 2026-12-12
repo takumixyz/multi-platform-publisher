@@ -232,12 +232,12 @@ void main() {
     });
 
     test('same or nested folders are rejected', () async {
-      expect(
-        () => IoBridge().migrateWorkspace(from.path, from.path),
+      await expectLater(
+        IoBridge().migrateWorkspace(from.path, from.path),
         throwsA('err.workspaceSame'),
       );
-      expect(
-        () => IoBridge().migrateWorkspace(from.path, '${from.path}/sub'),
+      await expectLater(
+        IoBridge().migrateWorkspace(from.path, '${from.path}/sub'),
         throwsA('err.workspaceNested'),
       );
     });
