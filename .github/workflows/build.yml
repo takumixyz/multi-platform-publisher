@@ -22,6 +22,10 @@ jobs:
         run: |
           pip install resvg-py pillow
           python ../packaging/generate_icons.py
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
