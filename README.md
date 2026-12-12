@@ -139,6 +139,4 @@ tests/      Tests
 
 Platform icons from [Simple Icons](https://simpleicons.org) (CC0); trademarks belong to their owners. The Xigua Video icon is hand-drawn.
 
-Inspired by @jinchenma_ai's post and Maidang's publishing assistant; this is an independent implementation.
-
 MIT License
