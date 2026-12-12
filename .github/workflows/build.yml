@@ -36,7 +36,7 @@ jobs:
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
         with:
-          name: onefish-publisher-windows
+          name: multi-platform-publisher-windows
           path: app/build/windows/x64/runner/Release/
 
   macos:
@@ -64,8 +64,8 @@ jobs:
       - name: Zip .app
         run: |
           cd build/macos/Build/Products/Release
-          ditto -c -k --keepParent onefish_publisher.app onefish-publisher-macos.zip
+          ditto -c -k --keepParent multi_platform_publisher.app multi-platform-publisher-macos.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: onefish-publisher-macos
-          path: app/build/macos/Build/Products/Release/onefish-publisher-macos.zip
+          name: multi-platform-publisher-macos
+          path: app/build/macos/Build/Products/Release/multi-platform-publisher-macos.zip
