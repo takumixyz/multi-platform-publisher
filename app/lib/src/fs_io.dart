@@ -90,7 +90,7 @@ class IoBridge implements FsBridge {
       name: isRoot
           ? ((meta['title'] as String).isNotEmpty
                 ? meta['title'] as String
-                : '${root.uri.pathSegments.where((s) => s.isNotEmpty).last}')
+                : root.uri.pathSegments.where((s) => s.isNotEmpty).last)
           : d.uri.pathSegments.where((s) => s.isNotEmpty).last,
       path: d.path,
       isRoot: isRoot,
