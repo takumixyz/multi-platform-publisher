@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-12
+
+- Platform icons fixed: all 13 marks stay visible in light and dark
+  mode (adaptive tiles, contrast-checked), and the Xigua Video icon is
+  now the official IconPark brand glyph instead of a hand-drawn
+  placeholder.
+- Interface reworked against Apple HIG / Liquid Glass guidance:
+  neutral semantic palette, no glass-on-glass, single-accent
+  selection, native type scale and control sizes. Corner radii are
+  unified under one token system with the floating-card layout
+  (left/right floating cards, flat middle column, floating glass
+  action bar), guarded by a test against stray radius literals.
+- Animation overhaul: shared motion tokens, directional transitions
+  on episode/platform switch, dialog/toast/theme/language fades,
+  hover/press/selection micro-animations, keyboard focus polish;
+  reduced-motion is respected.
+- Residual mixed-language labels cleaned up; English UI contains no
+  Chinese text, and the Python web UI is now English/Chinese bilingual
+  with English default.
 
 - Settings gains Diagnostics mode and Developer mode (both off by
   default, persisted, all six languages). Diagnostics: verbose log

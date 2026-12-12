@@ -3,4 +3,4 @@
 Fills each platform's upload form; never clicks publish.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"

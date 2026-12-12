@@ -12,7 +12,7 @@ import 'theme.dart' show Motion;
 enum ThemeChoice { system, light, dark }
 
 /// App version, kept in sync with pubspec.yaml `version:`.
-const appVersion = '1.1.0';
+const appVersion = '1.2.0';
 
 class HistoryEntry {
   final DateTime at;
