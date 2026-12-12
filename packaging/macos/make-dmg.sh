@@ -6,7 +6,7 @@
 # (right-click the app -> Open).
 set -euo pipefail
 
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.1.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_SRC="$ROOT/app/build/macos/Build/Products/Release/onefish_publisher.app"
 DIST="$ROOT/dist"
