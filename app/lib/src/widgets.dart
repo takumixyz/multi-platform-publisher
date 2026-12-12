@@ -466,7 +466,7 @@ class _ChipsEditorState extends State<ChipsEditor> {
   final _focus = FocusNode();
 
   void _add(String raw) {
-    final t = raw.trim().replaceAll(RegExp(r'^#+'), '').trim();
+    final t = raw.trim().replaceAll(RegExp(r'^[#@]+'), '').trim();
     if (t.isEmpty) return;
     if (widget.maxItems > 0 && widget.values.length >= widget.maxItems) {
       showToast(context, widget.s.t('maxItems', {'n': widget.maxItems}), error: true);

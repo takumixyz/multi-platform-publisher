@@ -7,12 +7,14 @@ class StepDef {
   final String key, labelKey, kind;
   final List<String> ratios;
   final Map<String, Object?> labelParams;
+  final int maxItems;
   const StepDef(
     this.key,
     this.labelKey, {
     String? kind,
     this.ratios = const [],
     this.labelParams = const {},
+    this.maxItems = 0,
   }) : kind = kind ?? key;
 }
 
@@ -77,6 +79,25 @@ StepDef _coverStep(List<String> r) => r.length > 1
         {'ratio': r.first.replaceAll('x', ':')},
       );
 
+// Generic optional steps: key = metadata key, label reuses field.* keys.
+StepDef _opt(String kind, String key, String labelKey, [int max = 0]) =>
+    StepDef(key, labelKey, kind: kind, maxItems: max);
+StepDef _ot(String key, String labelKey) => _opt('opt_text', key, labelKey);
+StepDef _osel(String key, String labelKey) =>
+    _opt('opt_select', key, labelKey);
+StepDef _otog(String key, String labelKey) =>
+    _opt('opt_toggle', key, labelKey);
+StepDef _ochips(String key, String labelKey, [int max = 0]) =>
+    _opt('opt_chips', key, labelKey, max);
+StepDef _rem(String key, String labelKey) => _opt('reminder', key, labelKey);
+StepDef _topicsStep([int max = 0]) =>
+    StepDef('topics', 'step.topics', maxItems: max);
+StepDef _tagsStep([int max = 0]) =>
+    StepDef('tags', 'step.tags', maxItems: max);
+StepDef _collectionStep() => _ot('collection', 'field.collection');
+StepDef _locationStep() => _ot('location', 'field.location');
+StepDef _declarationStep() => _osel('declaration', 'field.declaration');
+
 final List<PlatformDef> platforms = [
   PlatformDef(
     id: 'douyin',
@@ -91,8 +112,11 @@ final List<PlatformDef> platforms = [
       _s('upload', 'step.upload'),
       _s('title', 'step.title'),
       _s('description', 'step.description'),
-      _s('topics', 'step.topics'),
+      _topicsStep(5),
       _coverStep(['4x3', '3x4']),
+      _collectionStep(),
+      _locationStep(),
+      _declarationStep(),
       _s('decl_ai', 'step.declAi'),
       _s('save_permission', 'step.savePermission'),
       _s('schedule', 'step.schedule'),
@@ -113,7 +137,11 @@ final List<PlatformDef> platforms = [
       _s('upload', 'step.upload'),
       _s('title', 'step.title'),
       _s('body', 'step.body'),
-      _s('topics', 'step.topics'),
+      _topicsStep(10),
+      _collectionStep(),
+      _locationStep(),
+      _ochips('mentions', 'field.mentions'),
+      _declarationStep(),
       _s('decl_original', 'step.declOriginal'),
       _s('schedule', 'step.schedule'),
       _coverStep(['3x4']),
@@ -135,6 +163,10 @@ final List<PlatformDef> platforms = [
       _s('description', 'step.description'),
       _s('topics', 'step.topics'),
       _coverStep(['3x4']),
+      _collectionStep(),
+      _locationStep(),
+      _ot('linked_article', 'field.linkedArticle'),
+      _declarationStep(),
       _s('decl_original', 'step.declOriginal'),
       _s('schedule', 'step.schedule'),
     ],
@@ -153,9 +185,15 @@ final List<PlatformDef> platforms = [
       _s('title', 'step.title'),
       _s('type', 'step.type'),
       _s('category', 'step.category'),
-      _s('tags', 'step.tags'),
+      _tagsStep(10),
       _s('description', 'step.description'),
       _coverStep(['4x3']),
+      _collectionStep(),
+      _ot('topic', 'field.topic'),
+      _ot('source', 'field.source'),
+      _ot('subtitles', 'field.subtitles'),
+      _otog('audience_subtitles', 'field.audienceSubtitles'),
+      _declarationStep(),
       _s('decl_ai', 'step.declAi'),
       _s('schedule', 'step.schedule'),
     ],
@@ -172,8 +210,11 @@ final List<PlatformDef> platforms = [
     steps: [
       _s('upload', 'step.upload'),
       _s('title', 'step.title'),
-      _s('topics', 'step.topics'),
+      _topicsStep(4),
       _coverStep(['3x4']),
+      _collectionStep(),
+      _locationStep(),
+      _declarationStep(),
       _s('decl_original', 'step.declOriginal'),
       _s('schedule', 'step.schedule'),
     ],
@@ -190,8 +231,15 @@ final List<PlatformDef> platforms = [
     coverStrict: false,
     steps: [
       _s('upload', 'step.upload'),
+      _ot('title', 'field.title'),
       _s('body', 'step.body'),
       _s('topics', 'step.topics'),
+      _ot('super_topic', 'field.superTopic'),
+      _collectionStep(),
+      _locationStep(),
+      _opt('poll', 'poll_options', 'field.pollOptions', 8),
+      _declarationStep(),
+      _s('decl_original', 'step.declOriginal'),
       _coverStep(['16x9']),
       _s('schedule', 'step.schedule'),
     ],
@@ -211,6 +259,9 @@ final List<PlatformDef> platforms = [
       _s('title', 'step.title'),
       _s('description', 'step.description'),
       _s('topics', 'step.topics'),
+      _ot('domain', 'field.domain'),
+      _osel('originality', 'field.originality'),
+      _declarationStep(),
       _coverStep(['16x9']),
     ],
   ),
@@ -228,7 +279,10 @@ final List<PlatformDef> platforms = [
       _s('title', 'step.title'),
       _s('description', 'step.description'),
       _s('category', 'step.category'),
-      _s('tags', 'step.tags'),
+      _tagsStep(5),
+      _collectionStep(),
+      _s('decl_original', 'step.declOriginal'),
+      _otog('sync_douyin', 'field.syncDouyin'),
       _coverStep(['16x9']),
       _s('schedule', 'step.schedule'),
     ],
@@ -247,9 +301,16 @@ final List<PlatformDef> platforms = [
       _s('upload', 'step.upload'),
       _s('title', 'step.title'),
       _s('description', 'step.description'),
+      _opt('yt_chapters', 'yt_chapters', 'step.ytChapters'),
       _s('tags', 'step.tags'),
       _s('cover', 'step.thumbnail', ['16x9']),
+      _ot('playlist', 'field.playlist'),
+      _osel('yt_category', 'field.ytCategory'),
+      _osel('made_for_kids', 'field.madeForKids'),
+      _osel('license', 'field.license'),
+      _ot('subtitles', 'field.subtitles'),
       _s('privacy', 'step.privacy'),
+      _rem('end_screen', 'step.endScreen'),
       _s('schedule', 'step.schedule'),
     ],
   ),
@@ -265,8 +326,14 @@ final List<PlatformDef> platforms = [
     steps: [
       _s('upload', 'step.upload'),
       _s('body', 'step.body'),
-      _s('topics', 'step.topics'),
+      _topicsStep(5),
       _coverStep(['3x4']),
+      _ot('playlist', 'field.playlist'),
+      _osel('allow_comments', 'field.allowComments'),
+      _osel('allow_duet', 'field.allowDuet'),
+      _osel('allow_stitch', 'field.allowStitch'),
+      _osel('branded_content', 'field.brandedContent'),
+      _otog('ai_label', 'field.aiLabel'),
       _s('privacy', 'step.privacy'),
       _s('schedule', 'step.schedule'),
     ],
@@ -278,7 +345,15 @@ final List<PlatformDef> platforms = [
     letter: 'X',
     brand: const Color(0xFF000000),
     bodyLimit: 280,
-    steps: [_s('upload', 'step.upload'), _s('body', 'step.body'), _s('schedule', 'step.schedule')],
+    steps: [
+      _s('upload', 'step.upload'),
+      _s('body', 'step.body'),
+      _ot('alt_text', 'field.altText'),
+      _opt('poll', 'poll_options', 'field.pollOptions', 4),
+      _osel('poll_duration', 'field.pollDuration'),
+      _opt('thread', 'thread', 'field.thread'),
+      _s('schedule', 'step.schedule'),
+    ],
   ),
   PlatformDef(
     id: 'instagram',
@@ -293,7 +368,12 @@ final List<PlatformDef> platforms = [
     steps: [
       _s('upload', 'step.upload'),
       _s('body', 'step.body'),
-      _s('topics', 'step.topics'),
+      _topicsStep(5),
+      _ochips('collab', 'field.collab', 3),
+      _locationStep(),
+      _ochips('mentions', 'field.mentions', 20),
+      _otog('ai_label', 'field.aiLabel'),
+      _rem('product_tags', 'step.productTags'),
       _coverStep(['3x4']),
     ],
   ),
@@ -310,7 +390,11 @@ final List<PlatformDef> platforms = [
       _s('upload', 'step.upload'),
       _s('title', 'step.title'),
       _s('body', 'step.body'),
+      _ochips('tags', 'field.tags', 5),
       _coverStep(['3x4']),
+      _ot('playlist', 'field.playlist'),
+      _ot('subtitles', 'field.subtitles'),
+      _otog('crosspost', 'field.crosspost'),
       _s('schedule', 'step.schedule'),
     ],
   ),
@@ -415,6 +499,47 @@ const _xiguaCats = [
   '动漫',
 ];
 
+const _declarationValues = [
+  '含有虚构演绎内容',
+  '含有AI生成内容',
+  '含有营销信息',
+  '内容为转载',
+  '内容为个人观点',
+  '无需标注',
+];
+FieldDef _decl() => _sel('declaration', 'field.declaration', [
+  ('', 'opt.keepDefault'),
+  for (final v in _declarationValues) (v, 'opt.$v'),
+], 'help.declaration');
+FieldDef _collection() => _t('collection', 'field.collection');
+FieldDef _location() => _t('location', 'field.location');
+FieldDef _playlist() => _t('playlist', 'field.playlist');
+FieldDef _subtitles() =>
+    _t('subtitles', 'field.subtitles', 0, 'help.subtitles');
+FieldDef _allow(String k, String labelKey) => _sel(k, labelKey, [
+  ('', 'opt.keepDefault'),
+  ('允许', 'opt.允许'),
+  ('不允许', 'opt.不允许'),
+]);
+
+const _ytCategories = [
+  'Film & Animation',
+  'Autos & Vehicles',
+  'Music',
+  'Pets & Animals',
+  'Sports',
+  'Travel & Events',
+  'Gaming',
+  'People & Blogs',
+  'Comedy',
+  'Entertainment',
+  'News & Politics',
+  'Howto & Style',
+  'Education',
+  'Science & Technology',
+  'Nonprofits & Activism',
+];
+
 final Map<String, List<FieldDef>> platformFields = {
   'bilibili': [
     _t('title', 'field.title', 80),
@@ -428,16 +553,25 @@ final Map<String, List<FieldDef>> platformFields = {
       for (final c in _biliCats) (c, 'cat.$c'),
     ] , 'help.keepRecommended'),
     _chips('tags', 'field.tags', 10, 'help.maxTagsEnter'),
-    _ta('description', 'field.description'),
+    _ta('description', 'field.description', 2000),
     _cover(['4x3']),
+    _collection(),
+    _t('topic', 'field.topic', 0, 'help.topicBili'),
+    _t('source', 'field.source', 0, 'help.sourceRepost'),
+    _subtitles(),
+    _tog('audience_subtitles', 'field.audienceSubtitles'),
+    _decl(),
     _tog('declarations.ai_generated', 'field.declAi', 'help.aiDecl'),
     _sched(),
   ],
   'douyin': [
     _t('title', 'field.title', 55),
-    _ta('description', 'field.description'),
-    _chips('tags', 'field.topics', 0, 'help.topicsIntoDesc'),
+    _ta('description', 'field.description', 1000),
+    _chips('tags', 'field.topics', 5, 'help.topicsIntoDesc'),
     _cover(['4x3', '3x4'], 'help.coverBoth'),
+    _collection(),
+    _location(),
+    _decl(),
     _tog('declarations.ai_generated', 'field.declAiDouyin', 'help.aiDecl'),
     _sel('save_permission', 'field.savePermission', [
       ('', 'opt.keepDefault'),
@@ -449,8 +583,12 @@ final Map<String, List<FieldDef>> platformFields = {
   ],
   'xiaohongshu': [
     _t('title', 'field.title', 20),
-    _ta('description', 'field.body'),
-    _chips('tags', 'field.topics', 0, 'help.topicsIntoBody'),
+    _ta('description', 'field.body', 1000),
+    _chips('tags', 'field.topics', 10, 'help.topicsIntoBody'),
+    _collection(),
+    _location(),
+    _chips('mentions', 'field.mentions'),
+    _decl(),
     _tog('declarations.original', 'field.declOriginal'),
     _cover(['3x4']),
     _sched(),
@@ -460,26 +598,47 @@ final Map<String, List<FieldDef>> platformFields = {
     _ta('description', 'field.description'),
     _chips('tags', 'field.topics', 0, 'help.topicsIntoDesc'),
     _cover(['3x4']),
+    _collection(),
+    _location(),
+    _t('linked_article', 'field.linkedArticle', 0, 'help.linkedArticle'),
+    _decl(),
     _tog('declarations.original', 'field.declOriginal'),
     _sched(),
   ],
   'kuaishou': [
     _t('title', 'field.titleDesc', 50),
-    _chips('tags', 'field.topics', 0, 'help.topicsIntoKuaishou'),
+    _chips('tags', 'field.topics', 4, 'help.topicsIntoKuaishou'),
     _cover(['3x4']),
+    _collection(),
+    _location(),
+    _decl(),
     _tog('declarations.original', 'field.declOriginal'),
     _sched(),
   ],
   'weibo': [
+    _t('title', 'field.title', 30),
     _ta('description', 'field.body', 2000),
     _chips('tags', 'field.topics', 0, 'help.topicsWeibo'),
+    _t('super_topic', 'field.superTopic'),
+    _collection(),
+    _location(),
+    _chips('poll_options', 'field.pollOptions', 8, 'help.poll'),
+    _decl(),
+    _tog('declarations.original', 'field.declOriginal'),
     _cover(['16x9']),
     _sched(),
   ],
   'zhihu': [
     _t('title', 'field.title', 50),
-    _ta('description', 'field.description'),
+    _ta('description', 'field.description', 300),
     _chips('tags', 'field.topics'),
+    _t('domain', 'field.domain'),
+    _sel('originality', 'field.originality', [
+      ('', 'opt.keepDefault'),
+      ('原创', 'opt.原创'),
+      ('转载', 'opt.转载'),
+    ]),
+    _decl(),
     _cover(['16x9']),
   ],
   'xigua': [
@@ -489,15 +648,34 @@ final Map<String, List<FieldDef>> platformFields = {
       ('', 'opt.keepRecommended'),
       for (final c in _xiguaCats) (c, 'cat.$c'),
     ]),
-    _chips('tags', 'field.tags', 0, 'help.enterToAdd'),
+    _chips('tags', 'field.tags', 5, 'help.enterToAdd'),
+    _collection(),
+    _tog('declarations.original', 'field.declOriginal'),
+    _tog('sync_douyin', 'field.syncDouyin'),
     _cover(['16x9']),
     _sched(),
   ],
   'youtube': [
     _t('title', 'field.title', 100),
-    _ta('description', 'field.caption'),
+    _ta('description', 'field.caption', 5000),
     _chips('tags', 'field.tags', 0, 'help.enterToAdd'),
     _thumb(),
+    _playlist(),
+    _sel('yt_category', 'field.ytCategory', [
+      ('', 'opt.keepDefault'),
+      for (final c in _ytCategories) (c, 'ytcat.$c'),
+    ]),
+    _sel('made_for_kids', 'field.madeForKids', [
+      ('', 'opt.keepDefault'),
+      ('是', 'opt.是'),
+      ('否', 'opt.否'),
+    ]),
+    _sel('license', 'field.license', [
+      ('', 'opt.keepDefault'),
+      ('标准 YouTube 许可', 'opt.标准 YouTube 许可'),
+      ('Creative Commons (CC BY)', 'opt.Creative Commons (CC BY)'),
+    ]),
+    _subtitles(),
     _sel('privacy', 'field.privacy', [
       ('', 'opt.keepDefault'),
       ('公开', 'opt.公开'),
@@ -508,8 +686,18 @@ final Map<String, List<FieldDef>> platformFields = {
   ],
   'tiktok': [
     _ta('description', 'field.caption', 2200),
-    _chips('tags', 'field.topics', 0, 'help.topicsIntoTiktok'),
+    _chips('tags', 'field.topics', 5, 'help.topicsIntoTiktok'),
     _cover(['3x4']),
+    _playlist(),
+    _allow('allow_comments', 'field.allowComments'),
+    _allow('allow_duet', 'field.allowDuet'),
+    _allow('allow_stitch', 'field.allowStitch'),
+    _sel('branded_content', 'field.brandedContent', [
+      ('', 'opt.keepDefault'),
+      ('自己的品牌', 'opt.自己的品牌'),
+      ('付费合作', 'opt.付费合作'),
+    ], 'help.branded'),
+    _tog('ai_label', 'field.aiLabel'),
     _sel('privacy', 'field.privacy', [
       ('', 'opt.keepDefault'),
       ('公开', 'opt.公开'),
@@ -520,17 +708,37 @@ final Map<String, List<FieldDef>> platformFields = {
   ],
   'x': [
     _ta('description', 'field.body', 280, 'help.xLimit'),
+    _ta('alt_text', 'field.altText', 1000, 'help.altText'),
+    _chips('poll_options', 'field.pollOptions', 4, 'help.poll'),
+    _sel('poll_duration', 'field.pollDuration', [
+      ('', 'opt.keepDefault'),
+      ('5分钟', 'opt.5分钟'),
+      ('1小时', 'opt.1小时'),
+      ('6小时', 'opt.6小时'),
+      ('1天', 'opt.1天'),
+      ('3天', 'opt.3天'),
+      ('7天', 'opt.7天'),
+    ]),
+    _tog('thread', 'field.thread', 'help.thread'),
     _sched(),
   ],
   'instagram': [
     _ta('description', 'field.captionDesc', 2200),
-    _chips('tags', 'field.topics', 0, 'help.topicsIntoCaption'),
+    _chips('tags', 'field.topics', 5, 'help.topicsIntoCaption'),
+    _chips('collab', 'field.collab', 3, 'help.collab'),
+    _location(),
+    _chips('mentions', 'field.mentions', 20),
+    _tog('ai_label', 'field.aiLabel'),
     _cover(['3x4']),
   ],
   'facebook': [
     _t('title', 'field.title'),
     _ta('description', 'field.caption'),
+    _chips('tags', 'field.tags', 5, 'help.enterToAdd'),
     _cover(['3x4']),
+    _playlist(),
+    _subtitles(),
+    _tog('crosspost', 'field.crosspost'),
     _sched(),
   ],
 };

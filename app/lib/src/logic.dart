@@ -3,21 +3,57 @@ import 'dart:convert';
 import 'l10n.dart';
 import 'models.dart';
 
+/// Metadata string keys (per-platform feature fields included).
+/// 'source' is the repost source; the file provenance lives in
+/// '_meta_source' so the two never collide.
+const stringMetaKeys = [
+  'title',
+  'short_title',
+  'description',
+  'category',
+  'type',
+  'save_permission',
+  'chapters',
+  'privacy',
+  'collection',
+  'location',
+  'declaration',
+  'linked_article',
+  'topic',
+  'source',
+  'subtitles',
+  'super_topic',
+  'domain',
+  'originality',
+  'playlist',
+  'yt_category',
+  'made_for_kids',
+  'license',
+  'allow_comments',
+  'allow_duet',
+  'allow_stitch',
+  'branded_content',
+  'alt_text',
+  'poll_duration',
+];
+const listMetaKeys = ['tags', 'mentions', 'collab', 'poll_options'];
+const boolMetaKeys = [
+  'audience_subtitles',
+  'sync_douyin',
+  'ai_label',
+  'crosspost',
+  'thread',
+];
+
 Meta emptyMeta([String? source]) => {
-  'title': '',
-  'short_title': '',
-  'description': '',
-  'tags': <String>[],
+  for (final k in stringMetaKeys) k: '',
+  for (final k in listMetaKeys) k: <String>[],
+  for (final k in boolMetaKeys) k: false,
   'schedule': null,
   'declarations': {'ai_generated': false, 'original': false},
-  'category': '',
-  'type': '',
-  'save_permission': '',
-  'chapters': '',
-  'privacy': '',
   'x_char_limit': 280,
   'platforms': <String, dynamic>{},
-  'source': source,
+  '_meta_source': source,
 };
 
 List<String> cleanTags(dynamic raw) {
@@ -29,6 +65,19 @@ List<String> cleanTags(dynamic raw) {
   for (final it in items) {
     var t = it.trim();
     while (t.startsWith('#')) t = t.substring(1).trim();
+    if (t.isNotEmpty && !out.contains(t)) out.add(t);
+  }
+  return out;
+}
+
+/// Clean a list metadata value; mentions/collab also strip '@'.
+List<String> cleanListFor(String key, dynamic raw) {
+  final items = cleanTags(raw);
+  if (key != 'mentions' && key != 'collab') return items;
+  final out = <String>[];
+  for (final it in items) {
+    var t = it;
+    while (t.startsWith('@')) t = t.substring(1).trim();
     if (t.isNotEmpty && !out.contains(t)) out.add(t);
   }
   return out;
@@ -63,19 +112,15 @@ const _platformIds = {
 Meta normalizeMeta(dynamic raw, String? source) {
   final meta = emptyMeta(source);
   if (raw is! Map) return meta;
-  for (final k in [
-    'title',
-    'short_title',
-    'description',
-    'category',
-    'type',
-    'save_permission',
-    'chapters',
-    'privacy',
-  ]) {
+  for (final k in stringMetaKeys) {
     if (raw[k] != null) meta[k] = '${raw[k]}'.trim();
   }
-  meta['tags'] = cleanTags(raw['tags']);
+  for (final k in listMetaKeys) {
+    meta[k] = cleanListFor(k, raw[k]);
+  }
+  for (final k in boolMetaKeys) {
+    if (raw.containsKey(k)) meta[k] = asBool(raw[k]);
+  }
   final sched = raw['schedule'];
   meta['schedule'] = (sched == null || '$sched'.trim().isEmpty)
       ? null
@@ -267,16 +312,28 @@ Meta parsePublishMd(String text) {
 Meta resolveForPlatform(Meta meta, String platformId) {
   final out = <String, dynamic>{
     for (final e in meta.entries)
-      if (e.key != 'platforms' && e.key != 'source') e.key: e.value,
+      if (e.key != 'platforms' && e.key != '_meta_source') e.key: e.value,
   };
+  // Fill defaults / clean types even for un-normalized meta.
+  for (final k in stringMetaKeys) {
+    out[k] = out[k] == null ? '' : '${out[k]}'.trim();
+  }
+  for (final k in listMetaKeys) {
+    out[k] = cleanListFor(k, out[k]);
+  }
+  for (final k in boolMetaKeys) {
+    out[k] = asBool(out[k]);
+  }
   out['declarations'] = Map<String, dynamic>.from(
     (meta['declarations'] as Map?) ?? {},
   );
   final override =
       ((meta['platforms'] as Map?)?[platformId] as Map?) ?? const {};
   override.forEach((key, val) {
-    if (key == 'tags') {
-      out['tags'] = cleanTags(val);
+    if (listMetaKeys.contains(key)) {
+      out['$key'] = cleanListFor('$key', val);
+    } else if (boolMetaKeys.contains(key)) {
+      out['$key'] = asBool(val);
     } else if (key == 'declarations' && val is Map) {
       val.forEach((dk, dv) => (out['declarations'] as Map)['$dk'] = asBool(dv));
     } else if (key == 'original' || key == 'ai_generated') {
@@ -414,12 +471,24 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           ? (meta['x_char_limit'] as int? ?? 280)
           : p.bodyLimit;
       if (limit > 0 && body.length > limit) {
+        if (p.id == 'x' && asBool(meta['thread'])) {
+          return (
+            'done',
+            loc.t('note.threadSplit', {'n': (body.length + limit - 1) ~/ limit}),
+          );
+        }
         return ('fail', loc.t('note.bodyOver', {'n': body.length, 'limit': limit}));
       }
       return ('done', note);
     case 'tags':
     case 'topics':
       final tags = cleanTags(meta['tags']);
+      if (step.maxItems > 0 && tags.length > step.maxItems) {
+        return (
+          'fail',
+          loc.t('note.overItems', {'n': tags.length, 'max': step.maxItems}),
+        );
+      }
       if (tags.isNotEmpty) {
         return (
           'done',
@@ -468,9 +537,98 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
       if (!dt.isAfter(now)) return ('fail', loc.t('note.scheduleExpired', {'time': label}));
       return ('done', loc.t('note.scheduleAt', {'time': label}));
+    case 'opt_text':
+      final v = str(step.key);
+      return v.isNotEmpty ? ('done', v) : ('skip', loc.t('note.keepDefault'));
+    case 'opt_select':
+      final v = str(step.key);
+      if (v.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      var label = loc.t('ytcat.$v');
+      if (label == 'ytcat.$v') label = loc.optionLabel(v);
+      if (label == 'opt.$v') label = v;
+      return ('done', label);
+    case 'opt_toggle':
+      return asBool(meta[step.key])
+          ? ('done', loc.t('note.on'))
+          : ('skip', loc.t('note.keepDefault'));
+    case 'opt_chips':
+      final items = cleanListFor(step.key, meta[step.key]);
+      if (items.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      if (step.maxItems > 0 && items.length > step.maxItems) {
+        return (
+          'fail',
+          loc.t('note.overItems', {'n': items.length, 'max': step.maxItems}),
+        );
+      }
+      final at = step.key == 'mentions' || step.key == 'collab';
+      return (
+        'done',
+        items.map((t) => at ? '@$t' : t).join(loc.t('joiner')),
+      );
+    case 'reminder':
+      return ('skip', loc.t('note.manualStep'));
+    case 'yt_chapters':
+      return _ytChaptersStep(loc, str('description'));
+    case 'poll':
+      final items = cleanTags(meta['poll_options']);
+      if (items.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      final max = step.maxItems > 0 ? step.maxItems : items.length;
+      final ok =
+          items.length >= 2 &&
+          items.length <= max &&
+          (p.id != 'x' || items.every((t) => t.length <= 25));
+      return ok
+          ? ('done', loc.t('note.pollOk', {'n': items.length}))
+          : (
+              'fail',
+              loc.t('note.pollBad', {'n': items.length, 'max': max}),
+            );
+    case 'thread':
+      if (!asBool(meta['thread'])) {
+        return ('skip', loc.t('note.keepDefault'));
+      }
+      var body = str('description');
+      if (body.isEmpty) body = str('title');
+      final limit = meta['x_char_limit'] as int? ?? p.bodyLimit;
+      if (limit > 0 && body.length > limit) {
+        return (
+          'done',
+          loc.t('note.threadSplit', {'n': (body.length + limit - 1) ~/ limit}),
+        );
+      }
+      return ('done', loc.t('note.on'));
     default:
       return ('skip', loc.t('note.unknownStep', {'kind': step.kind}));
   }
+}
+
+/// YouTube chapters: timestamp lines in the description must start
+/// at 00:00, number at least 3, ascend with gaps of 10s or more.
+(String, String) _ytChaptersStep(S loc, String description) {
+  final anyTs = RegExp(r'\d{1,2}:\d{2}(?::\d{2})?');
+  if (!anyTs.hasMatch(description)) {
+    return ('skip', loc.t('note.chaptersNone'));
+  }
+  final lineTs = RegExp(r'^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?=\s|$)');
+  final secs = <int>[];
+  for (final line in description.split('\n')) {
+    final m = lineTs.firstMatch(line);
+    if (m == null) continue;
+    final a = int.parse(m.group(1)!);
+    final b = int.parse(m.group(2)!);
+    final c = m.group(3) == null ? null : int.parse(m.group(3)!);
+    if (b >= 60 || (c != null && c >= 60)) {
+      return ('fail', loc.t('note.chaptersBad'));
+    }
+    secs.add(c == null ? a * 60 + b : a * 3600 + b * 60 + c);
+  }
+  var ok = secs.length >= 3 && secs.first == 0;
+  for (var i = 1; ok && i < secs.length; i++) {
+    if (secs[i] - secs[i - 1] < 10) ok = false;
+  }
+  return ok
+      ? ('done', loc.t('note.chaptersOk', {'n': secs.length}))
+      : ('fail', loc.t('note.chaptersBad'));
 }
 
 PlatformResult derivePlatformResult(
@@ -546,6 +704,15 @@ String copyTextFor(Meta meta, String platformId, [S loc = const S('en')]) {
       '${loc.t('copy.body')}：${resolved['description']}',
     if (cleanTags(resolved['tags']).isNotEmpty)
       '${loc.t('copy.topics')}：${cleanTags(resolved['tags']).map((t) => '#$t').join(' ')}',
+    for (final k in ['collection', 'location', 'playlist'])
+      if ('${resolved[k] ?? ''}'.trim().isNotEmpty)
+        '${loc.t('field.$k')}：${resolved[k]}',
+    if (cleanListFor('mentions', resolved['mentions']).isNotEmpty)
+      '${loc.t('field.mentions')}：${cleanListFor('mentions', resolved['mentions']).map((t) => '@$t').join(' ')}',
+    if (cleanListFor('collab', resolved['collab']).isNotEmpty)
+      '${loc.t('field.collab')}：${cleanListFor('collab', resolved['collab']).map((t) => '@$t').join(' ')}',
+    if (cleanTags(resolved['poll_options']).isNotEmpty)
+      '${loc.t('field.pollOptions')}：${cleanTags(resolved['poll_options']).join(' / ')}',
   ];
   return lines.join('\n');
 }

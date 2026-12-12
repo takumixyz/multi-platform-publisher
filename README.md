@@ -117,6 +117,8 @@ videos/
 | Instagram | instagram | instagram.com | 3:4 | Caption ≤2200 |
 | Facebook | facebook | business.facebook.com | 3:4 | — |
 
+Per-platform fields beyond title/description/cover: collection/playlist and location (Douyin, Xiaohongshu, Channels, Bilibili, Kuaishou, Weibo, Xigua, YouTube, TikTok, Facebook), the six CN content-declaration labels, Bilibili topic/repost source/subtitle file, Channels linked Official Account article, Weibo super-topic and poll, Zhihu field and originality, Xigua sync-to-Douyin, YouTube category/made-for-kids/license/subtitles/chapter validation, TikTok comment/duet/stitch toggles and branded-content disclosure, X thread split/alt text/poll, Instagram collab invite/mentions, Facebook captions and crossposting. All are optional, stored per platform in `publish.json`, and validated against current limits. Research notes: `docs/platform-research-2026-12.md`.
+
 ## Limitations
 
 Automating uploads may violate some platforms' terms of service. Use at your own risk; you are responsible for your accounts and content.

@@ -1,7 +1,12 @@
 import unittest
 
-from onefish.metadata import (load_meta, parse_publish_json, parse_publish_md,
-                              resolve_for_platform)
+import json
+import tempfile
+from pathlib import Path
+
+from onefish.metadata import (empty_meta, load_meta, parse_publish_json,
+                              parse_publish_md, resolve_for_platform,
+                              save_platform_override)
 
 
 class TestPublishJson(unittest.TestCase):
@@ -88,6 +93,105 @@ class TestLoadMeta(unittest.TestCase):
         meta = load_meta("/nonexistent-dir-xyz")
         self.assertIsNone(meta["source"])
         self.assertEqual(meta["title"], "")
+
+
+class TestExpandedKeys(unittest.TestCase):
+    def test_empty_defaults(self):
+        meta = empty_meta()
+        for key in ("collection", "location", "declaration",
+                    "linked_article", "topic", "subtitles", "super_topic",
+                    "domain", "originality", "playlist", "yt_category",
+                    "made_for_kids", "license", "allow_comments",
+                    "allow_duet", "allow_stitch", "branded_content",
+                    "alt_text", "poll_duration"):
+            self.assertEqual(meta[key], "", key)
+        for key in ("mentions", "collab", "poll_options"):
+            self.assertEqual(meta[key], [], key)
+        for key in ("audience_subtitles", "sync_douyin", "ai_label",
+                    "crosspost", "thread"):
+            self.assertIs(meta[key], False, key)
+
+    def test_normalize_new_keys(self):
+        meta = parse_publish_json(json.dumps({
+            "title": "t", "collection": " 合集A ", "location": "大理",
+            "declaration": "含有AI生成内容", "playlist": "骑行",
+            "yt_category": "Travel & Events", "made_for_kids": "否",
+            "license": "Creative Commons (CC BY)",
+            "allow_comments": "允许", "alt_text": "替代文本",
+            "poll_duration": "1天",
+            "mentions": ["@alice", "bob", "@alice"],
+            "collab": "@carol, dave",
+            "poll_options": ["去 大理", "不去"],
+            "ai_label": True, "thread": "是", "sync_douyin": False,
+            "crosspost": True, "audience_subtitles": True,
+        }, ensure_ascii=False))
+        self.assertEqual(meta["collection"], "合集A")
+        self.assertEqual(meta["declaration"], "含有AI生成内容")
+        self.assertEqual(meta["yt_category"], "Travel & Events")
+        self.assertEqual(meta["mentions"], ["alice", "bob"])   # @ 去掉
+        self.assertEqual(meta["collab"], ["carol", "dave"])
+        self.assertEqual(meta["poll_options"], ["去 大理", "不去"])
+        self.assertTrue(meta["ai_label"])
+        self.assertTrue(meta["thread"])
+        self.assertFalse(meta["sync_douyin"])
+        self.assertTrue(meta["crosspost"])
+        self.assertTrue(meta["audience_subtitles"])
+        # source 是来源标记，不被转载来源覆盖
+        self.assertEqual(meta["source"], "publish.json")
+
+    def test_resolve_override_preserves_types(self):
+        meta = parse_publish_json(json.dumps({
+            "title": "t", "collection": "全局合集",
+            "platforms": {
+                "bilibili": {"source": "转载自 UP 主甲",
+                             "audience_subtitles": True,
+                             "declaration": "内容为转载"},
+                "x": {"poll_options": ["甲", "乙"], "thread": True,
+                      "poll_duration": "6小时"},
+                "instagram": {"mentions": ["@alice"],
+                              "collab": ["@bob"], "ai_label": True},
+            }}, ensure_ascii=False))
+        bili = resolve_for_platform(meta, "bilibili")
+        self.assertEqual(bili["source"], "转载自 UP 主甲")
+        self.assertIs(bili["audience_subtitles"], True)
+        self.assertEqual(bili["collection"], "全局合集")
+        x = resolve_for_platform(meta, "x")
+        self.assertEqual(x["poll_options"], ["甲", "乙"])
+        self.assertIs(x["thread"], True)
+        self.assertEqual(x["poll_duration"], "6小时")
+        ig = resolve_for_platform(meta, "instagram")
+        self.assertEqual(ig["mentions"], ["alice"])
+        self.assertEqual(ig["collab"], ["bob"])
+        self.assertIs(ig["ai_label"], True)
+
+    def test_save_override_round_trip_new_keys(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "publish.json").write_text(
+                json.dumps({"title": "t"}, ensure_ascii=False),
+                encoding="utf-8")
+            save_platform_override(d, "instagram", {
+                "collab": ["@alice", "bob"], "mentions": "@carol",
+                "ai_label": True, "location": "大理"})
+            save_platform_override(d, "x", {
+                "poll_options": ["去", "不去"], "thread": True,
+                "alt_text": "图片说明"})
+            save_platform_override(d, "weibo", {
+                "declarations.original": True,
+                "poll_options": ["甲", "乙", "丙"]})
+            meta = load_meta(d)
+            ig = resolve_for_platform(meta, "instagram")
+            self.assertEqual(ig["collab"], ["alice", "bob"])
+            self.assertEqual(ig["mentions"], ["carol"])
+            self.assertIs(ig["ai_label"], True)
+            self.assertEqual(ig["location"], "大理")
+            x = resolve_for_platform(meta, "x")
+            self.assertEqual(x["poll_options"], ["去", "不去"])
+            self.assertIs(x["thread"], True)
+            self.assertEqual(x["alt_text"], "图片说明")
+            weibo = resolve_for_platform(meta, "weibo")
+            self.assertTrue(weibo["declarations"]["original"])
+            self.assertEqual(weibo["poll_options"], ["甲", "乙", "丙"])
 
 
 if __name__ == "__main__":

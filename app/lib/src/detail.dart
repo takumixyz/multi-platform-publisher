@@ -406,7 +406,7 @@ class _FieldRowState extends State<_FieldRow> {
         break;
       case 'chips':
         control = ChipsEditor(
-          values: cleanTags(value),
+          values: cleanListFor(f.key, value),
           maxItems: f.maxItems,
           s: s,
           onChanged: (v) =>

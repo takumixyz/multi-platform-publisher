@@ -12,6 +12,14 @@
       "save_permission": str,   # 保存权限（抖音）
       "chapters": str,          # 视频章节（抖音）
       "privacy": str,           # 隐私（TikTok）
+      "collection"/"location"/"declaration"/"linked_article"/"topic"/
+      "source"/"subtitles"/"super_topic"/"domain"/"originality"/
+      "playlist"/"yt_category"/"made_for_kids"/"license"/
+      "allow_comments"/"allow_duet"/"allow_stitch"/"branded_content"/
+      "alt_text"/"poll_duration": str,   # 各平台可选字段（见 platforms.PLATFORM_FIELDS）
+      "mentions"/"collab"/"poll_options": [str, ...],
+      "audience_subtitles"/"sync_douyin"/"ai_label"/"crosspost"/
+      "thread": bool,
       "x_char_limit": int,      # X 正文上限（Premium 可调大）
       "platforms": {platform_id: {字段覆盖...}},
       "source": "publish.json" | "发布素材.md" | None,
@@ -60,15 +68,33 @@ _TRUE_WORDS = {"是", "true", "yes", "y", "1", "有", "声明", "原创"}
 _FALSE_WORDS = {"否", "false", "no", "n", "0", "无", "不声明", "非原创", ""}
 
 
+# 各平台可选字段的键分类：normalize / resolve / save 共用同一套口径，
+# 新增平台字段时把键加进对应元组即可，不用改三处逻辑。
+STRING_KEYS = ("title", "short_title", "description", "category", "type",
+               "save_permission", "chapters", "privacy",
+               "collection", "location", "declaration", "linked_article",
+               "topic", "source", "subtitles", "super_topic", "domain",
+               "originality", "playlist", "yt_category", "made_for_kids",
+               "license", "allow_comments", "allow_duet", "allow_stitch",
+               "branded_content", "alt_text", "poll_duration")
+LIST_KEYS = ("tags", "mentions", "collab", "poll_options")
+# mentions / collab 存不带 @ 的用户名（填写时再加 @）
+_AT_KEYS = ("mentions", "collab")
+BOOL_KEYS = ("audience_subtitles", "sync_douyin", "ai_label",
+             "crosspost", "thread")
+
+
 def empty_meta(source=None) -> dict:
-    return {
-        "title": "", "short_title": "", "description": "", "tags": [],
+    meta = {key: "" for key in STRING_KEYS}
+    meta.update({key: [] for key in LIST_KEYS})
+    meta.update({key: False for key in BOOL_KEYS})
+    meta.update({
         "schedule": None,
         "declarations": {"ai_generated": False, "original": False},
-        "category": "", "type": "", "save_permission": "", "chapters": "",
-        "privacy": "", "x_char_limit": 280,
+        "x_char_limit": 280,
         "platforms": {}, "source": source,
-    }
+    })
+    return meta
 
 
 def _clean_tags(raw) -> list:
@@ -85,6 +111,36 @@ def _clean_tags(raw) -> list:
         if t and t not in out:
             out.append(t)
     return out
+
+
+def _clean_list(raw, strip_at=False, split_ws=True) -> list:
+    """chips 类列表归一：去重保序、去空白；mentions/collab 再去掉开头的 @。
+
+    poll_options 不按空白切分（选项本身可以带空格），只按逗号/顿号/换行切。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        items = [str(x) for x in raw]
+    elif split_ws:
+        items = re.split(r"[,，、\s]+", str(raw))
+    else:
+        items = re.split(r"[,，、\n]+", str(raw))
+    out = []
+    for it in items:
+        t = it.strip()
+        if strip_at:
+            t = t.lstrip("@").strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def _clean_for_key(key, raw) -> list:
+    if key == "tags":
+        return _clean_tags(raw)
+    return _clean_list(raw, strip_at=key in _AT_KEYS,
+                       split_ws=key != "poll_options")
 
 
 def _as_bool(raw, default=False) -> bool:
@@ -105,11 +161,17 @@ def _normalize(raw: dict, source) -> dict:
     meta = empty_meta(source)
     if not isinstance(raw, dict):
         return meta
-    for key in ("title", "short_title", "description", "category", "type",
-                "save_permission", "chapters", "privacy"):
+    for key in STRING_KEYS:
         if raw.get(key) is not None:
             meta[key] = str(raw[key]).strip()
-    meta["tags"] = _clean_tags(raw.get("tags"))
+    for key in LIST_KEYS:
+        meta[key] = _clean_for_key(key, raw.get(key))
+    for key in BOOL_KEYS:
+        if key in raw:
+            meta[key] = _as_bool(raw[key])
+    # "source" 与来源标记同名：全局层不让转载来源覆盖它，
+    # B站的转载来源写在 platforms.bilibili.source 覆盖段里。
+    meta["source"] = source
     sched = raw.get("schedule")
     meta["schedule"] = str(sched).strip() if sched else None
     if raw.get("x_char_limit"):
@@ -238,12 +300,21 @@ def load_meta(episode_dir) -> dict:
 
 def resolve_for_platform(meta: dict, platform_id: str) -> dict:
     """把全局 meta 与该平台的覆盖段合并，得到填写时实际用的字段。"""
-    out = {k: v for k, v in meta.items() if k not in ("platforms", "source")}
+    out = {}
+    for k, v in meta.items():
+        if k in ("platforms", "source"):
+            continue
+        # 列表/字典拷贝一份，免得调用方改 resolved 时污染原始 meta
+        out[k] = list(v) if isinstance(v, list) else \
+            dict(v) if isinstance(v, dict) else v
     out["declarations"] = dict(meta.get("declarations") or {})
+    out.setdefault("source", "")   # 转载来源（平台覆盖段填充，见上）
     override = (meta.get("platforms") or {}).get(platform_id) or {}
     for key, val in override.items():
-        if key == "tags":
-            out["tags"] = _clean_tags(val)
+        if key in LIST_KEYS:
+            out[key] = _clean_for_key(key, val)
+        elif key in BOOL_KEYS:
+            out[key] = _as_bool(val)
         elif key == "declarations" and isinstance(val, dict):
             for dk, dv in val.items():
                 out["declarations"][dk] = _as_bool(dv)
@@ -256,6 +327,12 @@ def resolve_for_platform(meta: dict, platform_id: str) -> dict:
                 out["x_char_limit"] = int(val)
             except (TypeError, ValueError):
                 pass
+        elif isinstance(val, bool):
+            out[key] = val
+        elif isinstance(val, (list, tuple)):
+            out[key] = list(val)
+        elif isinstance(val, dict):
+            out[key] = dict(val)
         else:
             out[key] = str(val).strip() if val is not None else ""
     out["platform"] = platform_id
@@ -310,8 +387,8 @@ def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
                 sub = {}
                 override[head] = sub
             sub[tail] = val
-        elif key == "tags":
-            override[key] = _clean_tags(val)
+        elif key in LIST_KEYS:
+            override[key] = _clean_for_key(key, val)
         else:
             override[key] = val
     pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",

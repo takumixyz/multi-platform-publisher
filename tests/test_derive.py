@@ -6,8 +6,10 @@ from pathlib import Path
 
 from onefish import engine
 from onefish.metadata import load_meta
-from onefish.platforms import (DEFAULT_PLATFORMS, PLATFORMS,
-                               derive_platform_result, public_platforms)
+from onefish.metadata import empty_meta
+from onefish.platforms import (DEFAULT_PLATFORMS, PLATFORMS, StepDef,
+                               derive_platform_result, derive_step,
+                               public_platforms)
 from onefish.sample import make_sample
 from onefish.scan import scan_root
 
@@ -135,6 +137,199 @@ class TestEngineLinksHistory(unittest.TestCase):
         self.assertEqual(loaded["bilibili"]["url"],
                          "https://www.bilibili.com/video/BV1xx")
         self.assertTrue(Path(self.ep["path"], "links.json").is_file())
+
+
+class TestGenericKinds(unittest.TestCase):
+    def derive(self, pid, key, meta):
+        p = PLATFORMS[pid]
+        step = next(st for st in p.steps if st.key == key)
+        return derive_step(p, step, {}, meta)
+
+    def test_opt_text_set_and_unset(self):
+        meta = empty_meta()
+        status, note = self.derive("douyin", "collection", meta)
+        self.assertEqual(status, "skip")
+        self.assertIn("未设置", note)
+        meta["collection"] = "骑行合集"
+        status, note = self.derive("douyin", "collection", meta)
+        self.assertEqual((status, note), ("done", "骑行合集"))
+
+    def test_opt_text_over_limit_fails(self):
+        meta = empty_meta()
+        meta["title"] = "长" * 31
+        status, note = self.derive("weibo", "title", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("30", note)
+        meta["title"] = ""          # 微博标题可选，空着不 fail
+        self.assertEqual(self.derive("weibo", "title", meta)[0], "skip")
+
+    def test_opt_select(self):
+        meta = empty_meta()
+        self.assertEqual(self.derive("bilibili", "declaration", meta)[0],
+                         "skip")
+        meta["declaration"] = "含有AI生成内容"
+        status, note = self.derive("bilibili", "declaration", meta)
+        self.assertEqual((status, note), ("done", "含有AI生成内容"))
+
+    def test_opt_toggle(self):
+        meta = empty_meta()
+        self.assertEqual(self.derive("xigua", "sync_douyin", meta)[0],
+                         "skip")
+        meta["sync_douyin"] = True
+        status, note = self.derive("xigua", "sync_douyin", meta)
+        self.assertEqual((status, note), ("done", "已开启"))
+
+    def test_opt_chips_and_max(self):
+        meta = empty_meta()
+        self.assertEqual(self.derive("instagram", "collab", meta)[0],
+                         "skip")
+        meta["collab"] = ["alice", "bob"]
+        status, note = self.derive("instagram", "collab", meta)
+        self.assertEqual(status, "done")
+        self.assertIn("alice", note)
+        meta["collab"] = ["a", "b", "c", "d"]
+        status, note = self.derive("instagram", "collab", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("超过上限", note)
+
+    def test_reminder_always_skip(self):
+        meta = empty_meta()
+        status, note = self.derive("youtube", "end_screen", meta)
+        self.assertEqual(status, "skip")
+        self.assertIn("手动完成", note)
+        status, note = self.derive("instagram", "product_tags", meta)
+        self.assertEqual(status, "skip")
+
+    def test_tags_over_max_fails(self):
+        meta = empty_meta()
+        meta["tags"] = ["a", "b", "c", "d", "e", "f"]
+        status, note = self.derive("douyin", "topics", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("超过上限", note)
+
+    def test_description_over_limit_fails(self):
+        meta = empty_meta()
+        meta["description"] = "字" * 301
+        status, note = self.derive("zhihu", "description", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("300", note)
+
+
+class TestYtChapters(unittest.TestCase):
+    def derive(self, desc):
+        meta = empty_meta()
+        meta["description"] = desc
+        p = PLATFORMS["youtube"]
+        step = next(st for st in p.steps if st.key == "yt_chapters")
+        return derive_step(p, step, {}, meta)
+
+    def test_valid(self):
+        status, note = self.derive(
+            "00:00 开场\n01:30 路线\n05:00 总结")
+        self.assertEqual((status, note), ("done", "章节 3 个"))
+
+    def test_valid_hours(self):
+        status, note = self.derive(
+            "0:00 intro\n10:00 middle\n1:02:03 end")
+        self.assertEqual(status, "done")
+        self.assertIn("3", note)
+
+    def test_none_skips(self):
+        status, note = self.derive("没有时间戳的说明")
+        self.assertEqual(status, "skip")
+        self.assertIn("未设置章节", note)
+
+    def test_first_not_zero_fails(self):
+        status, note = self.derive("00:10 开场\n01:00 中\n02:00 尾")
+        self.assertEqual(status, "fail")
+        self.assertIn("00:00", note)
+
+    def test_too_few_fails(self):
+        status, note = self.derive("00:00 开场\n01:00 尾")
+        self.assertEqual(status, "fail")
+        self.assertIn("3", note)
+
+    def test_gap_too_small_fails(self):
+        status, note = self.derive("00:00 开场\n00:05 太近\n01:00 尾")
+        self.assertEqual(status, "fail")
+        self.assertIn("10", note)
+
+    def test_not_ascending_fails(self):
+        status, note = self.derive("00:00 开场\n02:00 中\n01:00 倒退")
+        self.assertEqual(status, "fail")
+
+
+class TestPollAndThread(unittest.TestCase):
+    def derive(self, pid, key, meta):
+        p = PLATFORMS[pid]
+        step = next(st for st in p.steps if st.key == key)
+        return derive_step(p, step, {}, meta)
+
+    def test_poll_empty_skips(self):
+        self.assertEqual(
+            self.derive("x", "poll_options", empty_meta())[0], "skip")
+
+    def test_poll_ok(self):
+        meta = empty_meta()
+        meta["poll_options"] = ["去", "不去"]
+        status, note = self.derive("x", "poll_options", meta)
+        self.assertEqual(status, "done")
+        self.assertIn("去", note)
+
+    def test_poll_single_fails(self):
+        meta = empty_meta()
+        meta["poll_options"] = ["只有一个"]
+        self.assertEqual(
+            self.derive("x", "poll_options", meta)[0], "fail")
+
+    def test_poll_over_max_fails(self):
+        meta = empty_meta()
+        meta["poll_options"] = ["a", "b", "c", "d", "e"]
+        status, note = self.derive("x", "poll_options", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("超过上限", note)
+        # 微博上限 8，同样的 5 个选项合法
+        self.assertEqual(
+            self.derive("weibo", "poll_options", meta)[0], "done")
+
+    def test_poll_option_too_long_fails_on_x(self):
+        meta = empty_meta()
+        meta["poll_options"] = ["长" * 26, "短"]
+        status, note = self.derive("x", "poll_options", meta)
+        self.assertEqual(status, "fail")
+        self.assertIn("25", note)
+        meta["poll_options"] = ["长" * 25, "短"]
+        self.assertEqual(
+            self.derive("x", "poll_options", meta)[0], "done")
+
+    def test_thread_split(self):
+        meta = empty_meta()
+        meta["description"] = "字" * 600
+        meta["thread"] = True
+        status, note = self.derive("x", "thread", meta)
+        self.assertEqual(status, "done")
+        self.assertIn("拆为 3 条", note)
+        # 正文步骤超限但开拆串 -> 不 fail
+        status, note = self.derive("x", "body", meta)
+        self.assertEqual(status, "done")
+        self.assertIn("拆为 3 条", note)
+
+    def test_thread_off_body_over_limit_fails(self):
+        meta = empty_meta()
+        meta["description"] = "字" * 600
+        self.assertEqual(self.derive("x", "body", meta)[0], "fail")
+        self.assertEqual(self.derive("x", "thread", meta)[0], "skip")
+
+    def test_thread_on_body_ok(self):
+        meta = empty_meta()
+        meta["description"] = "短正文"
+        meta["thread"] = True
+        self.assertEqual(self.derive("x", "thread", meta)[0], "done")
+        self.assertEqual(self.derive("x", "body", meta)[0], "done")
+
+    def test_stepdef_defaults(self):
+        step = StepDef("k", "标签", "opt_chips")
+        self.assertEqual((step.max_items, step.limit), (0, 0))
 
 
 if __name__ == "__main__":

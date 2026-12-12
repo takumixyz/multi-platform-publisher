@@ -232,7 +232,11 @@ async def _fill_platform(page, platform, episode, meta, log, debug):
             ok, note = await _do_step(page, platform, step, episode, resolved)
         except Exception as exc:
             ok, note = False, f"填写出错：{exc}"
-        if ok:
+        if ok is None:
+            # 通用可选步骤没找到控件/无选择器：如实跳过，提示手动完成，
+            # 不算失败、更不假报成功（见 _do_generic_step）
+            record(step, "skip", note or "需在平台页面手动完成")
+        elif ok:
             record(step, "done", note or pre_note)
         else:
             snap = await _snapshot(page, platform.id, step.key) if debug else ""
@@ -240,10 +244,103 @@ async def _fill_platform(page, platform, episode, meta, log, debug):
     return results
 
 
+GENERIC_KINDS = {"opt_text", "opt_select", "opt_toggle", "opt_chips",
+                 "reminder", "poll", "thread", "yt_chapters"}
+
+
+async def _click_first(page, selectors, timeout=3000) -> bool:
+    for sel in selectors:
+        try:
+            await page.locator(sel).first.click(timeout=timeout)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+async def _do_generic_step(page, platform, step, meta):
+    """通用可选步骤的 best-effort 填写 -> (True/None, 说明)。
+
+    只认 platform.selectors[step.key] 里声明的选择器（占位，需真机校准）：
+    有选择器就试着填/点，成功才报 done；没有选择器或没找到控件，一律
+    返回 None（跳过）并提示需手动完成，绝不假报成功。只填写，不发布。
+    """
+    kind, key = step.kind, step.key
+    selectors = list((platform.selectors or {}).get(key) or [])
+    value = meta.get(key)
+
+    if kind == "reminder":
+        return None, "需在平台页面手动完成"
+    if kind == "yt_chapters":
+        # 章节时间戳已随说明一起填入，YouTube 会自动生成；是否生效需检查
+        return None, ("章节时间戳已在说明中，发布后检查章节是否生效；"
+                      "未生效需在平台页面手动完成")
+    if kind == "thread":
+        body = (meta.get("description") or "").strip() or \
+            (meta.get("title") or "").strip()
+        try:
+            limit = int(meta.get("x_char_limit") or 280)
+        except (TypeError, ValueError):
+            limit = 280
+        if limit and len(body) > limit:
+            n = -(-len(body) // limit)
+            return None, f"正文超限需拆为 {n} 条，需在平台页面手动完成"
+        return True, "正文未超限，无需拆分"
+
+    manual = f"已设置「{step.label}」，需在平台页面手动完成"
+    if not selectors:
+        return None, manual
+
+    if kind == "opt_text":
+        if await _fill_first(page, selectors, str(value or "")):
+            return True, str(value)
+        return None, manual + "（页面上没找到对应输入框）"
+
+    if kind == "opt_select":
+        text = str(value or "")
+        if await _fill_first(page, selectors, text):
+            return True, text
+        if await _click_first(page, selectors):
+            await page.wait_for_timeout(600)
+            if await _click_text(page, [text]):
+                return True, text
+        return None, manual + "（页面上没找到对应选项）"
+
+    if kind == "opt_toggle":
+        if await _click_first(page, selectors):
+            return True, "已开启（检查开关状态）"
+        return None, manual + "（页面上没找到对应开关）"
+
+    if kind in ("opt_chips", "poll"):
+        items = value if isinstance(value, (list, tuple)) else [value]
+        items = [str(x) for x in items if str(x).strip()]
+        for selector in selectors:
+            try:
+                loc = page.locator(selector).first
+                await loc.click(timeout=3000)
+                for item in items:
+                    await page.keyboard.insert_text(item)
+                    await page.keyboard.press("Enter")
+                    await page.wait_for_timeout(300)
+                return True, "、".join(items) + "（检查已添加）"
+            except Exception:
+                continue
+        return None, manual + "（页面上没找到对应输入框）"
+
+    return None, manual
+
+
 async def _do_step(page, platform, step, episode, meta):
-    """真正往页面里填一步 -> (成功?, 说明)。找不到控件返回 (False, 原因)。"""
+    """真正往页面里填一步 -> (成功?, 说明)。
+
+    True=已填，False=失败，None=跳过需手动完成（通用可选步骤）。
+    找不到控件返回 (False, 原因)，通用步骤返回 (None, 原因)。
+    """
     kind = step.kind
     sel = platform.selectors or {}
+
+    if kind in GENERIC_KINDS:
+        return await _do_generic_step(page, platform, step, meta)
 
     if kind == "upload":
         if await _set_file(page, episode["video"], "video"):

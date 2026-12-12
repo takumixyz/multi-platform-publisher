@@ -100,7 +100,7 @@ class IoBridge implements FsBridge {
       videoSize: videos.isEmpty ? 0 : videos.first.lengthSync(),
       covers: covers,
       coverBytes: coverBytes,
-      metaSource: meta['source'] as String?,
+      metaSource: meta['_meta_source'] as String?,
       meta: meta,
     );
   }
@@ -166,7 +166,7 @@ class IoBridge implements FsBridge {
     } else {
       raw = {
         for (final e in ep.meta.entries)
-          if (e.key != 'source' && e.key != 'error') e.key: e.value,
+          if (e.key != '_meta_source' && e.key != 'error') e.key: e.value,
       };
       note = 'err.createdPublishJson';
     }
@@ -189,8 +189,8 @@ class IoBridge implements FsBridge {
             : <String, dynamic>{};
         sub[parts.last] = v;
         override[parts.first] = sub;
-      } else if (key == 'tags') {
-        override[key] = cleanTags(v);
+      } else if (listMetaKeys.contains(key)) {
+        override[key] = cleanListFor(key, v);
       } else {
         override[key] = v;
       }
@@ -227,8 +227,8 @@ class IoBridge implements FsBridge {
           () => <String, dynamic>{},
         ) as Map<String, dynamic>;
         sub[parts.last] = v;
-      } else if (key == 'tags') {
-        override[key] = cleanTags(v);
+      } else if (listMetaKeys.contains(key)) {
+        override[key] = cleanListFor(key, v);
       } else {
         override[key] = v;
       }

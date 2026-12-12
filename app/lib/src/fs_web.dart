@@ -53,8 +53,8 @@ class WebBridge implements FsBridge {
           () => <String, dynamic>{},
         ) as Map<String, dynamic>;
         sub[parts.last] = v;
-      } else if (key == 'tags') {
-        override[key] = cleanTags(v);
+      } else if (listMetaKeys.contains(key)) {
+        override[key] = cleanListFor(key, v);
       } else {
         override[key] = v;
       }

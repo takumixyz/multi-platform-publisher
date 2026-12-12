@@ -114,8 +114,8 @@ class AppStore extends ChangeNotifier {
               : <String, dynamic>{};
           sub[parts.last] = v;
           override[parts.first] = sub;
-        } else if (key == 'tags') {
-          override[key] = cleanTags(v);
+        } else if (listMetaKeys.contains(key)) {
+          override[key] = cleanListFor(key, v);
         } else {
           override[key] = v;
         }
@@ -540,7 +540,7 @@ class AppStore extends ChangeNotifier {
 dynamic fieldValueFromMeta(FieldDef f, Meta resolved) {
   switch (f.type) {
     case 'chips':
-      return cleanTags(resolved['tags']);
+      return cleanListFor(f.key, resolved[f.key]);
     case 'toggle':
       if (f.key == 'chapters') {
         return '${resolved['chapters'] ?? ''}'.trim().isNotEmpty;

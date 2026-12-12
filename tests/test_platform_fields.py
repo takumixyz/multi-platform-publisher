@@ -10,7 +10,15 @@ from onefish.server import episode_detail
 
 KNOWN_KEYS = {"title", "short_title", "description", "tags", "category",
               "type", "save_permission", "chapters", "privacy", "schedule",
-              "declarations.ai_generated", "declarations.original", "cover"}
+              "declarations.ai_generated", "declarations.original", "cover",
+              "collection", "location", "declaration", "linked_article",
+              "topic", "source", "subtitles", "super_topic", "domain",
+              "originality", "playlist", "yt_category", "made_for_kids",
+              "license", "allow_comments", "allow_duet", "allow_stitch",
+              "branded_content", "alt_text", "poll_duration",
+              "mentions", "collab", "poll_options",
+              "audience_subtitles", "sync_douyin", "ai_label",
+              "crosspost", "thread"}
 FIELD_TYPES = {"text", "textarea", "chips", "select", "toggle", "datetime", "cover"}
 
 
@@ -42,6 +50,138 @@ class TestFieldSchema(unittest.TestCase):
         self.assertNotIn("schedule", fields("zhihu"))
         self.assertNotIn("schedule", fields("instagram"))
         self.assertEqual(fields("x")["description"].limit, 280)
+
+    def test_expanded_fields_per_platform(self):
+        def fields(pid):
+            return {f.key: f for f in PLATFORMS[pid].fields}
+        def steps(pid):
+            return {st.key: st for st in PLATFORMS[pid].steps}
+        decl_values = ["", "含有虚构演绎内容", "含有AI生成内容",
+                       "含有营销信息", "内容为转载", "内容为个人观点",
+                       "无需标注"]
+        def decl_opts(pid):
+            return [o[0] if isinstance(o, tuple) else o
+                    for o in fields(pid)["declaration"].options]
+        # 抖音
+        self.assertEqual(fields("douyin")["description"].limit, 1000)
+        self.assertEqual(fields("douyin")["tags"].max_items, 5)
+        self.assertEqual(steps("douyin")["topics"].max_items, 5)
+        for key in ("collection", "location", "declaration"):
+            self.assertIn(key, fields("douyin"))
+            self.assertIn(key, steps("douyin"))
+        self.assertEqual(fields("douyin")["declaration"].label, "自主声明")
+        self.assertEqual(decl_opts("douyin"), decl_values)
+        # 小红书
+        self.assertEqual(fields("xiaohongshu")["description"].limit, 1000)
+        self.assertEqual(fields("xiaohongshu")["tags"].max_items, 10)
+        for key in ("collection", "location", "mentions", "declaration"):
+            self.assertIn(key, fields("xiaohongshu"))
+        self.assertEqual(fields("xiaohongshu")["mentions"].type, "chips")
+        self.assertEqual(decl_opts("xiaohongshu"), decl_values)
+        # 视频号
+        for key in ("collection", "location", "linked_article",
+                    "declaration"):
+            self.assertIn(key, fields("shipinhao"))
+        self.assertIn("粘贴已发布文章链接",
+                      fields("shipinhao")["linked_article"].help)
+        # B站
+        self.assertEqual(fields("bilibili")["description"].limit, 2000)
+        for key in ("collection", "topic", "source", "subtitles",
+                    "audience_subtitles", "declaration"):
+            self.assertIn(key, fields("bilibili"), key)
+            self.assertIn(key, steps("bilibili"), key)
+        self.assertIn("投后不可改", fields("bilibili")["topic"].help)
+        self.assertIn("转载时必填", fields("bilibili")["source"].help)
+        self.assertIn("SRT/ASS", fields("bilibili")["subtitles"].help)
+        self.assertEqual(fields("bilibili")["audience_subtitles"].type,
+                         "toggle")
+        # 快手
+        self.assertEqual(fields("kuaishou")["tags"].max_items, 4)
+        self.assertEqual(steps("kuaishou")["topics"].max_items, 4)
+        for key in ("collection", "location", "declaration"):
+            self.assertIn(key, fields("kuaishou"))
+        self.assertEqual(fields("kuaishou")["declaration"].label, "作者声明")
+        # 微博
+        self.assertEqual(fields("weibo")["title"].limit, 30)
+        self.assertEqual(steps("weibo")["title"].kind, "opt_text")
+        self.assertEqual(steps("weibo")["title"].limit, 30)
+        for key in ("super_topic", "collection", "location",
+                    "poll_options", "declaration",
+                    "declarations.original"):
+            self.assertIn(key, fields("weibo"), key)
+        self.assertEqual(fields("weibo")["poll_options"].max_items, 8)
+        self.assertEqual(steps("weibo")["poll_options"].kind, "poll")
+        self.assertEqual(steps("weibo")["poll_options"].max_items, 8)
+        self.assertEqual(steps("weibo")["decl_original"].kind,
+                         "decl_original")
+        # 知乎
+        self.assertEqual(fields("zhihu")["description"].limit, 300)
+        for key in ("domain", "originality", "declaration"):
+            self.assertIn(key, fields("zhihu"))
+        orig = [o[0] if isinstance(o, tuple) else o
+                for o in fields("zhihu")["originality"].options]
+        self.assertEqual(orig, ["", "原创", "转载"])
+        # 西瓜
+        self.assertEqual(fields("xigua")["tags"].max_items, 5)
+        for key in ("collection", "declarations.original", "sync_douyin"):
+            self.assertIn(key, fields("xigua"), key)
+        self.assertEqual(steps("xigua")["sync_douyin"].kind, "opt_toggle")
+        # YouTube
+        self.assertEqual(fields("youtube")["description"].limit, 5000)
+        for key in ("playlist", "yt_category", "made_for_kids",
+                    "license", "subtitles"):
+            self.assertIn(key, fields("youtube"), key)
+            self.assertIn(key, steps("youtube"), key)
+        cats = [o[0] if isinstance(o, tuple) else o
+                for o in fields("youtube")["yt_category"].options]
+        self.assertEqual(cats[0], "")
+        self.assertEqual(len(cats), 16)
+        self.assertIn("Education", cats)
+        self.assertIn("Nonprofits & Activism", cats)
+        lic = [o[0] if isinstance(o, tuple) else o
+               for o in fields("youtube")["license"].options]
+        self.assertEqual(lic, ["", "标准 YouTube 许可",
+                               "Creative Commons (CC BY)"])
+        self.assertEqual(steps("youtube")["yt_chapters"].kind,
+                         "yt_chapters")
+        self.assertEqual(steps("youtube")["end_screen"].kind, "reminder")
+        # TikTok
+        self.assertEqual(fields("tiktok")["tags"].max_items, 5)
+        self.assertIn("建议≤5", fields("tiktok")["tags"].help)
+        for key in ("playlist", "allow_comments", "allow_duet",
+                    "allow_stitch", "branded_content", "ai_label"):
+            self.assertIn(key, fields("tiktok"), key)
+        brand = [o[0] if isinstance(o, tuple) else o
+                 for o in fields("tiktok")["branded_content"].options]
+        self.assertEqual(brand, ["", "自己的品牌", "付费合作"])
+        # X
+        self.assertEqual(fields("x")["alt_text"].type, "textarea")
+        self.assertEqual(fields("x")["alt_text"].limit, 1000)
+        self.assertIn("仅图片", fields("x")["alt_text"].help)
+        self.assertEqual(fields("x")["poll_options"].max_items, 4)
+        self.assertEqual(steps("x")["poll_options"].kind, "poll")
+        self.assertEqual(steps("x")["poll_options"].max_items, 4)
+        self.assertEqual(steps("x")["poll_options"].limit, 25)
+        dur = [o[0] if isinstance(o, tuple) else o
+               for o in fields("x")["poll_duration"].options]
+        self.assertEqual(dur, ["", "5分钟", "1小时", "6小时", "1天",
+                               "3天", "7天"])
+        self.assertEqual(fields("x")["thread"].type, "toggle")
+        self.assertEqual(steps("x")["thread"].kind, "thread")
+        # Instagram
+        self.assertEqual(fields("instagram")["tags"].max_items, 5)
+        self.assertEqual(fields("instagram")["collab"].max_items, 3)
+        self.assertEqual(fields("instagram")["mentions"].max_items, 20)
+        for key in ("collab", "location", "mentions", "ai_label"):
+            self.assertIn(key, fields("instagram"), key)
+        self.assertEqual(steps("instagram")["product_tags"].kind,
+                         "reminder")
+        # Facebook
+        self.assertEqual(fields("facebook")["tags"].max_items, 5)
+        self.assertEqual(steps("facebook")["tags"].kind, "opt_chips")
+        for key in ("tags", "playlist", "subtitles", "crosspost"):
+            self.assertIn(key, fields("facebook"), key)
+            self.assertIn(key, steps("facebook"), key)
 
     def test_public_platforms_include_fields_and_brand(self):
         for p in public_platforms():
