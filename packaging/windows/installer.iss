@@ -140,11 +140,9 @@ begin
   if UninstallSilent then
     Exit;
 
-  Form := CreateCustomForm;
+  Form := CreateCustomForm(ScaleX(420), ScaleY(196), True, True);
   try
     Form.Caption := CustomMessage('KeepUserDataCaption');
-    Form.ClientWidth := ScaleX(420);
-    Form.ClientHeight := ScaleY(196);
     Form.Position := poScreenCenter;
 
     LabelText := TNewStaticText.Create(Form);
