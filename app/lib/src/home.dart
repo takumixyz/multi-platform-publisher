@@ -12,6 +12,7 @@ import 'models.dart';
 import 'sheets.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'workspace.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -43,11 +44,12 @@ class _HomePageState extends State<HomePage> {
       builder: (context, _) {
         return CallbackShortcuts(
           bindings: {
-            const SingleActivator(
-              LogicalKeyboardKey.keyS,
-              control: true,
-              meta: true,
-            ): () =>
+            // Same shortcut on both platforms: Ctrl+S on Windows,
+            // Cmd+S on macOS (meta is the Windows key on Windows,
+            // so a single control+meta activator would need both).
+            const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+                setState(() => _sidebarVisible = !_sidebarVisible),
+            const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
                 setState(() => _sidebarVisible = !_sidebarVisible),
           },
           child: Focus(
@@ -510,63 +512,8 @@ class _Sidebar extends StatelessWidget {
     );
   }
 
-  Future<void> _chooseRoot(BuildContext context) async {
-    if (store.fs.isDesktop) {
-      final picked = await store.fs.pickFolder(store.s.t('chooseRoot'));
-      if (picked != null && picked.isNotEmpty) {
-        await store.setRoot(picked);
-        if (context.mounted)
-          showToast(context, store.s.t('switched'), success: true);
-        return;
-      }
-    }
-    if (!context.mounted) return;
-    final controller = TextEditingController(text: store.rootPath);
-    await showGlassDialog(
-      context: context,
-      builder: (context) {
-        final mac = context.mac;
-        Future<void> confirm() async {
-          await store.setRoot(controller.text.trim());
-          if (context.mounted) Navigator.of(context).pop();
-        }
-
-        return GlassSheet(
-          title: store.s.t('chooseRoot'),
-          width: 560,
-          onEnter: confirm,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                store.fs.isDesktop
-                    ? store.s.t('enterPath')
-                    : store.s.t('webNoFolder'),
-                style: mac.caption,
-              ),
-              const SizedBox(height: 14),
-              MacTextField(
-                controller: controller,
-                placeholder: store.s.t('pathPlaceholder'),
-                onSubmitted: (_) => confirm(),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  GlassButton(
-                    label: store.s.t('ok'),
-                    prominent: true,
-                    onTap: confirm,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  Future<void> _chooseRoot(BuildContext context) =>
+      chooseWorkspaceFolder(context, store);
 }
 
 /// Middle column: sits directly on the base — no card, border or

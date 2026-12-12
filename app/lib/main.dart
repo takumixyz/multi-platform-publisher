@@ -44,6 +44,10 @@ class MultiPlatformPublisherApp extends StatelessWidget {
                 : Motion.scaled(Motion.slow),
             themeAnimationCurve: Motion.curveInOut,
             locale: Locale(store.localeCode.split('-').first),
+            // One scroll feel on Windows and macOS: restrained
+            // clamping physics (no rubber-band gimmick with a mouse
+            // wheel), overlay scrollbar that fades when idle.
+            scrollBehavior: const _MacScrollBehavior(),
             builder: (context, child) => _CrossfadeVeil(
               // Brightness is read from the resolved theme so a system
               // appearance change crossfades too, not just the setting.
@@ -113,5 +117,26 @@ class _CrossfadeVeilState extends State<_CrossfadeVeil> {
         ),
       ],
     );
+  }
+}
+
+/// Identical scrolling on Windows and macOS: clamping physics with
+/// momentum from trackpad/wheel, no overscroll bounce, and an
+/// overlay scrollbar (theme hides it at rest; it fades in while
+/// scrolling or hovering the edge).
+class _MacScrollBehavior extends MaterialScrollBehavior {
+  const _MacScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return Scrollbar(controller: details.controller, child: child);
   }
 }

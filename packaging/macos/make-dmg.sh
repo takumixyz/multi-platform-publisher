@@ -18,6 +18,9 @@ mkdir -p "$DIST" "$STAGE"
 ditto "$APP_SRC" "$STAGE/$APP_NAME"
 codesign --force --deep --sign - "$STAGE/$APP_NAME"
 ln -s /Applications "$STAGE/Applications"
+# Uninstaller: keeps user data by default (see the script header).
+cp "$ROOT/packaging/macos/uninstall.command" "$STAGE/uninstall.command"
+chmod +x "$STAGE/uninstall.command"
 
 hdiutil create \
   -volname "Multi-Platform Publisher" \

@@ -23,6 +23,12 @@
 
 发行版由 `.github/workflows/release.yml` 在 `v*` 标签时构建（Windows 安装包用 Inno Setup，macOS DMG 用 `packaging/macos/make-dmg.sh`）。
 
+## 卸载
+
+Windows：在设置 → 应用中卸载（或用开始菜单入口）。程序文件、快捷方式、缓存和填充快照总是会被删除。卸载程序会显示「保留用户数据」选项，默认勾选：`%USERPROFILE%\.multi-platform-publisher\` 与 `%USERPROFILE%\.multi-platform-publisher-flutter\`（及改名前的 `.onefish` 位置）中的设置、配置和平台登录状态会保留，除非你取消勾选。静默卸载默认保留用户数据，除非加 `/DELETEUSERDATA=1`。无论哪种选择，素材文件夹都不会被触碰。
+
+macOS：运行 DMG 里的 `uninstall.command`（或仓库中的 `packaging/macos/uninstall.command`）。它会删除应用、缓存、偏好设置、日志和保存状态，并询问「Keep user data? [Y/n]」——默认保留；只有回答 `n` 才会一并删除设置、平台登录 profile 和快照（`~/.multi-platform-publisher`、`~/.multi-platform-publisher-flutter` 及改名前的 `.onefish` 位置）。`--dry-run` 预览，`--keep-data` / `--delete-data` 跳过询问。Homebrew：`brew uninstall --cask multi-platform-publisher` 保留用户数据，加 `--zap` 一并删除。无论哪种选择，素材文件夹都不会被触碰。
+
 ## 从源码运行
 
 ### Flutter 版

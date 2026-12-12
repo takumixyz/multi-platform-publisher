@@ -17,15 +17,20 @@ class IoBridge implements FsBridge {
 
   @override
   bool get isDesktop => true;
+  @override
+  bool get isWindows => Platform.isWindows;
 
   @override
   String get platformLabel =>
       '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
 
-  String get _homeDir =>
-      Platform.environment['HOME'] ??
-      Platform.environment['USERPROFILE'] ??
-      '.';
+  String get _homeDir => Platform.isWindows
+      ? (Platform.environment['USERPROFILE'] ??
+            Platform.environment['HOME'] ??
+            '.')
+      : (Platform.environment['HOME'] ??
+            Platform.environment['USERPROFILE'] ??
+            '.');
 
   String get _settingsDir => '$_homeDir/.multi-platform-publisher-flutter';
 
@@ -135,14 +140,7 @@ class IoBridge implements FsBridge {
 
   @override
   Future<List<Episode>> scan(String rootPath) async {
-    var p = rootPath.trim();
-    if (p.startsWith('~/')) {
-      final home =
-          Platform.environment['HOME'] ??
-          Platform.environment['USERPROFILE'] ??
-          '';
-      p = '$home/${p.substring(2)}';
-    }
+    final p = _expandHome(rootPath);
     final root = Directory(p);
     if (!root.existsSync()) {
       throw 'err.rootMissing|$p';
@@ -355,7 +353,7 @@ class IoBridge implements FsBridge {
       if (Platform.isMacOS) {
         final r = await Process.run('osascript', [
           '-e',
-          'POSIX path of (choose folder with prompt "${prompt.replaceAll('"', '')}")',
+          'POSIX path of (choose folder with prompt "${prompt.replaceAll('\\', '').replaceAll('"', '')}")',
         ]);
         final out = '${r.stdout}'.trim();
         return out.isEmpty ? null : out;
@@ -363,6 +361,7 @@ class IoBridge implements FsBridge {
       if (Platform.isWindows) {
         final r = await Process.run('powershell', [
           '-NoProfile',
+          '-STA',
           '-Command',
           "Add-Type -AssemblyName System.Windows.Forms; \$d=New-Object System.Windows.Forms.FolderBrowserDialog; \$d.Description='${prompt.replaceAll("'", '')}'; if(\$d.ShowDialog() -eq 'OK'){ \$d.SelectedPath }",
         ]);
@@ -389,7 +388,9 @@ class IoBridge implements FsBridge {
     final dir = engineDir.trim();
     if (dir.isEmpty || platformIds.isEmpty) return null;
     if (!File('$dir/publisher/__main__.py').existsSync()) return null;
-    for (final exe in ['python3', 'python', 'py']) {
+    for (final exe in Platform.isWindows
+        ? const ['py', 'python', 'python3']
+        : const ['python3', 'python']) {
       try {
         final r = await Process.run(exe, [
           '-m',
@@ -409,7 +410,8 @@ class IoBridge implements FsBridge {
             }
           } catch (_) {}
         }
-        return null;
+        // No JSON from this interpreter (e.g. the Windows python3
+        // Store stub): fall through to the next name.
       } catch (_) {
         continue; // try next interpreter name
       }
@@ -545,5 +547,233 @@ class IoBridge implements FsBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  // ---- Uninstall / Remove data (docs/uninstall.md) ----
+  // Note: on sandboxed macOS, $_homeDir is the app container, so
+  // these paths are the container copies; the Python engine's real
+  // ~/.multi-platform-publisher is removed by the macOS uninstall
+  // script / Homebrew zap, not from inside the sandbox.
+
+  String get _engineHome => '$_homeDir/.multi-platform-publisher';
+  String get _legacyEngineHome => '$_homeDir/.onefish';
+  String get _diagnosticsDir => '$_settingsDir/diagnostics';
+
+  @override
+  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async {
+    DataLocation loc(String path, DataCategory c) => DataLocation(
+      path,
+      c,
+      exists: FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound,
+    );
+    return [
+      loc(_settingsDir, DataCategory.settings),
+      loc(_diagnosticsDir, DataCategory.cachesLogs),
+      loc(_snapshotDir, DataCategory.cachesLogs),
+      loc('$_engineHome/config.json', DataCategory.engineConfig),
+      loc('$_engineHome/browser-profile', DataCategory.signIn),
+      loc(_legacySettingsDir, DataCategory.legacy),
+      loc(_legacyEngineHome, DataCategory.legacy),
+      if (rootPath.trim().isNotEmpty) ...[
+        loc(
+          '$rootPath/.multi-platform-publisher/history.json',
+          DataCategory.history,
+        ),
+        loc('$rootPath/.onefish/history.json', DataCategory.legacy),
+      ],
+    ];
+  }
+
+  RemovalResult _deletePaths(List<String> paths) {
+    final removed = <String>[];
+    final failures = <String, String>{};
+    for (final path in paths) {
+      try {
+        final type = FileSystemEntity.typeSync(path);
+        if (type == FileSystemEntityType.notFound) continue;
+        if (type == FileSystemEntityType.directory) {
+          Directory(path).deleteSync(recursive: true);
+        } else {
+          File(path).deleteSync();
+        }
+        removed.add(path);
+      } catch (e) {
+        failures[path] = '$e';
+      }
+    }
+    return RemovalResult(removed: removed, failures: failures);
+  }
+
+  @override
+  Future<RemovalResult> clearCachesAndLogs() async =>
+      _deletePaths([_snapshotDir, _diagnosticsDir]);
+
+  @override
+  Future<RemovalResult> removeAppData({
+    required bool keepUserData,
+    String rootPath = '',
+  }) async {
+    if (keepUserData) return clearCachesAndLogs();
+    // Full wipe. Only exact known app paths under the home dir, plus
+    // the two history files under the episodes root — episode
+    // folders themselves are never touched. Nothing is recreated:
+    // deletion runs last and no settings write follows it.
+    final result = _deletePaths([
+      _settingsDir,
+      _legacySettingsDir,
+      _engineHome,
+      _legacyEngineHome,
+      if (rootPath.trim().isNotEmpty) ...[
+        '$rootPath/.multi-platform-publisher/history.json',
+        '$rootPath/.onefish/history.json',
+      ],
+    ]);
+    _linksCache.clear();
+    // Drop the now-empty history dot-dirs under the root, if empty.
+    if (rootPath.trim().isNotEmpty) {
+      for (final name in ['.multi-platform-publisher', '.onefish']) {
+        try {
+          final d = Directory('$rootPath/$name');
+          if (d.existsSync() && d.listSync().isEmpty) d.deleteSync();
+        } catch (_) {}
+      }
+    }
+    return result;
+  }
+
+  // ---- Workspace folder switching ----
+
+  String _expandHome(String path) {
+    var p = path.trim();
+    if (p.startsWith('~/') || p.startsWith('~\\')) {
+      p = '$_homeDir/${p.substring(2)}';
+    }
+    return p;
+  }
+
+  /// Canonical form for same/nested checks: absolute, symlinks
+  /// resolved when the path exists, no trailing separator.
+  String _canonical(String path) {
+    var p = _expandHome(path);
+    try {
+      p = Directory(p).resolveSymbolicLinksSync();
+    } catch (_) {
+      p = Directory(p).absolute.path;
+    }
+    while (p.length > 1 && (p.endsWith('/') || p.endsWith('\\'))) {
+      p = p.substring(0, p.length - 1);
+    }
+    // Windows filesystems are case-insensitive; macOS APFS is
+    // usually too, but resolveSymbolicLinksSync already returns
+    // the on-disk casing there. Lowercasing only on Windows keeps
+    // same/nested detection identical in effect on both.
+    return Platform.isWindows ? p.toLowerCase() : p;
+  }
+
+  @override
+  Future<MigrationResult> migrateWorkspace(
+    String fromRoot,
+    String toRoot,
+  ) async {
+    final from = _canonical(fromRoot);
+    final to = _canonical(toRoot);
+    final sep = Platform.pathSeparator;
+    final fold = (Platform.isWindows || Platform.isMacOS)
+        ? (String x) => x.toLowerCase()
+        : (String x) => x;
+    if (fold(from) == fold(to)) throw 'err.workspaceSame';
+    if (fold(to).startsWith('${fold(from)}$sep') ||
+        fold(from).startsWith('${fold(to)}$sep')) {
+      throw 'err.workspaceNested';
+    }
+    final src = Directory(from);
+    if (!src.existsSync()) throw 'err.rootMissing|$from';
+    final dst = Directory(to);
+    try {
+      dst.createSync(recursive: true);
+    } catch (e) {
+      throw 'err.writeFailed|$to';
+    }
+
+    var copiedEpisodes = 0;
+    var copiedFiles = 0;
+    final skipped = <String>[];
+    final failures = <String, String>{};
+
+    Future<void> copyFile(File file, String rel) async {
+      final target = File('$to$sep$rel');
+      if (target.existsSync() || Link(target.path).existsSync()) {
+        skipped.add(rel);
+        return;
+      }
+      try {
+        target.parent.createSync(recursive: true);
+        await file.copy(target.path);
+        // Verify: a truncated copy must not pass as migrated.
+        if (target.lengthSync() != file.lengthSync()) {
+          failures[rel] = 'size mismatch after copy';
+          try {
+            target.deleteSync();
+          } catch (_) {}
+          return;
+        }
+        copiedFiles++;
+      } catch (e) {
+        failures[rel] = '$e';
+      }
+    }
+
+    Future<void> copyDir(Directory dir, String rel) async {
+      List<FileSystemEntity> entries;
+      try {
+        entries = dir.listSync(followLinks: false);
+      } catch (e) {
+        failures[rel] = '$e';
+        return;
+      }
+      entries.sort((a, b) => a.path.compareTo(b.path));
+      for (final e in entries) {
+        final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        final childRel = '$rel$sep$name';
+        if (e is Link) {
+          skipped.add(childRel);
+        } else if (e is Directory) {
+          await copyDir(e, childRel);
+        } else if (e is File) {
+          await copyFile(e, childRel);
+        }
+      }
+    }
+
+    final entries = src.listSync(followLinks: false)
+      ..sort((a, b) => a.path.compareTo(b.path));
+    for (final e in entries) {
+      final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      if (e is Link) {
+        skipped.add(name);
+      } else if (e is Directory) {
+        // Episode folders plus the tool data directory; other
+        // hidden entries (.git, .DS_Store dirs, legacy .onefish)
+        // stay behind.
+        if (name.startsWith('.') && name != '.multi-platform-publisher') {
+          continue;
+        }
+        final before = copiedFiles;
+        await copyDir(e, name);
+        if (!name.startsWith('.') && copiedFiles > before) {
+          copiedEpisodes++;
+        }
+      } else if (e is File) {
+        // Root-level files: the root-as-episode case (video,
+        // covers, publish.json, links.json, metadata.md).
+        await copyFile(e, name);
+      }
+    }
+    return MigrationResult(
+      copiedEpisodes: copiedEpisodes,
+      copiedFiles: copiedFiles,
+      skipped: skipped,
+      failures: failures,
+    );
   }
 }

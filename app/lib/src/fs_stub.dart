@@ -11,6 +11,8 @@ class _Stub implements FsBridge {
   @override
   bool get isDesktop => false;
   @override
+  bool get isWindows => false;
+  @override
   String get platformLabel => 'unknown';
   @override
   Future<List<Episode>> scan(String root) async => [];
@@ -67,4 +69,19 @@ class _Stub implements FsBridge {
 
   @override
   Future<String?> exportTextFile(String fileName, String content) async => null;
+  @override
+  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async => [];
+  @override
+  Future<RemovalResult> clearCachesAndLogs() async => const RemovalResult();
+  @override
+  Future<RemovalResult> removeAppData({
+    required bool keepUserData,
+    String rootPath = '',
+  }) async => const RemovalResult();
+
+  @override
+  Future<MigrationResult> migrateWorkspace(
+    String fromRoot,
+    String toRoot,
+  ) async => const MigrationResult();
 }

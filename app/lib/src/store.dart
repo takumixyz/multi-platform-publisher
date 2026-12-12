@@ -70,6 +70,20 @@ class AppStore extends ChangeNotifier {
     Motion.timeScale = effectiveSlowMotion ? slowMotionFactor : 1;
   }
 
+  /// After a full wipe nothing is persisted again this session:
+  /// settings changes stay in memory until the next launch.
+  bool persistenceSuspended = false;
+
+  Future<void> _persist(String key, String value) async {
+    if (persistenceSuspended) return;
+    await fs.writeSetting(key, value);
+  }
+
+  Future<void> _clearPersisted(String key) async {
+    if (persistenceSuspended) return;
+    await fs.clearSetting(key);
+  }
+
   /// Timestamped verbose log line (Diagnostics panel + report).
   /// Callers must never log credentials or session data.
   void addLog(String message) {
@@ -184,7 +198,7 @@ class AppStore extends ChangeNotifier {
     onboardingDone = savedOnboarding == 'true' || hadSettings;
     needsOnboarding = !onboardingDone;
     if (hadSettings && savedOnboarding != 'true') {
-      fs.writeSetting('onboardingDone', 'true');
+      _persist('onboardingDone', 'true');
     }
     localeCode = S.of(savedLocale).code;
     themeChoice = switch (savedTheme) {
@@ -256,15 +270,15 @@ class AppStore extends ChangeNotifier {
       ..clear()
       ..addAll(defaultPlatforms);
     pythonPath = enginePath.trim();
-    await fs.writeSetting('onboardingDone', 'true');
-    await fs.writeSetting('defaultPlatforms', defaultPlatforms.join(','));
-    await fs.writeSetting('pythonPath', pythonPath);
+    await _persist('onboardingDone', 'true');
+    await _persist('defaultPlatforms', defaultPlatforms.join(','));
+    await _persist('pythonPath', pythonPath);
     notifyListeners();
   }
 
   void setPythonPath(String path) {
     pythonPath = path.trim();
-    fs.writeSetting('pythonPath', pythonPath);
+    _persist('pythonPath', pythonPath);
     notifyListeners();
   }
 
@@ -278,7 +292,7 @@ class AppStore extends ChangeNotifier {
 
   void setLoginState(String platformId, bool loggedIn) {
     loginRecords[platformId] = LoginRecord(loggedIn, DateTime.now());
-    fs.writeSetting('loginStates', encodeLoginRecords(loginRecords));
+    _persist('loginStates', encodeLoginRecords(loginRecords));
     notifyListeners();
   }
 
@@ -299,7 +313,7 @@ class AppStore extends ChangeNotifier {
       }
     }
     if (undecided.length < ids.length) {
-      fs.writeSetting('loginStates', encodeLoginRecords(loginRecords));
+      _persist('loginStates', encodeLoginRecords(loginRecords));
       notifyListeners();
     }
     return undecided;
@@ -559,10 +573,7 @@ class AppStore extends ChangeNotifier {
   void _addHistory(HistoryEntry e) {
     history.insert(0, e);
     if (history.length > 50) history.removeRange(50, history.length);
-    fs.writeSetting(
-      'history',
-      jsonEncode(history.map((h) => h.toJson()).toList()),
-    );
+    _persist('history', jsonEncode(history.map((h) => h.toJson()).toList()));
   }
 
   void recordLinks(Episode ep, int count) {
@@ -580,37 +591,37 @@ class AppStore extends ChangeNotifier {
   // ---- settings setters (persisted) ----
   void setLocale(String code) {
     localeCode = S.of(code).code;
-    fs.writeSetting('locale', localeCode);
+    _persist('locale', localeCode);
     notifyListeners();
   }
 
   void setTheme(ThemeChoice c) {
     themeChoice = c;
-    fs.writeSetting('theme', c.name);
+    _persist('theme', c.name);
     notifyListeners();
   }
 
   void setGlass(double v) {
     glassTransparency = v;
-    fs.writeSetting('glass', '$v');
+    _persist('glass', '$v');
     notifyListeners();
   }
 
   void setParallel(bool v) {
     parallel = v;
-    fs.writeSetting('parallel', '$v');
+    _persist('parallel', '$v');
     notifyListeners();
   }
 
   void setDebugLog(bool v) {
     debugLog = v;
-    fs.writeSetting('debug', '$v');
+    _persist('debug', '$v');
     notifyListeners();
   }
 
   void setDiagnosticsMode(bool v) {
     diagnosticsMode = v;
-    fs.writeSetting('diagMode', '$v');
+    _persist('diagMode', '$v');
     if (v) {
       addLog(
         'diagnostics on version=$appVersion platform=${fs.platformLabel} '
@@ -623,7 +634,7 @@ class AppStore extends ChangeNotifier {
 
   void setDeveloperMode(bool v) {
     developerMode = v;
-    fs.writeSetting('devMode', '$v');
+    _persist('devMode', '$v');
     _applyMotionScale();
     if (diagnosticsMode) addLog('developer mode ${v ? 'on' : 'off'}');
     notifyListeners();
@@ -631,26 +642,26 @@ class AppStore extends ChangeNotifier {
 
   void setSlowMotion(bool v) {
     slowMotion = v;
-    fs.writeSetting('slowMotion', '$v');
+    _persist('slowMotion', '$v');
     _applyMotionScale();
     notifyListeners();
   }
 
   void setGlassBlurScale(double v) {
     glassBlurScale = v;
-    fs.writeSetting('glassBlur', '$v');
+    _persist('glassBlur', '$v');
     notifyListeners();
   }
 
   void setGlassSaturation(double v) {
     glassSaturation = v;
-    fs.writeSetting('glassSaturation', '$v');
+    _persist('glassSaturation', '$v');
     notifyListeners();
   }
 
   void setGlassDevTransparency(double v) {
     glassDevTransparency = v;
-    fs.writeSetting('glassDevTransparency', '$v');
+    _persist('glassDevTransparency', '$v');
     notifyListeners();
   }
 
@@ -658,9 +669,9 @@ class AppStore extends ChangeNotifier {
     glassBlurScale = 1;
     glassSaturation = 1.25;
     glassDevTransparency = 1;
-    fs.writeSetting('glassBlur', '1');
-    fs.writeSetting('glassSaturation', '1.25');
-    fs.writeSetting('glassDevTransparency', '1');
+    _persist('glassBlur', '1');
+    _persist('glassSaturation', '1.25');
+    _persist('glassDevTransparency', '1');
     notifyListeners();
   }
 
@@ -669,7 +680,7 @@ class AppStore extends ChangeNotifier {
   Future<void> resetOnboarding() async {
     onboardingDone = false;
     needsOnboarding = true;
-    await fs.writeSetting('onboardingDone', 'false');
+    await _persist('onboardingDone', 'false');
     if (diagnosticsMode) addLog('onboarding reset');
     notifyListeners();
   }
@@ -683,9 +694,69 @@ class AppStore extends ChangeNotifier {
     draftEpoch++;
     progress = null;
     log.clear();
-    await fs.clearSetting('history');
-    await fs.clearSetting('loginStates');
+    await _clearPersisted('history');
+    await _clearPersisted('loginStates');
     notifyListeners();
+  }
+
+  /// Settings → Uninstall: clear caches/logs only (snapshots,
+  /// diagnostics exports, in-memory log). User data stays.
+  Future<RemovalResult> clearCachesAndLogs() async {
+    final result = await fs.clearCachesAndLogs();
+    log.clear();
+    notifyListeners();
+    return result;
+  }
+
+  /// Settings → Uninstall: remove app data. [keepUserData] is the
+  /// confirmation checkbox (checked by default — see
+  /// [defaultKeepUserData]): true removes caches/logs only; false
+  /// wipes settings, sign-in records, history, engine config and
+  /// browser profile, resets in-memory state to first-run, and
+  /// suspends persistence so nothing is written back this session.
+  /// Episode folders are never touched.
+  Future<RemovalResult> removeAppData({required bool keepUserData}) async {
+    final result = await fs.removeAppData(
+      keepUserData: keepUserData,
+      rootPath: rootPath,
+    );
+    log.clear();
+    if (!keepUserData) {
+      persistenceSuspended = true;
+      history.clear();
+      loginRecords.clear();
+      drafts.clear();
+      draftEpoch++;
+      progress = null;
+      episodes = [];
+      selectedEpisodeId = null;
+      exampleLoaded = false;
+      loadError = null;
+      rootPath = '';
+      pythonPath = '';
+      themeChoice = ThemeChoice.system;
+      glassTransparency = 1.0;
+      parallel = true;
+      debugLog = true;
+      diagnosticsMode = false;
+      developerMode = false;
+      slowMotion = false;
+      glassBlurScale = 1;
+      glassSaturation = 1.25;
+      glassDevTransparency = 1;
+      _applyMotionScale();
+      included
+        ..clear()
+        ..addAll([
+          for (final p in platforms)
+            if (p.isDefault) p.id,
+        ]);
+      onboardingDone = false;
+      needsOnboarding = true;
+      // Locale stays for this session only; it is not persisted.
+    }
+    notifyListeners();
+    return result;
   }
 
   /// Diagnostics: probe every platform entry URL (13), reporting
@@ -731,8 +802,44 @@ class AppStore extends ChangeNotifier {
   Future<void> setRoot(String path) async {
     if (path.trim().isNotEmpty) exampleLoaded = false;
     rootPath = path;
-    await fs.writeSetting('root', path);
+    await _persist('root', path);
     await reload();
+  }
+
+  /// Switch the workspace (root) folder. When [migrate] is true
+  /// and a previous folder is set, its data is copied to the new
+  /// folder first (see [FsBridge.migrateWorkspace]: copies only,
+  /// conflicts skipped, originals untouched); the returned result
+  /// reports counts/skips for the toast. Unchecked, the switch
+  /// only repoints the root and the old folder is left as-is.
+  /// Migration runs before the switch, so a migration failure
+  /// (same/nested folder, unreadable source) leaves the current
+  /// root unchanged. Returns null when nothing was migrated.
+  Future<MigrationResult?> switchRoot(
+    String path, {
+    required bool migrate,
+  }) async {
+    final next = normalizeWorkspacePath(path, isWindows: fs.isWindows);
+    final prev = normalizeWorkspacePath(rootPath, isWindows: fs.isWindows);
+    MigrationResult? result;
+    if (migrate &&
+        fs.isDesktop &&
+        prev.isNotEmpty &&
+        next.isNotEmpty &&
+        next != prev) {
+      result = await fs.migrateWorkspace(prev, next);
+      if (diagnosticsMode) {
+        addLog(
+          'workspace migrate $prev -> $next '
+          'episodes=${result.copiedEpisodes} '
+          'files=${result.copiedFiles} '
+          'skipped=${result.skipped.length} '
+          'failures=${result.failures.length}',
+        );
+      }
+    }
+    await setRoot(next);
+    return result;
   }
 }
 

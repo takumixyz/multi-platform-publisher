@@ -44,6 +44,8 @@ class WebBridge implements FsBridge {
 
   @override
   bool get isDesktop => false;
+  @override
+  bool get isWindows => false;
 
   @override
   String get platformLabel => 'web';
@@ -214,6 +216,49 @@ class WebBridge implements FsBridge {
     ep.meta = parsePublishJson(rawText);
   }
 
+  // ---- Uninstall / Remove data (docs/uninstall.md) ----
+  // Web data is localStorage only; caches/logs live in memory.
+
+  @override
+  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async => [
+    for (final key in knownSettingKeys)
+      DataLocation(
+        'localStorage: multi-platform-publisher.$key',
+        key == 'loginStates'
+            ? DataCategory.signIn
+            : key == 'history'
+            ? DataCategory.history
+            : DataCategory.settings,
+        exists:
+            _localStorage.getItem('multi-platform-publisher.$key') != null ||
+            _localStorage.getItem('onefish.$key') != null,
+      ),
+  ];
+
+  @override
+  Future<RemovalResult> clearCachesAndLogs() async => const RemovalResult();
+
+  @override
+  Future<RemovalResult> removeAppData({
+    required bool keepUserData,
+    String rootPath = '',
+  }) async {
+    if (keepUserData) return clearCachesAndLogs();
+    final removed = <String>[];
+    for (final key in knownSettingKeys) {
+      for (final prefix in ['multi-platform-publisher', 'onefish']) {
+        try {
+          if (_localStorage.getItem('$prefix.$key') != null) {
+            removed.add('localStorage: $prefix.$key');
+          }
+          _localStorage.removeItem('$prefix.$key');
+        } catch (_) {}
+      }
+    }
+    _links.clear();
+    return RemovalResult(removed: removed);
+  }
+
   @override
   Future<String?> exportTextFile(String fileName, String content) async {
     try {
@@ -229,4 +274,10 @@ class WebBridge implements FsBridge {
       return null;
     }
   }
+
+  @override
+  Future<MigrationResult> migrateWorkspace(
+    String fromRoot,
+    String toRoot,
+  ) async => const MigrationResult();
 }

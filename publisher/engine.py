@@ -136,6 +136,81 @@ def save_links(episode_path, links: dict) -> dict:
     return current
 
 
+
+# ---------------------------------------------------------------- workspace
+
+def migrate_workspace(from_root, to_root) -> dict:
+    """Copy workspace data from one root folder to another.
+
+    Copies every episode folder (non-hidden subdirectories,
+    recursively), root-level files (the root-as-episode case) and
+    the tool data directory .multi-platform-publisher/ (history).
+    Other hidden entries and symlinks are skipped. Existing
+    destination files are skipped and reported, never overwritten;
+    originals are never moved or deleted. Raises ValueError with a
+    stable code ("same" / "nested" / "missing") for invalid pairs.
+    Returns {copied_episodes, copied_files, skipped, failures}.
+    """
+    src = Path(from_root).expanduser().resolve()
+    dst = Path(to_root).expanduser().resolve()
+    if src == dst:
+        raise ValueError("same")
+    if dst.is_relative_to(src) or src.is_relative_to(dst):
+        raise ValueError("nested")
+    if not src.is_dir():
+        raise ValueError("missing")
+    dst.mkdir(parents=True, exist_ok=True)
+
+    result = {"copied_episodes": 0, "copied_files": 0,
+              "skipped": [], "failures": {}}
+
+    def copy_file(file: Path, rel: Path) -> None:
+        target = dst / rel
+        if target.exists() or target.is_symlink():
+            result["skipped"].append(str(rel))
+            return
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, target)
+            if target.stat().st_size != file.stat().st_size:
+                result["failures"][str(rel)] = "size mismatch after copy"
+                target.unlink(missing_ok=True)
+                return
+            result["copied_files"] += 1
+        except OSError as e:
+            result["failures"][str(rel)] = str(e)
+
+    def copy_dir(directory: Path, rel: Path) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda e: e.name)
+        except OSError as e:
+            result["failures"][str(rel)] = str(e)
+            return
+        for entry in entries:
+            child = rel / entry.name
+            if entry.is_symlink():
+                result["skipped"].append(str(child))
+            elif entry.is_dir():
+                copy_dir(entry, child)
+            elif entry.is_file():
+                copy_file(entry, child)
+
+    for entry in sorted(src.iterdir(), key=lambda e: e.name):
+        if entry.is_symlink():
+            result["skipped"].append(entry.name)
+        elif entry.is_dir():
+            if entry.name.startswith(".") and \
+                    entry.name != ".multi-platform-publisher":
+                continue
+            before = result["copied_files"]
+            copy_dir(entry, Path(entry.name))
+            if not entry.name.startswith(".") and \
+                    result["copied_files"] > before:
+                result["copied_episodes"] += 1
+        elif entry.is_file():
+            copy_file(entry, Path(entry.name))
+    return result
+
 # ---------------------------------------------------------------- run registry
 
 class RunRegistry:

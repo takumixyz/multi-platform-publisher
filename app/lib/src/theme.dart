@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// Neutral macOS semantic colors, hard-coded so Windows and macOS
@@ -68,6 +70,9 @@ class Mac {
   Color get fillTertiary =>
       const Color(0xFF787880).withValues(alpha: dark ? 0.24 : 0.12);
   Color get hoverFill => label.withValues(alpha: dark ? 0.07 : 0.05);
+
+  /// Pointer-down fill: clearly stronger than hover, same hue.
+  Color get pressFill => label.withValues(alpha: dark ? 0.13 : 0.10);
   // Control fill inside a glass bar (fills, never glass-on-glass).
   Color get controlFill => label.withValues(alpha: dark ? 0.14 : 0.08);
   Color get selection => accentC;
@@ -146,6 +151,10 @@ class Mac {
         thickness: const WidgetStatePropertyAll(6),
         radius: const Radius.circular(Radii.scrollbar),
         interactive: true,
+        // Overlay scrollbar: hidden at rest, fades in while
+        // scrolling/hovering — same on Windows and macOS.
+        thumbVisibility: const WidgetStatePropertyAll(false),
+        trackVisibility: const WidgetStatePropertyAll(false),
       ),
       // Material date/time pickers themed to the same tokens until
       // they are replaced by a glass sheet (audit §8).
@@ -255,11 +264,47 @@ extension MacContext on BuildContext {
   Mac get mac => Mac(Theme.of(this).brightness == Brightness.dark);
 }
 
-/// Single motion system for the whole app. Durations are short and
-/// physical: [fast] for press/hover feedback, [base] for selection and
-/// content swaps, [slow] for sheets, theme and language crossfades.
-/// Only transform/opacity (and solid-color lerps on the content layer)
-/// are animated — glass blur sigma is never animated.
+/// Analytic spring curve (Apple HIG Motion / WWDC "Animate with
+/// springs"): a damped harmonic oscillator normalized to the tween
+/// duration, so implicit animations get spring settle instead of a
+/// fixed bezier. [damping] 1.0 = critically damped (no overshoot,
+/// the native default for utility motion); slightly under 1.0 gives
+/// one soft settle for small pops — never a bounce. [omega] is the
+/// angular frequency over the normalized duration: higher settles
+/// sooner within the same duration. Identical on Windows and macOS:
+/// one token set, no platform-conditional motion anywhere.
+class MacSpringCurve extends Curve {
+  final double damping;
+  final double omega;
+  const MacSpringCurve({this.damping = 1.0, this.omega = 7.5});
+
+  @override
+  double transformInternal(double t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    final z = damping;
+    final w = omega;
+    if (z >= 1) {
+      // Critically damped: 1 - e^-wt (1 + wt).
+      return 1 - math.exp(-w * t) * (1 + w * t);
+    }
+    final wd = w * math.sqrt(1 - z * z);
+    return 1 -
+        math.exp(-z * w * t) *
+            (math.cos(wd * t) + (z * w / wd) * math.sin(wd * t));
+  }
+}
+
+/// Single motion system for the whole app — identical tokens,
+/// curves and feedback on Windows and macOS (no platform branches).
+/// Durations follow native utility motion: feedback is near-instant,
+/// selection/content swaps settle in ~200ms, sheets ~260ms in and
+/// faster out. Curves are springs (see [MacSpringCurve]): implicit
+/// animations retarget from the current on-screen value when
+/// interrupted, so rapid selection changes never jump or lock input.
+/// Only transform/opacity (and solid-color lerps on the content
+/// layer) are animated — glass blur sigma is never animated, so
+/// backdrop layers are not rebuilt per frame.
 ///
 /// Reduced motion: when the platform asks to disable animations
 /// ([MediaQueryData.disableAnimations]), every duration collapses to
@@ -267,27 +312,37 @@ extension MacContext on BuildContext {
 class Motion {
   Motion._();
 
-  static const Duration fast = Duration(milliseconds: 120);
-  static const Duration base = Duration(milliseconds: 220);
-  static const Duration slow = Duration(milliseconds: 360);
+  /// Press/hover/focus feedback: immediate, barely a duration.
+  static const Duration press = Duration(milliseconds: 70);
+  static const Duration fast = Duration(milliseconds: 100);
 
-  /// Sheet/dialog enter (exit uses [base]).
-  static const Duration sheet = Duration(milliseconds: 320);
+  /// Selection movement and content swaps.
+  static const Duration base = Duration(milliseconds: 200);
 
-  /// Per-item delay step for staggered entrances (capped by callers).
-  static const Duration stagger = Duration(milliseconds: 36);
+  /// Theme/language crossfade, progress.
+  static const Duration slow = Duration(milliseconds: 300);
 
-  /// Default enter/settle curve: quick start, long soft landing.
-  static const Curve curve = Curves.easeOutCubic;
+  /// Sheet/dialog enter; exit is faster ([sheetExit]).
+  static const Duration sheet = Duration(milliseconds: 260);
+  static const Duration sheetExit = Duration(milliseconds: 170);
 
-  /// Symmetric moves (sliding indicators, panel swaps).
-  static const Curve curveInOut = Curves.easeInOutCubic;
+  /// Per-item delay step for staggered entrances (capped by callers;
+  /// total stagger stays under ~150ms so lists feel instant).
+  static const Duration stagger = Duration(milliseconds: 22);
 
-  /// Exits accelerate away.
+  /// Default enter/settle spring: critically damped, no overshoot.
+  static const Curve curve = MacSpringCurve(damping: 1.0, omega: 7.5);
+
+  /// Symmetric moves (sliding indicators, panel swaps): a touch
+  /// gentler so both ends read as one continuous move.
+  static const Curve curveInOut = MacSpringCurve(damping: 1.0, omega: 6.5);
+
+  /// Exits accelerate away and finish sooner than entrances.
   static const Curve curveExit = Curves.easeInCubic;
 
-  /// Slight overshoot for small pops (check marks, dots).
-  static const Curve curvePop = Curves.easeOutBack;
+  /// Small pops (check marks, dots): one soft spring settle,
+  /// damping 0.9 — no easeOutBack bounce gimmick.
+  static const Curve curvePop = MacSpringCurve(damping: 0.9, omega: 8.5);
 
   /// Developer slow-motion factor (1 = normal). Set by the store only
   /// while Developer mode + slow motion are both on; every duration
@@ -308,7 +363,7 @@ class Motion {
 
   /// Stagger delay for item [index], capped so long lists stay snappy
   /// and zero under reduced motion.
-  static Duration delay(BuildContext context, int index, {int cap = 8}) =>
+  static Duration delay(BuildContext context, int index, {int cap = 6}) =>
       reduced(context)
       ? Duration.zero
       : scaled(stagger * index.clamp(0, cap).toInt());

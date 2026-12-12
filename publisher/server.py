@@ -2,7 +2,8 @@
 
 API:
   GET  /api/state                     root / episodes / platforms / Playwright state
-  POST /api/root        {path}        set the episodes root folder
+  POST /api/root        {path, migrate?}  switch root folder
+                                      (migrate copies old data first)
   POST /api/make-sample {path?}       generate sample data and set it as root
   POST /api/validate    {episode_id, platforms}
   POST /api/fill        {episode_id, platforms, parallel, debug} -> {run_id}
@@ -102,16 +103,39 @@ class App:
         raw = root or cfg.get("root") or ""
         self.root = str(Path(raw).expanduser().resolve()) if raw else ""
 
-    def set_root(self, path: str, lang="zh"):
+    def set_root(self, path: str, lang="zh", migrate=False):
+        """Switch the workspace root. With migrate=True and a
+        previous root set, copy its data to the new folder first
+        (engine.migrate_workspace: copies only, conflicts skipped,
+        originals untouched); a migration error leaves the current
+        root unchanged. Returns (root, error, migration|None)."""
         p = Path(path).expanduser()
         if not p.is_dir():
             return None, pick(lang, f"目录不存在：{path}",
-                              f"Folder does not exist: {path}")
-        self.root = str(p.resolve())
+                              f"Folder does not exist: {path}"), None
+        target = str(p.resolve())
+        migration = None
+        if migrate and self.root and target != self.root:
+            try:
+                migration = engine.migrate_workspace(self.root, target)
+            except ValueError as e:
+                messages = {
+                    "same": ("这已经是当前工作资料夹。",
+                             "That is already the current workspace folder."),
+                    "nested": ("新资料夹不能位于当前资料夹内，也不能包含它。",
+                               "The new folder cannot be inside the current "
+                               "one, or contain it."),
+                    "missing": ("原资料夹不存在，未切换。",
+                                "The previous folder does not exist; "
+                                "nothing was switched."),
+                }
+                zh, en = messages.get(str(e), messages["missing"])
+                return None, pick(lang, zh, en), None
+        self.root = target
         cfg = engine.load_config()
         cfg["root"] = self.root
         engine.save_config(cfg)
-        return self.root, ""
+        return self.root, "", migration
 
     def state(self, lang="en") -> dict:
         # The web UI defaults to English and passes its language;
@@ -262,15 +286,18 @@ def make_handler(app: App):
             lang = self._lang(data)
 
             if path == "/api/root":
-                root, err = app.set_root(data.get("path") or "", lang)
+                root, err, migration = app.set_root(
+                    data.get("path") or "", lang,
+                    migrate=bool(data.get("migrate")))
                 if err:
                     return self._send_json({"ok": False, "message": err}, 400)
-                return self._send_json({"ok": True, **app.state(lang)})
+                return self._send_json({"ok": True, "migration": migration,
+                                        **app.state(lang)})
 
             if path == "/api/make-sample":
                 target = data.get("path") or str(Path.home() / "multi-platform-publisher-sample")
                 result = make_sample(target)
-                root, err = app.set_root(result["root"], lang)
+                root, err, _ = app.set_root(result["root"], lang)
                 if err:
                     return self._send_json({"ok": False, "message": err}, 400)
                 return self._send_json({"ok": True, "sample": result,

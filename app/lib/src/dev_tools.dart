@@ -608,8 +608,8 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
                     'sheet=${Motion.sheet.inMilliseconds}ms '
                     'stagger=${Motion.stagger.inMilliseconds}ms\n'
                     'timeScale=${Motion.timeScale} '
-                    'curve=easeOutCubic curveInOut=easeInOutCubic '
-                    'curveExit=easeInCubic curvePop=easeOutBack',
+                    'curve=spring(z=1.0,w=7.5) curveInOut=spring(z=1.0,w=6.5) '
+                    'curveExit=easeInCubic curvePop=spring(z=0.9,w=8.5)',
                   ),
                 ],
               ),

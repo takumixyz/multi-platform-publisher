@@ -23,6 +23,8 @@ class FakeFs implements FsBridge {
   @override
   bool get isDesktop => true;
   @override
+  bool get isWindows => false;
+  @override
   String get platformLabel => 'test-os 1.0';
   @override
   Future<List<Episode>> scan(String root) async => [];
@@ -87,6 +89,21 @@ class FakeFs implements FsBridge {
     exportedContent = content;
     return '/tmp/$fileName';
   }
+
+  @override
+  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async => [];
+  @override
+  Future<RemovalResult> clearCachesAndLogs() async => const RemovalResult();
+  @override
+  Future<MigrationResult> migrateWorkspace(
+    String fromRoot,
+    String toRoot,
+  ) async => const MigrationResult();
+  @override
+  Future<RemovalResult> removeAppData({
+    required bool keepUserData,
+    String rootPath = '',
+  }) async => const RemovalResult();
 }
 
 Episode testEpisode() => Episode(

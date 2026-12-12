@@ -102,6 +102,11 @@ class FadeSlideSwitcher extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
       duration: context.motion(Motion.base),
+      // Exit finishes sooner than enter (native sheet/content feel);
+      // the outgoing child slides back along the same axis it came
+      // from, so direction reads continuous and interruption simply
+      // retargets from the current on-screen values.
+      reverseDuration: context.motion(Motion.fast),
       switchInCurve: Motion.curve,
       switchOutCurve: Motion.curveExit,
       transitionBuilder: (child, animation) => FadeTransition(
@@ -168,13 +173,15 @@ class _PressableState extends State<Pressable> {
           Positioned.fill(
             child: IgnorePointer(
               child: AnimatedOpacity(
-                opacity: enabled && _hover && !_press ? 1 : 0,
-                duration: context.motion(Motion.fast),
+                // Press highlight lands on pointer-down at press
+                // speed; hover tint is the slower, quieter state.
+                opacity: enabled && (_press || _hover) ? 1 : 0,
+                duration: context.motion(_press ? Motion.press : Motion.fast),
                 curve: Motion.curve,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: widget.borderRadius,
-                    color: mac.hoverFill,
+                    color: _press ? mac.pressFill : mac.hoverFill,
                   ),
                 ),
               ),
@@ -183,7 +190,7 @@ class _PressableState extends State<Pressable> {
         Positioned.fill(
           child: IgnorePointer(
             child: AnimatedContainer(
-              duration: context.motion(Motion.fast),
+              duration: context.motion(Motion.press),
               curve: Motion.curve,
               decoration: BoxDecoration(
                 borderRadius: widget.borderRadius,
@@ -230,7 +237,7 @@ class _PressableState extends State<Pressable> {
         behavior: HitTestBehavior.opaque,
         child: AnimatedScale(
           scale: enabled && _press ? widget.pressScale : 1.0,
-          duration: context.motion(Motion.fast),
+          duration: context.motion(Motion.press),
           curve: Motion.curve,
           child: content,
         ),
@@ -258,33 +265,38 @@ Future<T?> showGlassDialog<T>({
   bool barrierDismissible = true,
   Color? barrierColor,
 }) {
-  return showGeneralDialog<T>(
-    context: context,
-    barrierDismissible: barrierDismissible,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.28),
-    transitionDuration: context.motion(Motion.sheet),
-    pageBuilder: (context, animation, secondaryAnimation) => builder(context),
-    transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final enter = CurvedAnimation(
-        parent: animation,
-        curve: Motion.curve,
-        reverseCurve: Motion.curveExit,
-      );
-      return FadeTransition(
-        opacity: enter,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.035),
-            end: Offset.zero,
-          ).animate(enter),
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.965, end: 1).animate(enter),
-            child: child,
+  // PageRouteBuilder (not showGeneralDialog) so exit can run faster
+  // than enter — native sheets dismiss quicker than they present.
+  return Navigator.of(context).push<T>(
+    PageRouteBuilder<T>(
+      opaque: false,
+      barrierDismissible: barrierDismissible,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.28),
+      transitionDuration: context.motion(Motion.sheet),
+      reverseTransitionDuration: context.motion(Motion.sheetExit),
+      pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final enter = CurvedAnimation(
+          parent: animation,
+          curve: Motion.curve,
+          reverseCurve: Motion.curveExit,
+        );
+        return FadeTransition(
+          opacity: enter,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.022),
+              end: Offset.zero,
+            ).animate(enter),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.982, end: 1).animate(enter),
+              child: child,
+            ),
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }
 
@@ -1509,8 +1521,8 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
         return Opacity(
           opacity: t,
           child: Transform.translate(
-            offset: Offset(0, 14 * (1 - t)),
-            child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
+            offset: Offset(0, 10 * (1 - t)),
+            child: Transform.scale(scale: 0.975 + 0.025 * t, child: child),
           ),
         );
       },

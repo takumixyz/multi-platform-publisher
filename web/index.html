@@ -273,9 +273,44 @@
       </div>
     </section>
     <section class="settings-section">
+      <h3 data-i18n="workspaceTitle">Workspace folder</h3>
+      <div class="settings-group">
+        <div class="settings-row">
+          <div>
+            <div class="settings-label" data-i18n="workspaceCurrent">Current folder</div>
+            <div class="settings-sub" id="set-root-path">Not set</div>
+          </div>
+          <button class="btn ghost small" id="btn-settings-root" data-i18n="workspaceChange">Change…</button>
+        </div>
+      </div>
+    </section>
+    <section class="settings-section">
       <h3 data-i18n="about">About</h3>
       <p class="settings-note" data-i18n-html="aboutText">Multi-Platform Publisher<br>Fills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.</p>
     </section>
+  </div>
+</div>
+
+
+<!-- switch workspace folder -->
+<div id="workspace-backdrop" class="drawer-backdrop hidden"></div>
+<div id="workspace-modal" class="settings-modal workspace-modal hidden" role="dialog" aria-modal="true" aria-label="Switch workspace folder" data-i18n-aria="workspaceSwitchTitle">
+  <div class="settings-head">
+    <h2 data-i18n="workspaceSwitchTitle">Switch workspace folder</h2>
+  </div>
+  <div class="settings-body">
+    <p class="settings-note" id="workspace-intro"></p>
+    <label class="workspace-migrate">
+      <input type="checkbox" id="workspace-migrate-check" checked>
+      <span>
+        <span class="settings-label" data-i18n="workspaceMigrate">Migrate data from the previous folder</span>
+        <span class="settings-sub" id="workspace-migrate-sub"></span>
+      </span>
+    </label>
+    <div class="workspace-actions">
+      <button class="btn ghost small" id="workspace-cancel" data-i18n="cancel">Cancel</button>
+      <button class="btn primary small" id="workspace-confirm" data-i18n="workspaceSwitch">Switch</button>
+    </div>
   </div>
 </div>
 

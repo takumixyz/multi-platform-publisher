@@ -1104,3 +1104,15 @@ html[data-theme="dark"] { --group-bg: #2c2c2e; --field-bg: #1c1c1e; }
     }
   }
 }
+
+/* ---------- switch workspace folder dialog ---------- */
+.workspace-modal { width: min(520px, 94vw); z-index: 90; }
+#workspace-backdrop { z-index: 85; }
+.workspace-migrate {
+  display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+  padding: 12px 16px; border-radius: var(--r-card);
+  background: var(--group-bg); border: 1px solid var(--separator);
+}
+.workspace-migrate input { margin-top: 2px; width: 16px; height: 16px; accent-color: var(--accent); }
+.workspace-migrate .settings-label, .workspace-migrate .settings-sub { display: block; }
+.workspace-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }

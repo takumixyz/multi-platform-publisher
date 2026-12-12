@@ -18,6 +18,16 @@ const I18N = {
     appName: "Multi-Platform Publisher", pwChecking: "Checking Playwright…",
     settings: "Settings", openSettings: "Open settings", closeSettings: "Close settings",
     root: "Root", refresh: "Refresh", rescanRoot: "Rescan root folder",
+    workspaceTitle: "Workspace folder", workspaceCurrent: "Current folder",
+    workspaceChange: "Change…", workspaceSwitchTitle: "Switch workspace folder",
+    workspaceSwitchIntro: "Episodes will be read from the new folder: {to}",
+    workspaceMigrate: "Migrate data from the previous folder",
+    workspaceMigrateSub: "Copies episode folders and history from {from} to the new folder. Originals stay untouched; files that already exist there are skipped, never overwritten.",
+    workspaceNoMigrateSub: "Only the folder setting changes. Nothing is copied; the previous folder stays as it is.",
+    workspaceSwitch: "Switch", cancel: "Cancel",
+    workspaceMigrated: "Switched. Migrated {episodes} episode folders, {files} files.",
+    workspaceSkipped: "{n} existing files skipped.",
+    workspaceFailed: "{n} files could not be copied.",
     choose: "Choose…", notSetParen: "(Not set)", notSet: "Not set",
     winExample: "Windows example:", macExample: "macOS example:",
     ok: "OK", loadExample: "Load example", episodes: "Episodes",
@@ -78,6 +88,16 @@ const I18N = {
     appName: "多平台发布助手", pwChecking: "Playwright 检测中…",
     settings: "设置", openSettings: "打开设置", closeSettings: "关闭设置",
     root: "根目录", refresh: "刷新", rescanRoot: "重新扫描根目录",
+    workspaceTitle: "工作资料夹", workspaceCurrent: "当前资料夹",
+    workspaceChange: "切换…", workspaceSwitchTitle: "切换工作资料夹",
+    workspaceSwitchIntro: "切换后将从新资料夹读取内容：{to}",
+    workspaceMigrate: "迁移原资料夹数据",
+    workspaceMigrateSub: "将 {from} 中的单集文件夹和历史记录复制到新资料夹。原文件不做改动；新资料夹中已存在的文件会跳过，不会覆盖。",
+    workspaceNoMigrateSub: "仅切换资料夹设置，不复制任何内容；原资料夹保持原样。",
+    workspaceSwitch: "切换", cancel: "取消",
+    workspaceMigrated: "已切换。迁移了 {episodes} 个单集文件夹、{files} 个文件。",
+    workspaceSkipped: "跳过 {n} 个已存在文件。",
+    workspaceFailed: "{n} 个文件复制失败。",
     choose: "选择…", notSetParen: "（未设置）", notSet: "未设置",
     winExample: "Windows 例：", macExample: "macOS 例：",
     ok: "确定", loadExample: "载入示例", episodes: "各期",
@@ -260,6 +280,7 @@ function renderState(data) {
   state.platforms = data.platforms || state.platforms;
   $("root-name").textContent = data.root_name || t("notSetParen");
   $("root-path").textContent = state.root || t("notSet");
+  $("set-root-path").textContent = state.root || t("notSet");
   if (state.root) $("root-input").value = state.root;
   const pw = data.playwright || {};
   $("pw-pill").textContent = pw.available ? t("pwAvailable") : t("pwMissing");
@@ -503,12 +524,70 @@ $("btn-choose").addEventListener("click", () => {
   ed.classList.toggle("hidden");
   if (!ed.classList.contains("hidden")) $("root-input").focus();
 });
-$("btn-root-save").addEventListener("click", async () => {
-  const data = await api("/api/root", { path: $("root-input").value.trim() });
+/* Switching the workspace folder: when a previous folder is set
+   and the path differs, a dialog asks whether to migrate its
+   data — the checkbox starts checked; unchecking switches only.
+   Cancelling changes nothing. */
+let pendingRoot = "";
+async function switchRoot(path, migrate) {
+  const data = await api("/api/root", { path, migrate });
   if (!data.ok) return toastError(data.message);
   $("root-editor").classList.add("hidden");
   renderState(data);
-  toast(t("scannedN", { n: data.episodes.length }), "success");
+  const m = data.migration;
+  if (m) {
+    const parts = [t("workspaceMigrated",
+      { episodes: m.copied_episodes, files: m.copied_files })];
+    if (m.skipped.length) parts.push(t("workspaceSkipped", { n: m.skipped.length }));
+    const failed = Object.keys(m.failures).length;
+    if (failed) parts.push(t("workspaceFailed", { n: failed }));
+    toast(parts.join(" "), failed ? "error" : "success", 6000);
+  } else {
+    toast(t("scannedN", { n: data.episodes.length }), "success");
+  }
+}
+function requestRootSwitch(path) {
+  if (!path || path === state.root) return;
+  if (!state.root) return switchRoot(path, false);
+  pendingRoot = path;
+  $("workspace-intro").textContent = t("workspaceSwitchIntro", { to: path });
+  const check = $("workspace-migrate-check");
+  check.checked = true; // migrate by default; user may uncheck
+  updateWorkspaceSub();
+  $("workspace-backdrop").classList.remove("hidden");
+  $("workspace-modal").classList.remove("hidden");
+  requestAnimationFrame(() => $("workspace-modal").classList.add("open"));
+}
+function updateWorkspaceSub() {
+  $("workspace-migrate-sub").textContent = $("workspace-migrate-check").checked
+    ? t("workspaceMigrateSub", { from: state.root })
+    : t("workspaceNoMigrateSub");
+}
+function closeWorkspaceModal() {
+  $("workspace-modal").classList.remove("open");
+  setTimeout(() => {
+    $("workspace-modal").classList.add("hidden");
+    $("workspace-backdrop").classList.add("hidden");
+  }, 200);
+  pendingRoot = "";
+}
+$("workspace-migrate-check").addEventListener("change", updateWorkspaceSub);
+$("workspace-cancel").addEventListener("click", closeWorkspaceModal);
+$("workspace-backdrop").addEventListener("click", closeWorkspaceModal);
+$("workspace-confirm").addEventListener("click", async () => {
+  const path = pendingRoot;
+  const migrate = $("workspace-migrate-check").checked;
+  closeWorkspaceModal();
+  if (path) await switchRoot(path, migrate);
+});
+$("btn-root-save").addEventListener("click", () =>
+  requestRootSwitch($("root-input").value.trim()));
+$("btn-settings-root").addEventListener("click", () => {
+  closeSheet();
+  const ed = $("root-editor");
+  ed.classList.remove("hidden");
+  $("root-input").focus();
+  $("root-input").select();
 });
 $("root-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("btn-root-save").click();

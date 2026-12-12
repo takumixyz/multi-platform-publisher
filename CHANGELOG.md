@@ -2,6 +2,16 @@
 
 ## 1.2.0 — 2026-12-12
 
+- Uninstall flows on every path: Settings → Uninstall / Remove data
+  in-app, Windows uninstaller, macOS uninstall script and Homebrew
+  zap. "Keep user data" is checked by default everywhere; episode
+  folders are never touched. See `docs/uninstall.md`.
+- Workspace folder can be switched in Settings, with optional
+  migration of existing episodes and settings to the new location.
+- Animation round 2 and Windows/macOS parity pass: identical UI,
+  features, animation and defaults on both platforms; only
+  OS-mandated differences remain (`docs/platform-parity.md`).
+
 - Platform icons fixed: all 13 marks stay visible in light and dark
   mode (adaptive tiles, contrast-checked), and the Xigua Video icon is
   now the official IconPark brand glyph instead of a hand-drawn

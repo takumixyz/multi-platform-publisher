@@ -23,6 +23,12 @@ On first launch a short setup wizard asks for language, root folder, default pla
 
 Releases are built by `.github/workflows/release.yml` on `v*` tags (Windows installer via Inno Setup, macOS DMG via `packaging/macos/make-dmg.sh`).
 
+## Uninstall
+
+Windows: uninstall from Settings → Apps (or the Start menu entry). Program files, shortcuts, caches and filler snapshots are always removed. The uninstaller shows a "Keep user data" option, checked by default: settings, configuration and platform sign-in state in `%USERPROFILE%\.multi-platform-publisher\` and `%USERPROFILE%\.multi-platform-publisher-flutter\` (plus the pre-rename `.onefish` locations) stay unless you uncheck it. Silent uninstall keeps user data unless run with `/DELETEUSERDATA=1`. Episode folders are never touched either way.
+
+macOS: run `uninstall.command` from the DMG (or `packaging/macos/uninstall.command` in this repo). It removes the app, caches, preferences, logs and saved state, then asks "Keep user data? [Y/n]" — keeping is the default; only answering `n` also deletes settings, the platform sign-in profile and snapshots (`~/.multi-platform-publisher`, `~/.multi-platform-publisher-flutter`, plus pre-rename `.onefish` locations). `--dry-run` previews, `--keep-data` / `--delete-data` skip the prompt. Homebrew: `brew uninstall --cask multi-platform-publisher` keeps user data; add `--zap` to delete it too. Episode folders are never touched either way.
+
 ## Run from source
 
 ### Flutter app

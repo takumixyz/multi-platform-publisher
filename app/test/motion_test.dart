@@ -16,6 +16,7 @@ Widget _app(Widget child, {bool reduced = false}) {
 }
 
 void main() {
+  _springTests();
   testWidgets('Motion durations collapse under reduced motion', (tester) async {
     late Duration normal;
     late Duration reduced;
@@ -193,5 +194,40 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AnimatedProgressBar), findsOneWidget);
+  });
+}
+
+void _springTests() {
+  test('MacSpringCurve endpoints and critical damping monotonicity', () {
+    const c = MacSpringCurve(damping: 1.0, omega: 7.5);
+    expect(c.transform(0), 0);
+    expect(c.transform(1), 1);
+    var prev = 0.0;
+    for (var i = 1; i <= 20; i++) {
+      final v = c.transform(i / 20);
+      expect(v, greaterThanOrEqualTo(prev));
+      expect(v, lessThanOrEqualTo(1.0)); // no overshoot at z=1
+      prev = v;
+    }
+    // Settles early: most of the travel is done by mid-duration,
+    // the rest is the soft landing.
+    expect(c.transform(0.5), greaterThan(0.85));
+  });
+
+  test('curvePop overshoots only slightly, never bounces', () {
+    var peak = 0.0;
+    for (var i = 0; i <= 100; i++) {
+      final v = Motion.curvePop.transform(i / 100);
+      if (v > peak) peak = v;
+    }
+    expect(peak, greaterThan(1.0));
+    expect(peak, lessThan(1.03));
+  });
+
+  test('motion tokens: native utility ranges, exit faster than enter', () {
+    expect(Motion.press.inMilliseconds, lessThanOrEqualTo(80));
+    expect(Motion.base.inMilliseconds, inInclusiveRange(160, 240));
+    expect(Motion.sheetExit, lessThan(Motion.sheet));
+    expect(Motion.stagger.inMilliseconds * 6, lessThanOrEqualTo(160));
   });
 }

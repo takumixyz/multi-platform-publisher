@@ -11,6 +11,8 @@ import 'models.dart';
 import 'onboarding.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'uninstall.dart';
+import 'workspace.dart';
 import 'widgets.dart';
 
 /// Glass sheet container (overlay layer = glass, per HIG).
@@ -327,6 +329,7 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                   ),
                 ],
               ),
+              WorkspaceSettingsSection(store: store),
               AdvancedSettingsSections(
                 store: store,
                 onResetOnboarding: () {
@@ -336,6 +339,7 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                   showOnboarding(pageContext, store);
                 },
               ),
+              UninstallSettingsSection(store: store),
               const SizedBox(height: 20),
               Row(
                 children: [
