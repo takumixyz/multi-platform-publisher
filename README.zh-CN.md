@@ -44,8 +44,8 @@ flutter build macos --release
 需要 Python 3.10+。Windows 双击 `start-windows.bat`，macOS 双击 `start-macos.command`，浏览器打开 <http://127.0.0.1:8765>。
 
 ```bash
-python -m onefish serve            # --no-open 不自动开浏览器，--port 换端口
-python -m onefish check <一期目录>  # 检查一期，JSON 输出
+python -m publisher serve            # --no-open 不自动开浏览器，--port 换端口
+python -m publisher check <一期目录>  # 检查一期，JSON 输出
 python -m unittest discover -s tests
 ```
 
@@ -122,22 +122,22 @@ playwright install chromium
 
 自动化填写/上传可能违反部分平台的使用条款，请自行评估风险；账号与内容后果由使用者自行承担。
 
-- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.onefish/snapshots/`）；按快照改 `onefish/platforms.py` 的 `selectors`。
+- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.multi-platform-publisher/snapshots/`）；按快照改 `publisher/platforms.py` 的 `selectors`。
 - 微博、知乎、西瓜、Instagram、Facebook 的上传入口需首次使用时校准。
 - Flutter 版不做浏览器自动化：打开上传页后粘贴复制的文案。自动填写用 Python 版。
-- 登录在浏览器中完成。工具不保存密码与 Cookie；登录态在本地浏览器 profile（`~/.onefish/browser-profile/`）。
+- 登录在浏览器中完成。工具不保存密码与 Cookie；登录态在本地浏览器 profile（`~/.multi-platform-publisher/browser-profile/`）。
 - 本地运行，界面只绑 `127.0.0.1`。
 
 ## 目录
 
 ```
 app/        Flutter 桌面版
-onefish/    Python 核心（扫描、解析、校验、填写）
+publisher/  Python 核心（扫描、解析、校验、填写）
 web/        Python 版界面
 examples/   格式参考
 tests/      测试
 ```
 
-平台图标来自 [Simple Icons](https://simpleicons.org)（CC0），商标归各权利人所有。西瓜视频图标为手绘。
+平台图标来自 [Simple Icons](https://simpleicons.org)（CC0）；西瓜视频图标来自字节跳动 [IconPark](https://iconpark.oceanengine.com/)，采用 Apache License 2.0，颜色改为 #FE0944，见 `NOTICE`。商标归各权利人所有。
 
 MIT License

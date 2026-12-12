@@ -18,10 +18,10 @@ if not defined PY (
 
 echo 正在启动多平台发布助手，浏览器会自动打开 http://127.0.0.1:8765
 echo 关闭本窗口即停止服务。
-%PY% -m onefish serve
+%PY% -m publisher serve
 if errorlevel 1 (
   echo.
   echo [错误] 启动失败。常见原因：8765 端口被占用，或 Python 版本低于 3.10。
-  echo        可尝试：%PY% -m onefish serve --port 8766
+  echo        可尝试：%PY% -m publisher serve --port 8766
   pause
 )

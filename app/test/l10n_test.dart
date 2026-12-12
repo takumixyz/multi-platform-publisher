@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onefish_publisher/src/l10n.dart';
-import 'package:onefish_publisher/src/models.dart';
-import 'package:onefish_publisher/src/store.dart';
+import 'package:multi_platform_publisher/src/l10n.dart';
+import 'package:multi_platform_publisher/src/models.dart';
+import 'package:multi_platform_publisher/src/store.dart';
 
 void main() {
   group('localization', () {
@@ -60,6 +60,73 @@ void main() {
       );
       expect(const S('zh').localizeError('err.saved'), '已保存');
       expect(const S('en').localizeError('boom'), 'boom');
+    });
+    // Guard against mixed-language residuals creeping back in:
+    // English/Spanish UI text must contain no CJK at all (canonical
+    // option/category *keys* are Chinese by design and are not shown;
+    // only values are checked), and every model option/category value
+    // must resolve to a real translation in every locale.
+    test('en/es values have no CJK; all option/category values resolve', () {
+      final cjk = RegExp(
+        r'[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]',
+      );
+      for (final code in ['en', 'es']) {
+        for (final e in S.tables[code]!.entries) {
+          expect(
+            cjk.hasMatch(e.value),
+            isFalse,
+            reason: '$code ${e.key} = ${e.value}',
+          );
+        }
+      }
+      // No locale may show the raw lookup key for a known value.
+      for (final (code, _) in S.locales) {
+        final s = S(code);
+        for (final p in platforms) {
+          expect(s.platformName(p.id), isNot('platform.${p.id}'));
+          for (final f in p.fields) {
+            expect(
+              s.t(f.labelKey),
+              isNot(f.labelKey),
+              reason: '$code ${p.id} ${f.key} label',
+            );
+            for (final (value, labelKey) in f.options) {
+              expect(
+                s.t(labelKey),
+                isNot(labelKey),
+                reason: '$code ${p.id} ${f.key} option $value',
+              );
+              if (value.isNotEmpty && labelKey.startsWith('opt.')) {
+                expect(
+                  s.optionLabel(value),
+                  isNot('opt.$value'),
+                  reason: '$code optionLabel $value',
+                );
+              }
+              if (value.isNotEmpty && labelKey.startsWith('cat.')) {
+                expect(
+                  s.categoryLabel(value),
+                  isNot('cat.$value'),
+                  reason: '$code categoryLabel $value',
+                );
+              }
+            }
+          }
+          for (final step in p.steps) {
+            expect(
+              s.t(step.labelKey),
+              isNot(step.labelKey),
+              reason: '$code ${p.id} step ${step.key}',
+            );
+          }
+        }
+      }
+      // Unknown (user-written) values pass through, never as opt./cat. keys.
+      expect(const S('en').optionLabel('something-custom'), 'something-custom');
+      expect(
+        const S('en').categoryLabel('something-custom'),
+        'something-custom',
+      );
     });
   });
 }

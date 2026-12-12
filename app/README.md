@@ -37,4 +37,4 @@ Unsigned macOS app, first launch: right-click → Open. Windows SmartScreen: Mor
 - `lib/src/fs_*.dart`: desktop / web file access
 - `test/`: logic and file round-trip tests
 
-Platform icons from [Simple Icons](https://simpleicons.org) (CC0); trademarks belong to their owners. The Xigua Video icon is hand-drawn. Logo in `assets/logo.svg`.
+Platform icons from [Simple Icons](https://simpleicons.org) (CC0), except the Xigua Video icon, which is from ByteDance [IconPark](https://iconpark.oceanengine.com/) under the Apache License 2.0, recoloured to #FE0944; see `../NOTICE`. Trademarks belong to their owners. Logo in `assets/logo.svg`.

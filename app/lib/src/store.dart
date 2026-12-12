@@ -7,6 +7,7 @@ import 'l10n.dart';
 import 'logic.dart';
 import 'login_state.dart';
 import 'models.dart';
+import 'theme.dart' show Motion;
 
 enum ThemeChoice { system, light, dark }
 
@@ -34,7 +35,8 @@ class HistoryEntry {
 }
 
 class AppStore extends ChangeNotifier {
-  final FsBridge fs = createFsBridge();
+  final FsBridge fs;
+  AppStore({FsBridge? fs}) : fs = fs ?? createFsBridge();
 
   // settings
   String localeCode = 'en'; // default English on first launch
@@ -47,6 +49,41 @@ class AppStore extends ChangeNotifier {
   String pythonPath = ''; // Python version folder, optional
   bool onboardingDone = false;
   bool needsOnboarding = false;
+  // Diagnostics / Developer modes: off by default, persisted, and
+  // gating everything extra — normal UI is unchanged while off.
+  bool diagnosticsMode = false;
+  bool developerMode = false;
+  bool slowMotion = false; // developer only; see effectiveSlowMotion
+  double glassBlurScale = 1; // developer glass tuning
+  double glassSaturation = 1.25;
+  double glassDevTransparency = 1;
+
+  /// Slow motion only bites while Developer mode is on.
+  bool get effectiveSlowMotion => developerMode && slowMotion;
+  static const slowMotionFactor = 5.0;
+  double get effectiveGlassBlurScale => developerMode ? glassBlurScale : 1;
+  double get effectiveGlassSaturation => developerMode ? glassSaturation : 1.25;
+  double get effectiveGlassDevTransparency =>
+      developerMode ? glassDevTransparency : 1;
+
+  void _applyMotionScale() {
+    Motion.timeScale = effectiveSlowMotion ? slowMotionFactor : 1;
+  }
+
+  /// Timestamped verbose log line (Diagnostics panel + report).
+  /// Callers must never log credentials or session data.
+  void addLog(String message) {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    log.add('${two(now.hour)}:${two(now.minute)}:${two(now.second)} $message');
+    if (log.length > 300) log.removeRange(0, log.length - 300);
+  }
+
+  void clearLog() {
+    log.clear();
+    notifyListeners();
+  }
+
   final Map<String, LoginRecord> loginRecords = {};
 
   // data
@@ -159,6 +196,23 @@ class AppStore extends ChangeNotifier {
         double.tryParse(await fs.readSetting('glass') ?? '') ?? 1.0;
     parallel = (await fs.readSetting('parallel')) != 'false';
     debugLog = (await fs.readSetting('debug')) != 'false';
+    diagnosticsMode = (await fs.readSetting('diagMode')) == 'true';
+    developerMode = (await fs.readSetting('devMode')) == 'true';
+    slowMotion = (await fs.readSetting('slowMotion')) == 'true';
+    glassBlurScale =
+        double.tryParse(await fs.readSetting('glassBlur') ?? '') ?? 1;
+    glassSaturation =
+        double.tryParse(await fs.readSetting('glassSaturation') ?? '') ?? 1.25;
+    glassDevTransparency =
+        double.tryParse(await fs.readSetting('glassDevTransparency') ?? '') ??
+        1;
+    _applyMotionScale();
+    if (diagnosticsMode) {
+      addLog(
+        'init version=$appVersion platform=${fs.platformLabel} '
+        'locale=$localeCode desktop=${fs.isDesktop}',
+      );
+    }
     rootPath = savedRoot ?? '';
     pythonPath = await fs.readSetting('pythonPath') ?? '';
     loginRecords.addAll(
@@ -272,6 +326,14 @@ class AppStore extends ChangeNotifier {
     if (episodes.every((e) => e.id != selectedEpisodeId)) {
       selectedEpisodeId = episodes.isEmpty ? null : episodes.first.id;
     }
+    if (diagnosticsMode) {
+      addLog(
+        'reload root=${rootPath.isEmpty ? '(none)' : rootPath} '
+        'example=$exampleLoaded episodes=${episodes.length} '
+        'selected=${selectedEpisodeId ?? '(none)'}'
+        '${loadError == null ? '' : ' error=$loadError'}',
+      );
+    }
     drafts.clear();
     draftEpoch++;
     loading = false;
@@ -372,7 +434,15 @@ class AppStore extends ChangeNotifier {
     final ep = episode!;
     final meta = effectiveMeta();
     final targets = platforms.where((p) => included.contains(p.id)).toList();
-    log.clear();
+    // Diagnostics keeps history across runs; normal mode starts fresh.
+    if (diagnosticsMode) {
+      addLog(
+        'fill episode=${ep.id} parallel=$parallel '
+        'platforms=${targets.map((p) => p.id).join(',')}',
+      );
+    } else {
+      log.clear();
+    }
     Future<PlatformResult> one(PlatformDef p) async {
       final derived = derivePlatformResult(p.id, ep, meta, loc: s);
       if (derived.criticalFail) return derived;
@@ -395,6 +465,12 @@ class AppStore extends ChangeNotifier {
           s.t(derived.opened == true ? 'log.opened' : 'log.openFailed', {
             'name': s.platformName(p.id),
           }),
+        );
+      }
+      if (diagnosticsMode) {
+        addLog(
+          '[${p.id}] url=${p.uploadUrl} opened=${derived.opened} '
+          'criticalFail=${derived.criticalFail}',
         );
       }
       for (final st in derived.steps) {
@@ -435,7 +511,11 @@ class AppStore extends ChangeNotifier {
     final ep = episode;
     final targets = platforms.where((p) => included.contains(p.id)).toList();
     if (targets.isEmpty) return 0;
-    log.clear();
+    if (diagnosticsMode) {
+      addLog('login-pages platforms=${targets.map((p) => p.id).join(',')}');
+    } else {
+      log.clear();
+    }
     Future<bool> one(PlatformDef p) async {
       final opened = await fs.openUrl(p.uploadUrl);
       log.add(
@@ -525,6 +605,126 @@ class AppStore extends ChangeNotifier {
   void setDebugLog(bool v) {
     debugLog = v;
     fs.writeSetting('debug', '$v');
+    notifyListeners();
+  }
+
+  void setDiagnosticsMode(bool v) {
+    diagnosticsMode = v;
+    fs.writeSetting('diagMode', '$v');
+    if (v) {
+      addLog(
+        'diagnostics on version=$appVersion platform=${fs.platformLabel} '
+        'locale=$localeCode theme=${themeChoice.name} '
+        'episodes=${episodes.length}',
+      );
+    }
+    notifyListeners();
+  }
+
+  void setDeveloperMode(bool v) {
+    developerMode = v;
+    fs.writeSetting('devMode', '$v');
+    _applyMotionScale();
+    if (diagnosticsMode) addLog('developer mode ${v ? 'on' : 'off'}');
+    notifyListeners();
+  }
+
+  void setSlowMotion(bool v) {
+    slowMotion = v;
+    fs.writeSetting('slowMotion', '$v');
+    _applyMotionScale();
+    notifyListeners();
+  }
+
+  void setGlassBlurScale(double v) {
+    glassBlurScale = v;
+    fs.writeSetting('glassBlur', '$v');
+    notifyListeners();
+  }
+
+  void setGlassSaturation(double v) {
+    glassSaturation = v;
+    fs.writeSetting('glassSaturation', '$v');
+    notifyListeners();
+  }
+
+  void setGlassDevTransparency(double v) {
+    glassDevTransparency = v;
+    fs.writeSetting('glassDevTransparency', '$v');
+    notifyListeners();
+  }
+
+  void resetGlassTuning() {
+    glassBlurScale = 1;
+    glassSaturation = 1.25;
+    glassDevTransparency = 1;
+    fs.writeSetting('glassBlur', '1');
+    fs.writeSetting('glassSaturation', '1.25');
+    fs.writeSetting('glassDevTransparency', '1');
+    notifyListeners();
+  }
+
+  /// Developer: forget that onboarding ran (the wizard itself is
+  /// shown by the caller; closing it leaves first-run pending).
+  Future<void> resetOnboarding() async {
+    onboardingDone = false;
+    needsOnboarding = true;
+    await fs.writeSetting('onboardingDone', 'false');
+    if (diagnosticsMode) addLog('onboarding reset');
+    notifyListeners();
+  }
+
+  /// Developer: clear history, sign-in records, drafts and the log.
+  /// Settings (including these modes) and episode files stay.
+  Future<void> clearLocalState() async {
+    history.clear();
+    loginRecords.clear();
+    drafts.clear();
+    draftEpoch++;
+    progress = null;
+    log.clear();
+    await fs.clearSetting('history');
+    await fs.clearSetting('loginStates');
+    notifyListeners();
+  }
+
+  /// Diagnostics: probe every platform entry URL (13), reporting
+  /// each result as it lands via [onResult].
+  Future<Map<String, ReachResult>> checkPlatformUrls({
+    Duration timeout = const Duration(seconds: 6),
+    void Function(String platformId, ReachResult result)? onResult,
+  }) async {
+    final results = <String, ReachResult>{};
+    await Future.wait([
+      for (final p in platforms)
+        fs.checkUrl(p.uploadUrl, timeout).then((r) {
+          results[p.id] = r;
+          onResult?.call(p.id, r);
+          if (diagnosticsMode) {
+            addLog(
+              'reach ${p.id} ok=${r.ok} status=${r.statusCode} '
+              'ms=${r.elapsedMs}${r.timedOut ? ' timeout' : ''}',
+            );
+          }
+        }),
+    ]);
+    if (diagnosticsMode) notifyListeners();
+    return results;
+  }
+
+  /// Developer: save raw publish.json for the selected episode.
+  /// Invalid JSON throws [FormatException] and writes nothing.
+  Future<void> saveRawPublishJson(String rawText) async {
+    final ep = episode;
+    if (ep == null) throw StateError('no episode selected');
+    final check = validatePublishJsonText(rawText);
+    if (check.error != null) {
+      throw FormatException(check.error!);
+    }
+    await fs.writePublishJson(ep, rawText);
+    drafts.clear();
+    draftEpoch++;
+    if (diagnosticsMode) addLog('publish.json saved episode=${ep.id}');
     notifyListeners();
   }
 

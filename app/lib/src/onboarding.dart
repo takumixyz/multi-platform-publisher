@@ -18,7 +18,7 @@ Future<void> showOnboarding(
   AppStore store, {
   bool firstRun = false,
 }) {
-  return showDialog(
+  return showGlassDialog(
     context: context,
     barrierDismissible: !firstRun,
     barrierColor: Colors.black.withValues(alpha: 0.32),
@@ -36,6 +36,12 @@ class _OnboardingSheet extends StatefulWidget {
 
 class _OnboardingSheetState extends State<_OnboardingSheet> {
   int step = 0;
+  int _direction = 1;
+
+  void _goTo(int next) => setState(() {
+    _direction = next >= step ? 1 : -1;
+    step = next;
+  });
   late final Set<String> defaults = {...widget.store.included};
   late final TextEditingController engineCtl = TextEditingController(
     text: widget.store.pythonPath,
@@ -82,6 +88,9 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
         return GlassSheet(
           title: store.s.t('setup.title'),
           width: 640,
+          escDismissible: !widget.firstRun,
+          // Enter advances (or finishes on the last step).
+          onEnter: () => step < stepCount - 1 ? _goTo(step + 1) : _finish(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -98,30 +107,40 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
                 ],
               ),
               const SizedBox(height: 18),
-              Text(
-                titles[step],
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: mac.label,
+              FadeSlideSwitcher(
+                alignment: Alignment.centerLeft,
+                begin: Offset(0.04 * _direction, 0),
+                child: Text(
+                  titles[step],
+                  key: ValueKey(step),
+                  style: mac.title,
                 ),
               ),
               const SizedBox(height: 12),
               ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 300),
-                child: switch (step) {
-                  0 => _languageStep(mac),
-                  1 => _rootStep(mac),
-                  2 => _platformsStep(mac),
-                  3 => _fillStep(mac),
-                  _ => _loginStep(mac),
-                },
+                child: FadeSlideSwitcher(
+                  alignment: Alignment.topLeft,
+                  begin: Offset(0.045 * _direction, 0),
+                  child: KeyedSubtree(
+                    key: ValueKey(step),
+                    child: switch (step) {
+                      0 => _languageStep(mac),
+                      1 => _rootStep(mac),
+                      2 => _platformsStep(mac),
+                      3 => _fillStep(mac),
+                      _ => _loginStep(mac),
+                    },
+                  ),
+                ),
               ),
               const SizedBox(height: 16),
               Row(
                 children: [
                   for (var i = 0; i < stepCount; i++)
-                    Container(
+                    AnimatedContainer(
+                      duration: context.motion(Motion.base),
+                      curve: Motion.curveInOut,
                       width: i == step ? 18 : 7,
                       height: 7,
                       margin: const EdgeInsets.only(right: 6),
@@ -134,7 +153,7 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
                   if (step > 0) ...[
                     GlassButton(
                       label: store.s.t('setup.back'),
-                      onTap: () => setState(() => step--),
+                      onTap: () => _goTo(step - 1),
                     ),
                     const SizedBox(width: 10),
                   ],
@@ -144,7 +163,7 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
                     GlassButton(
                       label: store.s.t('setup.next'),
                       prominent: true,
-                      onTap: () => setState(() => step++),
+                      onTap: () => _goTo(step + 1),
                     ),
                   ] else ...[
                     GlassButton(label: store.s.t('setup.skip'), onTap: _finish),
@@ -167,21 +186,48 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
   Widget _languageStep(Mac mac) {
     return GroupedSection(
       children: [
-        for (final (code, name) in S.locales)
-          GestureDetector(
+        for (final (i, (code, name)) in S.locales.indexed)
+          Pressable(
             onTap: () => store.setLocale(code),
-            behavior: HitTestBehavior.opaque,
+            borderRadius: groupedRowRadius(i, S.locales.length),
+            semanticLabel: name,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
               child: Row(
                 children: [
-                  Expanded(child: Text(name, style: mac.body)),
-                  if (store.localeCode == code)
-                    Icon(
-                      CupertinoIcons.check_mark,
-                      size: 16,
-                      color: mac.accentC,
+                  Expanded(
+                    child: AnimatedDefaultTextStyle(
+                      duration: context.motion(Motion.base),
+                      curve: Motion.curve,
+                      style: mac.body.copyWith(
+                        fontWeight: store.localeCode == code
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                      child: Text(name),
                     ),
+                  ),
+                  AnimatedSwitcher(
+                    duration: context.motion(Motion.base),
+                    switchInCurve: Motion.curvePop,
+                    switchOutCurve: Motion.curveExit,
+                    transitionBuilder: (child, animation) => ScaleTransition(
+                      scale: animation,
+                      child: FadeTransition(opacity: animation, child: child),
+                    ),
+                    child: store.localeCode == code
+                        ? Icon(
+                            CupertinoIcons.check_mark,
+                            key: const ValueKey('on'),
+                            size: 16,
+                            color: mac.accentC,
+                          )
+                        : const SizedBox(
+                            key: ValueKey('off'),
+                            width: 16,
+                            height: 16,
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -252,23 +298,34 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
             runSpacing: 10,
             children: [
               for (final p in platforms.where((p) => p.group == group))
-                GestureDetector(
+                Pressable(
                   onTap: () => setState(() {
                     defaults.contains(p.id)
                         ? defaults.remove(p.id)
                         : defaults.add(p.id);
                   }),
-                  child: Container(
+                  borderRadius: Radii.cardR,
+
+                  hoverTint: !defaults.contains(p.id),
+                  semanticLabel: store.s.platformName(p.id),
+                  child: AnimatedContainer(
+                    duration: context.motion(Motion.base),
+                    curve: Motion.curve,
                     width: 176,
                     padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                     decoration: BoxDecoration(
-                      color: mac.groupBg,
+                      color: defaults.contains(p.id)
+                          ? Color.alphaBlend(
+                              mac.accentC.withValues(alpha: 0.08),
+                              mac.groupBg,
+                            )
+                          : mac.groupBg,
                       borderRadius: Radii.cardR,
                       border: Border.all(
                         color: defaults.contains(p.id)
                             ? mac.accentC
                             : mac.separator,
-                        width: defaults.contains(p.id) ? 1.6 : 0.8,
+                        width: defaults.contains(p.id) ? 2 : Radii.hairline,
                       ),
                     ),
                     child: Row(
@@ -333,27 +390,34 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
         const SizedBox(height: 14),
         GroupedSection(
           children: [
-            for (final id in ids)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                child: Row(
-                  children: [
-                    PlatformAvatar(platformById[id]!, size: 28),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Text(store.s.platformName(id), style: mac.body),
-                    ),
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: loginColor(store.loginStatus(id)),
+            for (final (i, id) in ids.indexed)
+              FadeSlideIn(
+                key: ValueKey(id),
+                index: i,
+                offset: const Offset(0, 6),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Row(
+                    children: [
+                      PlatformAvatar(platformById[id]!, size: 28),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Text(store.s.platformName(id), style: mac.body),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(loginLabel(store, id), style: mac.caption),
-                  ],
+                      AnimatedContainer(
+                        duration: context.motion(Motion.base),
+                        curve: Motion.curve,
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: loginColor(store.loginStatus(id)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(loginLabel(store, id), style: mac.caption),
+                    ],
+                  ),
                 ),
               ),
           ],

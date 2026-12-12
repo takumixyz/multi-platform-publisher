@@ -1,27 +1,56 @@
 """Run engine: run registry, history, published links, local config.
 
-History lives in .onefish/history.json under the episodes root (it travels
-with the episodes; dot-directories are skipped when scanning); published
-links live in each episode folder's links.json; tool config (root folder,
-browser profile path) lives in ~/.onefish/config.json (override with
-ONEFISH_HOME).
+History lives in .multi-platform-publisher/history.json under the episodes
+root (it travels with the episodes; dot-directories are skipped when
+scanning); published links live in each episode folder's links.json; tool
+config (root folder, browser profile path) lives in
+~/.multi-platform-publisher/config.json (override with
+MULTI_PLATFORM_PUBLISHER_HOME).
+
+Rename migration: the pre-rename locations (~/.onefish/, the ONEFISH_HOME
+override, and <root>/.onefish/history.json) are still read once — the config
+directory is copied to the new location when the new one is absent, and a
+legacy history file is read until the next append writes the new one.
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
+from .i18n import localize_label, norm_lang, status_text
 from .metadata import load_meta
 from .platforms import PLATFORMS
 
 # ---------------------------------------------------------------- config
 
+# Pre-rename config directory / env override, read only for migration.
+_LEGACY_HOME_DIR = ".onefish"
+_LEGACY_HOME_ENV = "ONEFISH_HOME"
+
+
 def app_home() -> Path:
-    return Path(os.environ.get("ONEFISH_HOME") or Path.home() / ".onefish")
+    override = (os.environ.get("MULTI_PLATFORM_PUBLISHER_HOME")
+                or os.environ.get(_LEGACY_HOME_ENV))
+    if override:
+        return Path(override)
+    home = Path.home() / ".multi-platform-publisher"
+    legacy = Path.home() / _LEGACY_HOME_DIR
+    if not home.exists() and legacy.is_dir():
+        # One-time copy (config + browser profile, so sign-in state
+        # survives); staged beside the target so a failed copy never
+        # leaves a half-migrated directory that blocks a retry.
+        staging = home.with_name(home.name + f".migrating-{os.getpid()}")
+        try:
+            shutil.copytree(legacy, staging)
+            staging.rename(home)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+    return home
 
 
 def load_config() -> dict:
@@ -52,11 +81,17 @@ def profile_dir() -> Path:
 # ---------------------------------------------------------------- history
 
 def _history_file(root) -> Path:
-    return Path(root) / ".onefish" / "history.json"
+    return Path(root) / ".multi-platform-publisher" / "history.json"
 
 
 def load_history(root) -> list:
     f = _history_file(root)
+    if not f.is_file():
+        # Pre-rename history location; read until the next append
+        # writes the new file (append_history loads through here).
+        legacy = Path(root) / _LEGACY_HOME_DIR / "history.json"
+        if legacy.is_file():
+            f = legacy
     if f.is_file():
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -137,7 +172,8 @@ def make_log(run: dict):
 
 
 def new_run(kind: str, mode: str, episode: dict, platform_ids, parallel=True,
-            debug=True) -> dict:
+            debug=True, lang="zh") -> dict:
+    lang = norm_lang(lang) if lang else "zh"
     return {
         "id": uuid.uuid4().hex[:12],
         "kind": kind,               # fill / login
@@ -147,13 +183,20 @@ def new_run(kind: str, mode: str, episode: dict, platform_ids, parallel=True,
         "episode_path": episode.get("path") if episode else "",
         "parallel": parallel,
         "debug": debug,
+        "lang": lang,
         "status": "running",        # running / done / error
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "finished_at": None,
         "platforms": [{
-            "id": pid, "name": PLATFORMS[pid].name, "group": PLATFORMS[pid].group,
+            "id": pid, "name": PLATFORMS[pid].localized_name(lang),
+            "name_zh": PLATFORMS[pid].name_zh,
+            "name_en": PLATFORMS[pid].name_en,
+            "group": localize_label(PLATFORMS[pid].group, lang),
+            "group_zh": PLATFORMS[pid].group,
+            "group_en": localize_label(PLATFORMS[pid].group, "en"),
             "upload_url": PLATFORMS[pid].upload_url,
-            "status": "填写中", "steps": [],
+            "status": status_text("running", lang),
+            "status_key": "running", "steps": [],
         } for pid in platform_ids if pid in PLATFORMS],
         "log": [],
         "login_results": {},
@@ -168,7 +211,10 @@ def _finish_run(run: dict, root) -> None:
             "run_id": run["id"], "kind": run["kind"], "mode": run["mode"],
             "episode_id": run["episode_id"], "episode_name": run["episode_name"],
             "started_at": run["started_at"], "finished_at": run["finished_at"],
-            "platforms": [{"id": p["id"], "name": p["name"], "status": p["status"],
+            "platforms": [{"id": p["id"], "name": p["name"],
+                           "name_zh": p.get("name_zh"), "name_en": p.get("name_en"),
+                           "status": p["status"],
+                           "status_key": p.get("status_key"),
                            "steps": p["steps"]} for p in run["platforms"]],
         })
 

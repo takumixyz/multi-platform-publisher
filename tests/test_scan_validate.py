@@ -6,9 +6,9 @@ import time
 import unittest
 from pathlib import Path
 
-from onefish.sample import make_sample
-from onefish.scan import classify_cover, resolve_episode, scan_root
-from onefish.validate import check_faststart, validate_episode
+from publisher.sample import make_sample
+from publisher.scan import classify_cover, resolve_episode, scan_root
+from publisher.validate import check_faststart, validate_episode
 
 
 def _box(kind, payload):

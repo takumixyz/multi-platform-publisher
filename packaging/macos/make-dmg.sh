@@ -1,14 +1,14 @@
 #!/bin/bash
 # Package the macOS release build as a .dmg (drag to Applications).
 # Usage: packaging/macos/make-dmg.sh <version>
-# Expects app/build/macos/Build/Products/Release/onefish_publisher.app
+# Expects app/build/macos/Build/Products/Release/multi_platform_publisher.app
 # The app is ad-hoc signed only; Gatekeeper will ask on first open
 # (right-click the app -> Open).
 set -euo pipefail
 
 VERSION="${1:-1.1.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-APP_SRC="$ROOT/app/build/macos/Build/Products/Release/onefish_publisher.app"
+APP_SRC="$ROOT/app/build/macos/Build/Products/Release/multi_platform_publisher.app"
 DIST="$ROOT/dist"
 STAGE="$(mktemp -d)/Multi-Platform Publisher"
 APP_NAME="Multi-Platform Publisher.app"

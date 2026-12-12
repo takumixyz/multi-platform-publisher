@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from onefish.metadata import (empty_meta, load_meta, parse_publish_json,
+from publisher.metadata import (empty_meta, load_meta, parse_publish_json,
                               parse_publish_md, resolve_for_platform,
                               save_platform_override)
 

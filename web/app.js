@@ -11,30 +11,203 @@ const state = {
   fillToastShownFor: null,
 };
 
-/* Platform letter-avatar colors (solid block + initial, no external images/logos) */
-const PLATFORM_STYLE = {
-  douyin:      ["抖", "#161823"], xiaohongshu: ["红", "#ff2442"],
-  shipinhao:   ["视", "#07c160"], bilibili:    ["B",  "#00a1d6"],
-  kuaishou:    ["快", "#ff4906"], weibo:       ["微", "#e6162d"],
-  zhihu:       ["知", "#0066ff"], xigua:       ["西", "#fe2c55"],
-  youtube:     ["Y",  "#ff0000"], tiktok:      ["T",  "#010101"],
-  x:           ["X",  "#000000"], instagram:   ["I",  "#c13584"],
-  facebook:    ["f",  "#1877f2"],
+
+/* ------------------------------------------------------------ i18n (en default, zh toggle, persisted) */
+const I18N = {
+  en: {
+    appName: "Multi-Platform Publisher", pwChecking: "Checking Playwright…",
+    settings: "Settings", openSettings: "Open settings", closeSettings: "Close settings",
+    root: "Root", refresh: "Refresh", rescanRoot: "Rescan root folder",
+    choose: "Choose…", notSetParen: "(Not set)", notSet: "Not set",
+    winExample: "Windows example:", macExample: "macOS example:",
+    ok: "OK", loadExample: "Load example", episodes: "Episodes",
+    nothingYet: "Nothing yet", history: "History", noRecords: "No records yet",
+    collapse: "Collapse", fileCheck: "File check", platforms: "Platforms",
+    selectAll: "All", clear: "Clear", fillMode: "Fill mode",
+    parallel: "Parallel", serial: "Serial", log: "Log",
+    notScheduled: "Not scheduled", scheduledAt: "Scheduled {time}",
+    fill: "Fill", loginStatus: "Sign-in", publishLinks: "Published links",
+    platformDetail: "Platform detail", noPlatformSelected: "No platform selected",
+    results: "Results", back: "← Back", savedTo: "Saved to", save: "Save",
+    fileCheckHint: "Files, covers, title and schedule", expand: "Expand",
+    copyLog: "Copy log", appearance: "Appearance", followSystem: "System",
+    light: "Light", dark: "Dark", glassTransparency: "Glass transparency",
+    glassStandard: "Standard", glassClearer: "More transparent",
+    glassOpaque: "More opaque", fillSection: "Filling", about: "About",
+    language: "Language",
+    aboutText: "Multi-Platform Publisher<br>Fills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.",
+    pwAvailable: "Playwright available", pwMissing: "Playwright not installed",
+    pwNote: "Filling opens the browser.",
+    noEpisodes: "No episodes found.", episodesHint: "Choose a root folder to list episodes.",
+    rootFolderParen: "(root folder)", hasVideo: "Video", noVideo: "No video",
+    noMetadata: "No metadata", scheduledChip: "Scheduled",
+    coverHint: "Cover {ratios}", titleLimit: "Title ≤{n}", bodyLimit: "Text ≤{n}",
+    noCoverReq: "No cover required", loading: "Loading…", ready: "Ready",
+    titleNeedsFix: "Title needs fixing", missingCover: "Missing cover",
+    nNeedAttention: "{n} need attention", noCopy: "No copy",
+    customCopy: "Custom copy", unsaved: "Unsaved", selected: "Selected",
+    notSelectedPill: "Not selected", selectedCount: "{n} / {total} selected",
+    minSec: "{m}m {s}s", sec: "{s}s", missingCoverRatio: "Missing cover<br>{ratio}",
+    coverAlt: "Cover {ratio}", missingCoverFile: "Missing cover-{ratio}.jpg",
+    noVideoFile: "No video file", copySection: "Copy", noTags: "No tags",
+    original: "Original", aiGenerated: "AI-generated", categoryPrefix: "Category {name}",
+    noEpisodesTitle: "No episodes found", noRootTitle: "No root folder selected",
+    folderConvention: "One folder per episode: video, covers, publish.json or metadata.md (a legacy metadata filename also works).",
+    refreshed: "Refreshed", scannedN: "Scanned {n} episodes", exampleLoaded: "Example loaded",
+    nothingSelected: "Nothing selected", fileCheckErrors: "{e} errors, {w} warnings",
+    fileCheckWarns: "{w} warnings", noProblems: "No problems",
+    filling: "Filling…", finishedAt: "Finished · {time}", skippedSuffix: " · skipped",
+    view: "View", retry: "Retry", retrying: "Retrying…",
+    logSummary: "{n} lines, {p} problems",
+    loginUnknown: "unknown", signedIn: "signed in", notSignedIn: "not signed in",
+    fillSummaryBad: "{ok} ready to publish, {bad} failed",
+    fillSummaryOk: "{ok} ready to publish",
+    noPlatformToast: "No platform selected",
+    fillConfirm: "This opens the browser and fills each upload page; it never clicks Publish. Continue?",
+    checking: "Checking…", platformLinkPlaceholder: "{name} link",
+    noLinks: "No links yet", saved: "Saved", copied: "Copied", copyFailed: "Copy failed",
+    historyLinks: "Links", historyFill: "Fill", nLinks: "{n} links",
+    add: "Add", removeChip: "Remove {t}", currentValue: "{v} (current value)",
+    missing: "Missing", groupPlatforms: "{group}", sharedCopy: "Shared copy",
+    revert: "Revert", reverted: "Reverted", sectionCopy: "Copy",
+    sectionCover: "Cover", sectionDecl: "Declarations", sectionSchedule: "Schedule",
+    selectedCheck: "✓ Selected", maxItems: "{label}: max {n}",
+    statusRunning: "Filling", statusPending: "Ready to publish", statusFailed: "Failed",
+  },
+  zh: {
+    appName: "多平台发布助手", pwChecking: "Playwright 检测中…",
+    settings: "设置", openSettings: "打开设置", closeSettings: "关闭设置",
+    root: "根目录", refresh: "刷新", rescanRoot: "重新扫描根目录",
+    choose: "选择…", notSetParen: "（未设置）", notSet: "未设置",
+    winExample: "Windows 例：", macExample: "macOS 例：",
+    ok: "确定", loadExample: "载入示例", episodes: "各期",
+    nothingYet: "暂无内容", history: "历史记录", noRecords: "暂无记录",
+    collapse: "收起", fileCheck: "文件检查", platforms: "平台",
+    selectAll: "全选", clear: "清空", fillMode: "填写方式",
+    parallel: "并行", serial: "串行", log: "日志",
+    notScheduled: "未设定时", scheduledAt: "定时 {time}",
+    fill: "填写", loginStatus: "登录状态", publishLinks: "发布链接",
+    platformDetail: "平台详情", noPlatformSelected: "未选择平台",
+    results: "结果面板", back: "← 返回", savedTo: "保存到", save: "保存",
+    fileCheckHint: "文件、封面、标题与定时", expand: "展开",
+    copyLog: "复制日志", appearance: "外观", followSystem: "跟随系统",
+    light: "浅色", dark: "深色", glassTransparency: "玻璃透明度",
+    glassStandard: "标准", glassClearer: "更透明",
+    glassOpaque: "更不透明", fillSection: "填写", about: "关于",
+    language: "语言",
+    aboutText: "多平台发布助手<br>填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与登录凭据。",
+    pwAvailable: "Playwright 可用", pwMissing: "Playwright 未安装",
+    pwNote: "填写时打开浏览器。",
+    noEpisodes: "没有找到期。", episodesHint: "选择根目录后显示各期。",
+    rootFolderParen: "（根目录）", hasVideo: "有视频", noVideo: "无视频",
+    noMetadata: "无元数据", scheduledChip: "定时",
+    coverHint: "封面{ratios}", titleLimit: "标题≤{n}", bodyLimit: "文案≤{n}",
+    noCoverReq: "无封面要求", loading: "读取中…", ready: "就绪",
+    titleNeedsFix: "标题待改", missingCover: "缺封面",
+    nNeedAttention: "{n} 项待处理", noCopy: "无文案",
+    customCopy: "单独文案", unsaved: "未保存", selected: "已选",
+    notSelectedPill: "未选", selectedCount: "已选 {n} / {total}",
+    minSec: "{m}分{s}秒", sec: "{s}秒", missingCoverRatio: "缺封面<br>{ratio}",
+    coverAlt: "封面 {ratio}", missingCoverFile: "缺 cover-{ratio}.jpg",
+    noVideoFile: "无视频文件", copySection: "文案", noTags: "无标签",
+    original: "原创", aiGenerated: "AI 生成", categoryPrefix: "分区 {name}",
+    noEpisodesTitle: "没有找到期", noRootTitle: "未选择根目录",
+    folderConvention: "每期一个文件夹：视频、封面、publish.json 或 metadata.md（旧名 发布素材.md 也可）。",
+    refreshed: "已刷新", scannedN: "已扫描 {n} 期", exampleLoaded: "已载入示例",
+    nothingSelected: "未选择内容", fileCheckErrors: "{e} 项错误，{w} 项提醒",
+    fileCheckWarns: "{w} 项提醒", noProblems: "无问题",
+    filling: "填写中…", finishedAt: "已结束 · {time}", skippedSuffix: " · 跳过",
+    view: "查看", retry: "重试", retrying: "重试中",
+    logSummary: "{n} 条，{p} 条问题",
+    loginUnknown: "未知", signedIn: "已登录", notSignedIn: "未登录",
+    fillSummaryBad: "{ok} 个待发布，{bad} 个失败",
+    fillSummaryOk: "{ok} 个待发布",
+    noPlatformToast: "未选择平台",
+    fillConfirm: "将打开浏览器填写各平台上传页，不点击发布。继续？",
+    checking: "检查中…", platformLinkPlaceholder: "{name}链接",
+    noLinks: "暂无链接", saved: "已保存", copied: "已复制", copyFailed: "复制失败",
+    historyLinks: "链接", historyFill: "填写", nLinks: "{n} 个链接",
+    add: "添加", removeChip: "删除 {t}", currentValue: "{v}（当前值）",
+    missing: "缺失", groupPlatforms: "{group}平台", sharedCopy: "跟随文案",
+    revert: "还原", reverted: "已还原", sectionCopy: "文案",
+    sectionCover: "封面", sectionDecl: "声明", sectionSchedule: "定时",
+    selectedCheck: "✓ 已选", maxItems: "{label}最多 {n} 个",
+    statusRunning: "填写中", statusPending: "待发布", statusFailed: "失败",
+  },
 };
+/* Canonical category values are Chinese in the data; English display only. */
+const CATEGORY_EN = {
+  "科技": "Tech", "知识": "Knowledge", "生活": "Lifestyle", "游戏": "Gaming",
+  "影视": "Film & TV", "动画": "Animation", "音乐": "Music", "美食": "Food",
+  "运动": "Sports", "汽车": "Cars", "时尚": "Fashion", "资讯": "News",
+  "舞蹈": "Dance", "娱乐": "Entertainment", "动物圈": "Animals",
+  "三农": "Agriculture", "体育": "Sports", "搞笑": "Comedy", "动漫": "Anime",
+};
+let lang = "en";
+try {
+  /* Migrate the pre-rename "onefish-lang" key once. */
+  let savedLang = localStorage.getItem("multi-platform-publisher-lang");
+  if (savedLang === null) {
+    savedLang = localStorage.getItem("onefish-lang");
+    if (savedLang !== null) {
+      localStorage.setItem("multi-platform-publisher-lang", savedLang);
+      localStorage.removeItem("onefish-lang");
+    }
+  }
+  lang = savedLang === "zh" ? "zh" : "en";
+} catch (e) {}
+const t = (key, params = {}) => {
+  let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  Object.entries(params).forEach(([k, v]) => { s = s.replaceAll("{" + k + "}", v); });
+  return s;
+};
+/* Localized variants from the API (name_en/name_zh, label_en/label_zh, ...) */
+const loc = (obj, base) => (obj && (obj[base + "_" + lang] || obj[base])) || "";
+const pName = (p) => loc(p, "name");
+const categoryLabel = (v) => (lang === "en" ? (CATEGORY_EN[v] || v) : v);
+const STATUS_KEY_BY_TEXT = { "填写中": "running", "待发布": "pending", "失败": "failed",
+  "Filling": "running", "Ready to publish": "pending", "Failed": "failed" };
+const statusLabel = (card) => {
+  const key = card.status_key || STATUS_KEY_BY_TEXT[card.status];
+  return key ? t("status" + key[0].toUpperCase() + key.slice(1)) : (card.status || "");
+};
+function applyStaticI18n() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = t("appName");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  });
+  const seg = $("set-language");
+  if (seg) seg.querySelectorAll("button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.value === lang));
+}
+
+/* Real brand icons (web/icons/<id>.svg); letter is fallback only. */
 const avatar = (p, cls = "") => {
-  const [letter, color] = (p.letter && p.color)
-    ? [p.letter, p.color]
-    : (PLATFORM_STYLE[p.id] || [(p.name || "?").slice(0, 1), "#6f6c63"]);
-  return `<span class="avatar ${cls}" style="background:linear-gradient(160deg, color-mix(in srgb, ${color} 62%, white), ${color} 58%, color-mix(in srgb, ${color} 82%, black))">${esc(letter)}</span>`;
+  const color = p.color || "#6f6c63";
+  const letter = p.letter || (pName(p) || "?").slice(0, 1);
+  const icon = p.icon || `/icons/${p.id}.svg`;
+  return `<span class="avatar ${cls}" style="background:linear-gradient(160deg, color-mix(in srgb, ${color} 62%, white), ${color} 58%, color-mix(in srgb, ${color} 82%, black))"><img class="avatar-icon" src="${esc(icon)}" alt="" onerror="this.remove()">${esc(letter)}</span>`;
 };
-const platformColor = (p) => p.color || (PLATFORM_STYLE[p.id] || [])[1] || "#6f6c63";
+const platformColor = (p) => p.color || "#6f6c63";
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ lang, ...body }),
   };
-  const res = await fetch(path, opts);
+  const url = body === undefined
+    ? path + (path.includes("?") ? "&" : "?") + "lang=" + lang : path;
+  const res = await fetch(url, opts);
   return res.json();
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
@@ -43,14 +216,28 @@ const selectedPlatforms = () =>
   state.platforms.filter((p) => state.included && state.included.has(p.id)).map((p) => p.id);
 const currentEpisode = () => state.episodes.find((e) => e.id === state.selectedId);
 
-/* Persisted preferences (localStorage): theme / fill mode / mode / debug log */
-const PREF_PREFIX = "onefish-";
+/* Persisted preferences (localStorage): theme / fill mode / debug log / language */
+const PREF_PREFIX = "multi-platform-publisher-";
+/* Pre-rename prefix: values migrate to PREF_PREFIX on first read. */
+const LEGACY_PREF_PREFIX = "onefish-";
 function loadPref(key, fallback) {
-  try { return localStorage.getItem(PREF_PREFIX + key) ?? fallback; }
-  catch (e) { return fallback; }
+  try {
+    const value = localStorage.getItem(PREF_PREFIX + key);
+    if (value !== null) return value;
+    const legacy = localStorage.getItem(LEGACY_PREF_PREFIX + key);
+    if (legacy !== null) {
+      localStorage.setItem(PREF_PREFIX + key, legacy);
+      localStorage.removeItem(LEGACY_PREF_PREFIX + key);
+      return legacy;
+    }
+    return fallback;
+  } catch (e) { return fallback; }
 }
 function savePref(key, value) {
-  try { localStorage.setItem(PREF_PREFIX + key, value); } catch (e) {}
+  try {
+    localStorage.setItem(PREF_PREFIX + key, value);
+    localStorage.removeItem(LEGACY_PREF_PREFIX + key);
+  } catch (e) {}
 }
 
 /* ------------------------------------------------------------ toast */
@@ -71,14 +258,13 @@ function renderState(data) {
   state.root = data.root || "";
   state.episodes = data.episodes || [];
   state.platforms = data.platforms || state.platforms;
-  $("root-name").textContent = data.root_name || "（未设置）";
-  $("root-path").textContent = state.root ||
-    "未设置";
+  $("root-name").textContent = data.root_name || t("notSetParen");
+  $("root-path").textContent = state.root || t("notSet");
   if (state.root) $("root-input").value = state.root;
   const pw = data.playwright || {};
-  $("pw-pill").textContent = pw.available ? "Playwright 可用" : "Playwright 未安装";
+  $("pw-pill").textContent = pw.available ? t("pwAvailable") : t("pwMissing");
   $("playwright-note").textContent = pw.available
-    ? "填写时打开浏览器。"
+    ? t("pwNote")
     : (pw.message || "");
   if (!state.episodes.find((e) => e.id === state.selectedId)) {
     state.selectedId = state.episodes.length ? state.episodes[0].id : null;
@@ -96,18 +282,18 @@ function renderState(data) {
 function renderEpisodes() {
   const box = $("episode-list");
   if (!state.episodes.length) {
-    box.innerHTML = `<p class="hint">${state.root ? "没有找到期。" : "选择根目录后显示各期。"}</p>`;
+    box.innerHTML = `<p class="hint">${state.root ? t("noEpisodes") : t("episodesHint")}</p>`;
     return;
   }
   box.innerHTML = state.episodes.map((ep) => `
     <div class="episode ${ep.id === state.selectedId ? "selected" : ""}" data-id="${esc(ep.id)}"
          role="button" tabindex="0" title="${esc(ep.path)}">
       <div class="name">${esc(ep.title || ep.name)}</div>
-      <div class="meta">${ep.is_root ? "（根目录）" : esc(ep.name)} · ${esc((ep.mtime_text || "").slice(5, 16))}</div>
+      <div class="meta">${ep.is_root ? t("rootFolderParen") : esc(ep.name)} · ${esc((ep.mtime_text || "").slice(5, 16))}</div>
       <div class="chips">
-        <span class="chip ${ep.video ? "ok" : "bad"}">${ep.video ? "有视频" : "无视频"}</span>
-        <span class="chip ${ep.meta_source ? "" : "bad"}">${ep.meta_source ? esc(ep.meta_source) : "无元数据"}</span>
-        ${ep.schedule ? '<span class="chip">定时</span>' : ""}
+        <span class="chip ${ep.video ? "ok" : "bad"}">${ep.video ? t("hasVideo") : t("noVideo")}</span>
+        <span class="chip ${ep.meta_source ? "" : "bad"}">${ep.meta_source ? esc(ep.meta_source) : t("noMetadata")}</span>
+        ${ep.schedule ? `<span class="chip">${t("scheduledChip")}</span>` : ""}
       </div>
     </div>`).join("");
   const pick = (el) => {
@@ -131,20 +317,20 @@ function renderEpisodes() {
 function platformHint(p) {
   const parts = [];
   if (p.covers && p.covers.length)
-    parts.push("封面" + p.covers.map((c) => c.replace("x", ":")).join("+"));
-  if (p.title_limit) parts.push(`标题≤${p.title_limit}`);
-  else if (p.body_limit) parts.push(`文案≤${p.body_limit}`);
-  return parts.join(" · ") || "无封面要求";
+    parts.push(t("coverHint", { ratios: p.covers.map((c) => c.replace("x", ":")).join("+") }));
+  if (p.title_limit) parts.push(t("titleLimit", { n: p.title_limit }));
+  else if (p.body_limit) parts.push(t("bodyLimit", { n: p.body_limit }));
+  return parts.join(" · ") || t("noCoverReq");
 }
 
 function readinessBadge(pid) {
   const r = state.detail && state.detail.readiness[pid];
-  if (!r) return '<span class="ready-badge pending">读取中</span>';
-  if (r.ready) return '<span class="ready-badge ok">就绪</span>';
+  if (!r) return `<span class="ready-badge pending">${t("loading")}</span>`;
+  if (r.ready) return `<span class="ready-badge ok">${t("ready")}</span>`;
   const first = r.issues[0];
   const label = first.kind === "title" || first.kind === "short_title"
-    ? "标题待改" : first.kind === "cover" ? "缺封面"
-    : first.kind === "upload" ? "无视频" : `${r.issues.length} 项待处理`;
+    ? t("titleNeedsFix") : first.kind === "cover" ? t("missingCover")
+    : first.kind === "upload" ? t("noVideo") : t("nNeedAttention", { n: r.issues.length });
   return `<span class="ready-badge bad" title="${esc(r.issues.map((i) => i.label + "：" + i.note).join("\n"))}">${esc(label)}</span>`;
 }
 const draftDirty = (pid) => {
@@ -157,32 +343,32 @@ const draftDirty = (pid) => {
 function renderPlatforms() {
   if (!state.platforms.length) return;
   const groups = {};
-  state.platforms.forEach((p) => { (groups[p.group] = groups[p.group] || []).push(p); });
+  state.platforms.forEach((p) => { const g = loc(p, "group"); (groups[g] = groups[g] || []).push(p); });
   $("platform-groups").innerHTML = Object.entries(groups).map(([group, ps]) => `
-    <div class="group-name">${esc(group)}平台 <span class="group-count">${String(ps.length).padStart(2, "0")}</span></div>
+    <div class="group-name">${esc(t("groupPlatforms", { group }))} <span class="group-count">${String(ps.length).padStart(2, "0")}</span></div>
     <div class="platform-rows">${ps.map((p) => {
       const on = state.included.has(p.id);
       const r = state.detail && state.detail.readiness[p.id];
-      const preview = r && r.preview ? r.preview : "无文案";
+      const preview = r && r.preview ? r.preview : t("noCopy");
       const custom = state.detail && state.detail.overrides.includes(p.id);
       return `
       <div class="prow ${on ? "on" : ""} ${state.detailPid === p.id ? "selected" : ""}"
            data-pid="${esc(p.id)}" role="button" tabindex="0"
-           title="${esc(p.name)}">
+           title="${esc(pName(p))}">
         ${avatar(p)}
         <span class="prow-main min0">
           <span class="prow-line1">
-            <span class="pname">${esc(p.name)}</span>
+            <span class="pname">${esc(pName(p))}</span>
             <span class="phint">${esc(platformHint(p))}</span>
-            ${custom ? '<span class="ready-badge custom">单独文案</span>' : ""}
-            ${draftDirty(p.id) ? '<span class="draft-dot" title="未保存"></span>' : ""}
+            ${custom ? `<span class="ready-badge custom">${t("customCopy")}</span>` : ""}
+            ${draftDirty(p.id) ? `<span class="draft-dot" title="${t("unsaved")}"></span>` : ""}
           </span>
           <span class="prow-preview">${esc(preview)}</span>
         </span>
         ${readinessBadge(p.id)}
         <button type="button" class="include-toggle ${on ? "on" : ""}" data-include="${esc(p.id)}"
-                title="${on ? "已选" : "未选"}"
-                aria-label="${esc(p.name)}">${on ? "✓" : ""}</button>
+                title="${on ? t("selected") : t("notSelectedPill")}"
+                aria-label="${esc(pName(p))}">${on ? "✓" : ""}</button>
       </div>`;
     }).join("")}
     </div>`).join("");
@@ -208,54 +394,54 @@ function renderPlatforms() {
 
 function renderSelectedCount() {
   const n = selectedPlatforms().length;
-  $("selected-count").textContent = `已选 ${n} / ${state.platforms.length}`;
+  $("selected-count").textContent = t("selectedCount", { n, total: state.platforms.length });
 }
 
 function fmtDuration(sec) {
   if (!sec && sec !== 0) return "";
   const m = Math.floor(sec / 60), s = Math.round(sec % 60);
-  return m ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+  return m ? t("minSec", { m, s: String(s).padStart(2, "0") }) : t("sec", { s });
 }
 
 function renderAssets() {
   const box = $("assets-strip");
   const ep = currentEpisode();
   if (!ep) {
-    box.innerHTML = '<button class="linklike" id="btn-sample-empty">载入示例</button>';
+    box.innerHTML = `<button class="linklike" id="btn-sample-empty">${t("loadExample")}</button>`;
     $("btn-sample-empty").addEventListener("click", () => $("btn-sample").click());
     return;
   }
   const d = state.detail;
-  if (!d) { box.innerHTML = '<span class="assets-loading">读取中…</span>'; return; }
+  if (!d) { box.innerHTML = `<span class="assets-loading">${t("loading")}</span>`; return; }
   const v = d.assets.video;
   const coverTiles = d.assets.covers.filter((c) => c.ratio !== "any").map((c) => `
     <figure class="asset-cover ratio-${c.ratio} ${c.url ? "" : "missing"}"
-            title="${c.url ? esc(c.name) : "缺 cover-" + c.ratio + ".jpg"}">
-      ${c.url ? `<img src="${esc(c.url)}" alt="封面 ${c.ratio.replace("x", ":")}">`
-              : `<span class="asset-missing">缺封面<br>${c.ratio.replace("x", ":")}</span>`}
+            title="${c.url ? esc(c.name) : t("missingCoverFile", { ratio: c.ratio })}">
+      ${c.url ? `<img src="${esc(c.url)}" alt="${t("coverAlt", { ratio: c.ratio.replace("x", ":") })}">`
+              : `<span class="asset-missing">${t("missingCoverRatio", { ratio: c.ratio.replace("x", ":") })}</span>`}
       <figcaption>${c.ratio.replace("x", ":")}</figcaption>
     </figure>`).join("");
   box.innerHTML = `
     <div class="asset-video">
       <span class="asset-video-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="5" width="15" height="14" rx="3"/><path d="M17.5 10.5 21.5 8v8l-4-2.5" fill="currentColor" stroke="none"/></svg></span>
       <span class="min0">
-        <span class="asset-video-name">${v ? esc(v.name) : "无视频文件"}</span>
+        <span class="asset-video-name">${v ? esc(v.name) : t("noVideoFile")}</span>
         <span class="asset-video-meta">${v
           ? esc(v.size_text) + (v.duration ? " · " + fmtDuration(v.duration) : "")
           : ".mp4 / .mov"}</span>
       </span>
-      <span class="chip ${d.meta.source ? "" : "bad"}">${d.meta.source ? esc(d.meta.source) : "无元数据"}</span>
+      <span class="chip ${d.meta.source ? "" : "bad"}">${d.meta.source ? esc(d.meta.source) : t("noMetadata")}</span>
     </div>
     <div class="asset-meta">
-      <div class="asset-meta-label">文案</div>
+      <div class="asset-meta-label">${t("copySection")}</div>
       <div class="asset-tags">${(d.meta.tags || []).length
         ? d.meta.tags.map((t) => `<span class="tag-chip static">#${esc(t)}</span>`).join("")
-        : '<span class="muted">无标签</span>'}</div>
+        : `<span class="muted">${t("noTags")}</span>`}</div>
       <div class="asset-decl">${[
-        d.meta.declarations && d.meta.declarations.original ? "原创" : "",
-        d.meta.declarations && d.meta.declarations.ai_generated ? "AI 生成" : "",
-        d.meta.category ? "分区 " + d.meta.category : "",
-        d.meta.schedule ? "定时 " + d.meta.schedule : "",
+        d.meta.declarations && d.meta.declarations.original ? t("original") : "",
+        d.meta.declarations && d.meta.declarations.ai_generated ? t("aiGenerated") : "",
+        d.meta.category ? t("categoryPrefix", { name: categoryLabel(d.meta.category) }) : "",
+        d.meta.schedule ? t("scheduledAt", { time: d.meta.schedule }) : "",
       ].filter(Boolean).map(esc).join(" · ") || "—"}</div>
     </div>
     <div class="asset-covers">${coverTiles}</div>`;
@@ -264,12 +450,12 @@ function renderAssets() {
 function renderCurrent() {
   const ep = currentEpisode();
   $("cur-name").textContent = ep ? (ep.title || ep.name)
-    : state.root ? "没有找到期" : "未选择根目录";
+    : state.root ? t("noEpisodesTitle") : t("noRootTitle");
   $("cur-path").textContent = ep ? ep.path
-    : "每期一个文件夹：视频、封面、publish.json 或 metadata.md（旧名 发布素材.md 也可）。";
+    : t("folderConvention");
   $("schedule-note").textContent = ep && ep.schedule
-    ? `定时 ${ep.schedule}`
-    : "未设定时";
+    ? t("scheduledAt", { time: ep.schedule })
+    : t("notScheduled");
   renderAssets();
 }
 
@@ -310,7 +496,7 @@ async function refresh() { renderState(await api("/api/state")); }
 
 $("btn-refresh").addEventListener("click", async () => {
   await refresh();
-  toast("已刷新");
+  toast(t("refreshed"));
 });
 $("btn-choose").addEventListener("click", () => {
   const ed = $("root-editor");
@@ -322,7 +508,7 @@ $("btn-root-save").addEventListener("click", async () => {
   if (!data.ok) return toastError(data.message);
   $("root-editor").classList.add("hidden");
   renderState(data);
-  toast(`已扫描 ${data.episodes.length} 期`, "success");
+  toast(t("scannedN", { n: data.episodes.length }), "success");
 });
 $("root-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("btn-root-save").click();
@@ -332,7 +518,7 @@ $("btn-sample").addEventListener("click", async () => {
   if (!data.ok) return toastError(data.message);
   $("root-editor").classList.add("hidden");
   renderState(data);
-  toast("已载入示例", "success");
+  toast(t("exampleLoaded"), "success");
 });
 $("btn-select-all").addEventListener("click", () => {
   state.platforms.forEach((p) => state.included.add(p.id));
@@ -363,7 +549,7 @@ function showSheetSection(id) {
 }
 
 $("btn-validate").addEventListener("click", async () => {
-  if (state.selectedId === null) return toastError("未选择内容");
+  if (state.selectedId === null) return toastError(t("nothingSelected"));
   const data = await api("/api/validate",
     { episode_id: state.selectedId, platforms: selectedPlatforms() });
   if (!data.ok) return toastError(data.message);
@@ -373,43 +559,44 @@ $("btn-validate").addEventListener("click", async () => {
       <div class="min0"><strong>${esc(c.label)}</strong>
       ${c.detail ? `<div class="detail">${esc(c.detail)}</div>` : ""}</div></div>`).join("") + "</div>";
   showSheetSection("validate-card");
-  openSheet("文件检查");
+  openSheet(t("fileCheck"));
   const errors = data.checks.filter((c) => c.level === "error").length;
   const warns = data.checks.filter((c) => c.level === "warn").length;
-  toast(errors ? `${errors} 项错误，${warns} 项提醒`
-               : warns ? `${warns} 项提醒` : "无问题",
+  toast(errors ? t("fileCheckErrors", { e: errors, w: warns })
+               : warns ? t("fileCheckWarns", { w: warns }) : t("noProblems"),
         errors ? "error" : "success");
 });
 
 function renderRun(run) {
   $("progress-section").classList.remove("hidden");
-  $("progress-title").textContent = run.episode_name || "登录状态";
+  $("progress-title").textContent = run.episode_name || t("loginStatus");
   const time = run.finished_at ? run.finished_at.slice(11, 19) : "";
   $("progress-state").classList.remove("hidden");
   $("progress-state").textContent =
-    run.status === "running" ? "填写中…" : `已结束 · ${time}`;
+    run.status === "running" ? t("filling") : t("finishedAt", { time });
   $("btn-fill").disabled = run.status === "running";
   const mark = { done: "✓", skip: "–", fail: "✗" };
   $("progress-cards").innerHTML = run.platforms.map((card) => {
     const p = state.platforms.find((x) => x.id === card.id) || { id: card.id, name: card.name };
-    const cls = card.status === "待发布" ? "done"
-              : card.status === "失败" ? "failed"
-              : card.status === "填写中" ? "running" : "";
+    const skey = card.status_key || STATUS_KEY_BY_TEXT[card.status];
+    const cls = skey === "pending" ? "done"
+              : skey === "failed" ? "failed"
+              : skey === "running" ? "running" : "";
     return `
     <div class="platform-card ${cls}">
       <div class="head">
         ${avatar(p)}
-        <span class="pname">${esc(card.name)}</span>
-        <span class="status ${esc(card.status)}">${esc(card.status)}</span>
+        <span class="pname">${esc(pName(p) || loc(card, "name"))}</span>
+        <span class="status ${esc(skey || "")}">${esc(statusLabel(card))}</span>
         <span class="btns">
-          <button class="btn ghost small" data-view="${esc(card.id)}">查看</button>
-          <button class="btn ghost small" data-retry="${esc(card.id)}">重试</button>
+          <button class="btn ghost small" data-view="${esc(card.id)}">${t("view")}</button>
+          <button class="btn ghost small" data-retry="${esc(card.id)}">${t("retry")}</button>
         </span>
       </div>
       <div class="steps">${card.steps.map((s) => `
         <div class="step ${s.status}">
           <span class="mark">${mark[s.status]}</span>
-          <div class="min0">${esc(s.label)}${s.status === "skip" ? " · 跳过" : ""}
+          <div class="min0">${esc(loc(s, "label"))}${s.status === "skip" ? t("skippedSuffix") : ""}
             ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}</div>
         </div>`).join("")}
       </div>
@@ -424,14 +611,14 @@ function renderRun(run) {
     btn.addEventListener("click", async () => {
       const data = await api("/api/retry", { run_id: run.id, platform: btn.dataset.retry });
       if (!data.ok) return toastError(data.message);
-      toast("重试中");
+      toast(t("retrying"));
       pollRun(run.id);
     }));
   if ($("opt-debug").checked || run.log.length) {
     $("log-card").classList.remove("hidden");
     const problems = run.log.filter((l) => l.includes("✗")).length;
     $("log-summary").textContent =
-      `${run.log.length} 条，${problems} 条问题`;
+      t("logSummary", { n: run.log.length, p: problems });
     $("log-body").textContent = run.log.join("\n");
   }
   if (run.kind === "login" && run.status !== "running" &&
@@ -439,16 +626,17 @@ function renderRun(run) {
     state.loginToastShownFor = run.id;
     const lines = Object.entries(run.login_results || {}).map(([pid, r]) => {
       const p = state.platforms.find((x) => x.id === pid);
-      return `${p ? p.name : pid}：${r.logged_in === null ? "未知" : r.logged_in ? "已登录" : "未登录"}`;
+      return `${p ? pName(p) : pid}: ${r.logged_in === null ? t("loginUnknown") : r.logged_in ? t("signedIn") : t("notSignedIn")}`;
     });
     if (lines.length) toast(lines.join("\n"), "", 9000);
   }
   if (run.kind === "fill" && run.status !== "running" && run.finished_at &&
       state.fillToastShownFor !== run.id + run.finished_at) {
     state.fillToastShownFor = run.id + run.finished_at;
-    const ok = run.platforms.filter((c) => c.status === "待发布").length;
-    const bad = run.platforms.filter((c) => c.status === "失败").length;
-    toast(bad ? `${ok} 个待发布，${bad} 个失败` : `${ok} 个待发布`,
+    const keyOf = (c) => c.status_key || STATUS_KEY_BY_TEXT[c.status];
+    const ok = run.platforms.filter((c) => keyOf(c) === "pending").length;
+    const bad = run.platforms.filter((c) => keyOf(c) === "failed").length;
+    toast(bad ? t("fillSummaryBad", { ok, bad }) : t("fillSummaryOk", { ok }),
           bad ? "error" : "success", 7000);
   }
 }
@@ -471,46 +659,46 @@ function pollRun(runId) {
 }
 
 $("btn-fill").addEventListener("click", async () => {
-  if (state.selectedId === null) return toastError("未选择内容");
+  if (state.selectedId === null) return toastError(t("nothingSelected"));
   const platforms = selectedPlatforms();
-  if (!platforms.length) return toastError("未选择平台");
-  if (!confirm("将打开浏览器填写各平台上传页，不点击发布。继续？")) return;
+  if (!platforms.length) return toastError(t("noPlatformToast"));
+  if (!confirm(t("fillConfirm"))) return;
   const data = await api("/api/fill", {
     episode_id: state.selectedId, platforms,
     parallel: state.parallel, debug: $("opt-debug").checked,
   });
   if (!data.ok) return toastError(data.message);
   showSheetSection("progress-section");
-  openSheet("填写");
+  openSheet(t("fill"));
   pollRun(data.run_id);
 });
 
 $("btn-login").addEventListener("click", async () => {
   const platforms = selectedPlatforms();
-  if (!platforms.length) return toastError("未选择平台");
+  if (!platforms.length) return toastError(t("noPlatformToast"));
   const data = await api("/api/check-login", { platforms });
   if (!data.ok) return toastError(data.message);
-  toast("检查中…");
+  toast(t("checking"));
   showSheetSection("progress-section");
-  openSheet("登录状态");
+  openSheet(t("loginStatus"));
   pollRun(data.run_id);
 });
 
 /* ------------------------------------------------------------ report links */
 $("btn-links").addEventListener("click", async () => {
-  if (state.selectedId === null) return toastError("未选择内容");
+  if (state.selectedId === null) return toastError(t("nothingSelected"));
   const data = await api(`/api/links?episode_id=${encodeURIComponent(state.selectedId)}`);
   const links = data.links || {};
   $("links-form").innerHTML = state.platforms.map((p) => `
     <div class="link-row">
       ${avatar(p)}
-      <span class="pname">${esc(p.name)}</span>
+      <span class="pname">${esc(pName(p))}</span>
       <input type="text" class="link-input" data-platform="${esc(p.id)}" spellcheck="false"
-        placeholder="${esc(p.name)}链接" value="${esc((links[p.id] || {}).url || "")}">
+        placeholder="${esc(t("platformLinkPlaceholder", { name: pName(p) }))}" value="${esc((links[p.id] || {}).url || "")}">
     </div>`).join("");
   renderSavedLinks(links);
   showSheetSection("links-card");
-  openSheet("发布链接");
+  openSheet(t("publishLinks"));
 });
 
 function renderSavedLinks(links) {
@@ -518,11 +706,11 @@ function renderSavedLinks(links) {
   $("links-saved").innerHTML = entries.length
     ? entries.map(([pid, v]) => {
         const p = state.platforms.find((x) => x.id === pid);
-        return `<div class="muted">${esc(p ? p.name : pid)}：
+        return `<div class="muted">${esc(p ? pName(p) : pid)}: 
           <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.url)}</a>
-          （${esc((v.saved_at || "").replace("T", " ").slice(0, 19))}）</div>`;
+          (${esc((v.saved_at || "").replace("T", " ").slice(0, 19))})</div>`;
       }).join("")
-    : '<p class="hint">暂无链接</p>';
+    : `<p class="hint">${t("noLinks")}</p>`;
 }
 
 $("btn-links-save").addEventListener("click", async () => {
@@ -534,20 +722,20 @@ $("btn-links-save").addEventListener("click", async () => {
   if (!data.ok) return toastError(data.message);
   renderSavedLinks(data.links);
   loadHistory();
-  toast("已保存", "success");
+  toast(t("saved"), "success");
 });
 
 /* ------------------------------------------------------------ log/history */
 $("btn-copy-log").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("log-body").textContent);
-    toast("已复制", "success");
-  } catch { toastError("复制失败"); }
+    toast(t("copied"), "success");
+  } catch { toastError(t("copyFailed")); }
 });
 $("btn-toggle-log").addEventListener("click", () => {
   const body = $("log-body");
   body.classList.toggle("hidden");
-  $("btn-toggle-log").textContent = body.classList.contains("hidden") ? "展开" : "收起";
+  $("btn-toggle-log").textContent = body.classList.contains("hidden") ? t("expand") : t("collapse");
 });
 
 async function loadHistory() {
@@ -557,24 +745,27 @@ async function loadHistory() {
     const when = (h.started_at || "").replace("T", " ").slice(0, 19);
     if (h.kind === "links") {
       return `<div class="history-item"><span class="when">${esc(when)}</span>
-        · 链接 · ${esc(h.episode_name || "")}
-        <div class="summary">${Object.keys(h.links || {}).length} 个链接</div></div>`;
+        · ${t("historyLinks")} · ${esc(h.episode_name || "")}
+        <div class="summary">${t("nLinks", { n: Object.keys(h.links || {}).length })}</div></div>`;
     }
-    const summary = (h.platforms || []).map((p) => `${p.name} ${p.status}`).join(" · ");
+    const summary = (h.platforms || []).map((hp) => {
+      const known = state.platforms.find((x) => x.id === hp.id);
+      return `${known ? pName(known) : loc(hp, "name")} ${statusLabel(hp)}`;
+    }).join(" · ");
     return `<div class="history-item"><span class="when">${esc(when)}</span>
-      · 填写 · ${esc(h.episode_name || "")}
+      · ${t("historyFill")} · ${esc(h.episode_name || "")}
       <div class="summary">${esc(summary)}</div></div>`;
-  }).join("") : '<p class="hint">暂无记录</p>';
+  }).join("") : `<p class="hint">${t("noRecords")}</p>`;
 }
 $("btn-history").addEventListener("click", async () => {
   await loadHistory();
-  toast("已刷新");
+  toast(t("refreshed"));
 });
 $("btn-history-toggle").addEventListener("click", () => {
   const block = $("history-block");
   block.classList.toggle("hidden");
   $("btn-history-toggle").textContent =
-    block.classList.contains("hidden") ? "历史记录" : "收起";
+    block.classList.contains("hidden") ? t("history") : t("collapse");
   if (!block.classList.contains("hidden")) loadHistory();
 });
 
@@ -616,7 +807,7 @@ function stashDraft() {
 }
 
 function selectPlatform(pid) {
-  if (!state.detail) { toast("读取中…"); loadDetail(); return; }
+  if (!state.detail) { toast(t("loading")); loadDetail(); return; }
   if (pid === state.detailPid) return;
   stashDraft();
   state.detailPid = pid;
@@ -639,63 +830,64 @@ function coverSlotHtml(ratio) {
   const pretty = ratio.replace("x", ":");
   if (c && c.url) {
     return `<figure class="cover-slot ratio-${ratio}">
-      <img src="${esc(c.url)}" alt="封面 ${pretty}">
+      <img src="${esc(c.url)}" alt="${t("coverAlt", { ratio: pretty })}">
       <figcaption><span>${pretty}</span><span class="cover-name">${esc(c.name)}</span></figcaption>
     </figure>`;
   }
   return `<figure class="cover-slot ratio-${ratio} missing">
     <span class="cover-missing-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg></span>
-    <span class="cover-missing-text">缺 cover-${ratio}.jpg</span>
-    <figcaption><span>${pretty}</span><span class="cover-name">缺失</span></figcaption>
+    <span class="cover-missing-text">${t("missingCoverFile", { ratio })}</span>
+    <figcaption><span>${pretty}</span><span class="cover-name">${t("missing")}</span></figcaption>
   </figure>`;
 }
 
 function fieldHtml(p, f) {
   const v = state.detailValues[f.key];
-  const head = `<div class="field-head"><label for="df-${esc(f.key)}">${esc(f.label)}</label>
+  const head = `<div class="field-head"><label for="df-${esc(f.key)}">${esc(loc(f, "label"))}</label>
     ${counterHtml(f, v)}</div>`;
-  const help = f.help ? `<p class="field-help">${esc(f.help)}</p>` : "";
+  const helpText = loc(f, "help");
+  const help = helpText ? `<p class="field-help">${esc(helpText)}</p>` : "";
   if (f.type === "cover") {
-    return `<div class="field"><div class="field-head"><label>${esc(f.label)}</label></div>
+    return `<div class="field"><div class="field-head"><label>${esc(loc(f, "label"))}</label></div>
       <div class="cover-slots">${f.ratios.map(coverSlotHtml).join("")}</div>${help}</div>`;
   }
   if (f.type === "text") {
     return `<div class="field">${head}
       <input type="text" id="df-${esc(f.key)}" data-field="${esc(f.key)}"
-             value="${esc(v)}" placeholder="${esc(f.placeholder)}" spellcheck="false">${help}</div>`;
+             value="${esc(v)}" placeholder="${esc(loc(f, "placeholder"))}" spellcheck="false">${help}</div>`;
   }
   if (f.type === "textarea") {
     return `<div class="field">${head}
       <textarea id="df-${esc(f.key)}" data-field="${esc(f.key)}" rows="${f.limit && f.limit <= 300 ? 3 : 5}"
-        placeholder="${esc(f.placeholder)}">${esc(v)}</textarea>${help}</div>`;
+        placeholder="${esc(loc(f, "placeholder"))}">${esc(v)}</textarea>${help}</div>`;
   }
   if (f.type === "chips") {
-    const chips = v.map((t) => `<span class="tag-chip">${f.key === "tags" && ["douyin","xiaohongshu","shipinhao","kuaishou","weibo","zhihu","tiktok","instagram"].includes(p.id) ? "#" : ""}${esc(t)}
-      <button type="button" data-remove-chip="${esc(t)}" aria-label="删除 ${esc(t)}">×</button></span>`).join("");
+    const chips = v.map((tag) => `<span class="tag-chip">${f.key === "tags" && ["douyin","xiaohongshu","shipinhao","kuaishou","weibo","zhihu","tiktok","instagram"].includes(p.id) ? "#" : ""}${esc(tag)}
+      <button type="button" data-remove-chip="${esc(tag)}" aria-label="${esc(t("removeChip", { t: tag }))}">×</button></span>`).join("");
     return `<div class="field">${head}
       <div class="chips-editor" data-chips="${esc(f.key)}">${chips}
         <input type="text" class="chip-input" data-chip-input="${esc(f.key)}"
-               placeholder="添加" spellcheck="false">
+               placeholder="${t("add")}" spellcheck="false">
       </div>${help}</div>`;
   }
   if (f.type === "select") {
     const opts = [...f.options];
-    if (v && !opts.some((o) => o.value === v)) opts.push({ value: v, label: v + "（当前值）" });
+    if (v && !opts.some((o) => o.value === v)) opts.push({ value: v, label: t("currentValue", { v: categoryLabel(v) }) });
     return `<div class="field field-row">
-      <div class="field-main"><label for="df-${esc(f.key)}">${esc(f.label)}</label>${help}</div>
+      <div class="field-main"><label for="df-${esc(f.key)}">${esc(loc(f, "label"))}</label>${help}</div>
       <div class="select-wrap"><select id="df-${esc(f.key)}" data-field="${esc(f.key)}">
-        ${opts.map((o) => `<option value="${esc(o.value)}" ${o.value === v ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
+        ${opts.map((o) => `<option value="${esc(o.value)}" ${o.value === v ? "selected" : ""}>${esc(loc(o, "label"))}</option>`).join("")}
       </select></div></div>`;
   }
   if (f.type === "toggle") {
     return `<div class="field field-toggle">
-      <div class="min0"><label>${esc(f.label)}</label>${help}</div>
+      <div class="min0"><label>${esc(loc(f, "label"))}</label>${help}</div>
       <span class="switch"><input type="checkbox" data-field="${esc(f.key)}" ${v ? "checked" : ""}><span class="track"></span></span>
     </div>`;
   }
   if (f.type === "datetime") {
     return `<div class="field field-row">
-      <div class="field-main"><label for="df-${esc(f.key)}">${esc(f.label)}</label>${help}</div>
+      <div class="field-main"><label for="df-${esc(f.key)}">${esc(loc(f, "label"))}</label>${help}</div>
       <input type="datetime-local" id="df-${esc(f.key)}" data-field="${esc(f.key)}" value="${esc(v)}"></div>`;
   }
   return "";
@@ -705,17 +897,17 @@ function fieldHtml(p, f) {
 /* Fields grouped macOS Settings-style, inset grouped */
 function groupedFieldsHtml(p) {
   const bucket = (f) =>
-    f.type === "cover" ? "封面"
-    : f.type === "datetime" ? "定时"
+    f.type === "cover" ? "sectionCover"
+    : f.type === "datetime" ? "sectionSchedule"
     : (f.type === "toggle" || f.key.startsWith("declarations") ||
-       ["privacy", "save_permission", "chapters"].includes(f.key)) ? "声明"
-    : "文案";
-  const order = ["文案", "封面", "声明", "定时"];
-  return order.map((title) => {
-    const fs = p.fields.filter((f) => bucket(f) === title);
+       ["privacy", "save_permission", "chapters"].includes(f.key)) ? "sectionDecl"
+    : "sectionCopy";
+  const order = ["sectionCopy", "sectionCover", "sectionDecl", "sectionSchedule"];
+  return order.map((titleKey) => {
+    const fs = p.fields.filter((f) => bucket(f) === titleKey);
     if (!fs.length) return "";
     return `<section class="form-section">
-      <h3 class="form-section-title">${title}</h3>
+      <h3 class="form-section-title">${t(titleKey)}</h3>
       <div class="form-group">${fs.map((f) => fieldHtml(p, f)).join("")}</div>
     </section>`;
   }).join("");
@@ -726,7 +918,7 @@ function renderDetailInclude() {
   if (!el || !state.detailPid) return;
   const on = state.included.has(state.detailPid);
   el.className = "include-pill " + (on ? "on" : "");
-  el.textContent = on ? "✓ 已选" : "未选";
+  el.textContent = on ? t("selectedCheck") : t("notSelectedPill");
 }
 
 function renderDetail() {
@@ -737,23 +929,23 @@ function renderDetail() {
   const issues = r.issues.length
     ? `<div class="drawer-issues">${r.issues.map((i) =>
         `<div class="drawer-issue"><span class="mark-error">✗</span><span><strong>${esc(i.label)}</strong> · ${esc(i.note)}</span></div>`).join("")}</div>`
-    : `<div class="drawer-ready">✓ 就绪</div>`;
+    : `<div class="drawer-ready">✓ ${t("ready")}</div>`;
   $("detail-content").innerHTML = `
     <div class="drawer-header" style="--brand:${color}">
       <div class="drawer-header-top">
         ${avatar(p, "avatar-lg")}
         <div class="min0">
-          <div class="drawer-title">${esc(p.name)}<span class="drawer-group">${esc(p.group)}</span></div>
+          <div class="drawer-title">${esc(pName(p))}<span class="drawer-group">${esc(loc(p, "group"))}</span></div>
           <a class="drawer-url" href="${esc(p.upload_url)}" target="_blank" rel="noopener">${esc(p.upload_url.replace(/^https?:\/\//, ""))}</a>
-          ${p.url_note ? `<div class="drawer-url-note">${esc(p.url_note)}</div>` : ""}
+          ${loc(p, "url_note") ? `<div class="drawer-url-note">${esc(loc(p, "url_note"))}</div>` : ""}
         </div>
       </div>
       <div class="drawer-header-meta">
         <button type="button" id="detail-include" class="include-pill"></button>
-        ${r.ready ? '<span class="ready-badge ok">就绪</span>'
-                  : `<span class="ready-badge bad">${r.issues.length} 项待处理</span>`}
-        ${state.detail.overrides.includes(pid) ? '<span class="ready-badge custom">单独文案</span>' : '<span class="ready-badge pending">跟随文案</span>'}
-        <span class="drawer-dirty hidden" id="detail-dirty">● 未保存</span>
+        ${r.ready ? `<span class="ready-badge ok">${t("ready")}</span>`
+                  : `<span class="ready-badge bad">${t("nNeedAttention", { n: r.issues.length })}</span>`}
+        ${state.detail.overrides.includes(pid) ? `<span class="ready-badge custom">${t("customCopy")}</span>` : `<span class="ready-badge pending">${t("sharedCopy")}</span>`}
+        <span class="drawer-dirty hidden" id="detail-dirty">● ${t("unsaved")}</span>
       </div>
     </div>
     <div class="drawer-body">
@@ -761,9 +953,9 @@ function renderDetail() {
             ${groupedFieldsHtml(p)}
     </div>
     <div class="drawer-footer">
-      <button class="btn ghost" id="detail-revert">还原</button>
+      <button class="btn ghost" id="detail-revert">${t("revert")}</button>
       <span class="spacer"></span>
-      <button class="btn primary" id="detail-save">保存</button>
+      <button class="btn primary" id="detail-save">${t("save")}</button>
     </div>`;
   renderDetailInclude();
   $("detail-revert").addEventListener("click", () => {
@@ -772,7 +964,7 @@ function renderDetail() {
     initDetailValues(pid);
     renderDetail();
     renderPlatforms();
-    toast("已还原");
+    toast(t("reverted"));
   });
   $("detail-include").addEventListener("click", () => {
     state.included.has(pid) ? state.included.delete(pid) : state.included.add(pid);
@@ -819,12 +1011,12 @@ function bindDetailFields(p) {
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === "," || e.key === "，") {
         e.preventDefault();
-        const t = input.value.trim().replace(/^#/, "");
-        if (!t) return;
+        const val = input.value.trim().replace(/^#/, "");
+        if (!val) return;
         if (field.max_items && state.detailValues[key].length >= field.max_items) {
-          return toastError(`${field.label}最多 ${field.max_items} 个`);
+          return toastError(t("maxItems", { label: loc(field, "label"), n: field.max_items }));
         }
-        if (!state.detailValues[key].includes(t)) state.detailValues[key].push(t);
+        if (!state.detailValues[key].includes(val)) state.detailValues[key].push(val);
         renderDetail();
         const again = $("detail-content").querySelector(`[data-chip-input="${CSS.escape(key)}"]`);
         if (again) again.focus();
@@ -839,7 +1031,7 @@ function bindDetailFields(p) {
   $("detail-content").querySelectorAll("[data-remove-chip]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const key = btn.closest("[data-chips]").dataset.chips;
-      state.detailValues[key] = state.detailValues[key].filter((t) => t !== btn.dataset.removeChip);
+      state.detailValues[key] = state.detailValues[key].filter((x) => x !== btn.dataset.removeChip);
       renderDetail();
     }));
 }
@@ -856,7 +1048,7 @@ async function saveDetail() {
   state.detail = data;
   state.detailInitial = JSON.stringify(state.detailValues);
   delete state.drafts[pid];
-  toast("已保存", "success", 6000);
+  toast(t("saved"), "success", 6000);
   renderDetail();
   renderPlatforms();
   renderAssets();
@@ -880,9 +1072,8 @@ async function saveDetail() {
       const mode = card.dataset.themeValue;
       applyTheme(mode);
       savePref("theme", mode);
-      toast(mode === "system"
-        ? "跟随系统"
-        : mode === "dark" ? "深色" : "浅色");
+      toast(mode === "system" ? t("followSystem")
+        : mode === "dark" ? t("dark") : t("light"));
     }));
   /* System light/dark switch: in follow-system mode the CSS media query applies automatically */
   mq.addEventListener("change", () => {
@@ -919,13 +1110,26 @@ async function saveDetail() {
     document.documentElement.style.setProperty("--glass-a", String(v / 100));
     if (glassSlider) glassSlider.value = String(v);
     const lab = $("glass-value");
-    if (lab) lab.textContent = v <= 78 ? "更透明" : v >= 112 ? "更不透明" : "标准";
+    if (lab) lab.textContent = v <= 78 ? t("glassClearer") : v >= 112 ? t("glassOpaque") : t("glassStandard");
   };
   applyGlass(Math.min(130, Math.max(45, parseInt(loadPref("glass", "100"), 10) || 100)));
   if (glassSlider) glassSlider.addEventListener("input", (e) => {
     applyGlass(parseInt(e.target.value, 10));
     savePref("glass", e.target.value);
   });
+
+  /* ---- Language: English by default, choice persisted ---- */
+  const langSeg = $("set-language");
+  if (langSeg) langSeg.querySelectorAll("button").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.value === lang) return;
+      lang = btn.dataset.value === "zh" ? "zh" : "en";
+      savePref("lang", lang);
+      applyStaticI18n();
+      const glass = $("set-glass");
+      if (glass) glass.dispatchEvent(new Event("input"));
+      await refresh();   // server-localized labels/notes in the new language
+    }));
 
   /* ---- Settings dialog open/close ---- */
   const open = () => {
@@ -946,4 +1150,5 @@ async function saveDetail() {
   });
 })();
 
+applyStaticI18n();
 refresh();

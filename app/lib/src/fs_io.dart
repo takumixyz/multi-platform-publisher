@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -17,12 +18,30 @@ class IoBridge implements FsBridge {
   @override
   bool get isDesktop => true;
 
-  String get _settingsDir {
-    final home =
-        Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
-    return '$home/.onefish-flutter';
+  @override
+  String get platformLabel =>
+      '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
+
+  String get _homeDir =>
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'] ??
+      '.';
+
+  String get _settingsDir => '$_homeDir/.multi-platform-publisher-flutter';
+
+  // Pre-rename settings directory, read only for one-time migration.
+  String get _legacySettingsDir => '$_homeDir/.onefish-flutter';
+
+  /// Copy settings.json from the pre-rename directory when the new
+  /// settings file does not exist yet, so preferences survive the rename.
+  void _migrateSettings() {
+    try {
+      if (_settingsFile.existsSync()) return;
+      final legacy = File('$_legacySettingsDir/settings.json');
+      if (!legacy.existsSync()) return;
+      Directory(_settingsDir).createSync(recursive: true);
+      legacy.copySync(_settingsFile.path);
+    } catch (_) {}
   }
 
   @override
@@ -290,6 +309,7 @@ class IoBridge implements FsBridge {
 
   @override
   Future<String?> readSetting(String key) async {
+    _migrateSettings();
     try {
       if (!_settingsFile.existsSync()) return null;
       final m = jsonDecode(_settingsFile.readAsStringSync());
@@ -301,6 +321,7 @@ class IoBridge implements FsBridge {
 
   @override
   Future<void> writeSetting(String key, String value) async {
+    _migrateSettings();
     try {
       Directory(_settingsDir).createSync(recursive: true);
       var m = <String, dynamic>{};
@@ -367,12 +388,12 @@ class IoBridge implements FsBridge {
   ) async {
     final dir = engineDir.trim();
     if (dir.isEmpty || platformIds.isEmpty) return null;
-    if (!File('$dir/onefish/__main__.py').existsSync()) return null;
+    if (!File('$dir/publisher/__main__.py').existsSync()) return null;
     for (final exe in ['python3', 'python', 'py']) {
       try {
         final r = await Process.run(exe, [
           '-m',
-          'onefish',
+          'publisher',
           'check-login',
           ...platformIds,
         ], workingDirectory: dir).timeout(const Duration(seconds: 180));
@@ -394,5 +415,135 @@ class IoBridge implements FsBridge {
       }
     }
     return null;
+  }
+
+  @override
+  Future<void> clearSetting(String key) async {
+    _migrateSettings();
+    try {
+      if (!_settingsFile.existsSync()) return;
+      final decoded = jsonDecode(_settingsFile.readAsStringSync());
+      if (decoded is! Map) return;
+      final m = Map<String, dynamic>.from(decoded)..remove(key);
+      _settingsFile.writeAsStringSync(jsonEncode(m));
+    } catch (_) {}
+  }
+
+  // ---- Diagnostics / Developer mode ----
+
+  @override
+  Future<ReachResult> checkUrl(String url, Duration timeout) async {
+    final sw = Stopwatch()..start();
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(Uri.parse(url)).timeout(timeout);
+      // Plain probe: no credentials or cookies are attached, and
+      // redirects are not followed — a 3xx already proves the host
+      // answered.
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.userAgentHeader, 'MultiPlatformPublisher');
+      final resp = await req.close().timeout(timeout);
+      final status = resp.statusCode;
+      // Headers are enough; drop the body unread.
+      unawaited(resp.listen((_) {}, onError: (_) {}).cancel());
+      return ReachResult(
+        ok: true,
+        statusCode: status,
+        elapsedMs: sw.elapsedMilliseconds,
+      );
+    } on TimeoutException {
+      return ReachResult(
+        ok: false,
+        elapsedMs: sw.elapsedMilliseconds,
+        timedOut: true,
+        error: 'timeout',
+      );
+    } catch (e) {
+      return ReachResult(
+        ok: false,
+        elapsedMs: sw.elapsedMilliseconds,
+        error: '$e',
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  String get _snapshotDir => '$_homeDir/.multi-platform-publisher/snapshots';
+
+  @override
+  Future<SnapshotInfo> snapshotInfo() async {
+    final dir = Directory(_snapshotDir);
+    if (!dir.existsSync()) {
+      return SnapshotInfo(path: _snapshotDir, supported: true, exists: false);
+    }
+    var count = 0;
+    DateTime? latest;
+    try {
+      for (final e in dir.listSync(recursive: true)) {
+        if (e is! File) continue;
+        count++;
+        final m = e.statSync().modified;
+        if (latest == null || m.isAfter(latest)) latest = m;
+      }
+    } catch (_) {}
+    return SnapshotInfo(
+      path: _snapshotDir,
+      supported: true,
+      exists: true,
+      fileCount: count,
+      latest: latest,
+    );
+  }
+
+  bool _isExample(Episode ep) => ep.path.startsWith('示例数据');
+
+  String _serializedMeta(Episode ep) {
+    final raw = {
+      for (final e in ep.meta.entries)
+        if (e.key != '_meta_source' && e.key != 'error') e.key: e.value,
+    };
+    return '${const JsonEncoder.withIndent('  ').convert(raw)}\n';
+  }
+
+  @override
+  Future<String> readPublishJson(Episode ep) async {
+    if (!_isExample(ep)) {
+      final pj = File('${ep.path}/publish.json');
+      if (pj.existsSync()) {
+        try {
+          return pj.readAsStringSync();
+        } catch (_) {}
+      }
+    }
+    return _serializedMeta(ep);
+  }
+
+  @override
+  Future<void> writePublishJson(Episode ep, String rawText) async {
+    // Caller validated the JSON; refresh in-memory metadata either way.
+    final meta = parsePublishJson(rawText);
+    if (!_isExample(ep)) {
+      final pj = File('${ep.path}/publish.json');
+      try {
+        pj.writeAsStringSync(rawText.endsWith('\n') ? rawText : '$rawText\n');
+      } catch (e) {
+        throw 'err.writeFailed|${pj.path}';
+      }
+    }
+    ep.meta = meta;
+  }
+
+  @override
+  Future<String?> exportTextFile(String fileName, String content) async {
+    try {
+      final dir = Directory('$_settingsDir/diagnostics')
+        ..createSync(recursive: true);
+      final f = File('${dir.path}/$fileName');
+      f.writeAsStringSync(content);
+      return f.path;
+    } catch (_) {
+      return null;
+    }
   }
 }

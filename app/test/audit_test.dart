@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onefish_publisher/src/demo_data.dart';
-import 'package:onefish_publisher/src/fs_io.dart';
-import 'package:onefish_publisher/src/logic.dart';
-import 'package:onefish_publisher/src/models.dart';
-import 'package:onefish_publisher/src/store.dart';
+import 'package:multi_platform_publisher/src/demo_data.dart';
+import 'package:multi_platform_publisher/src/fs_io.dart';
+import 'package:multi_platform_publisher/src/logic.dart';
+import 'package:multi_platform_publisher/src/models.dart';
+import 'package:multi_platform_publisher/src/store.dart';
 
 void main() {
   group('copy text', () {
@@ -94,11 +94,7 @@ void main() {
       store.episodes = [ep];
       store.selectedEpisodeId = ep.id;
       expect(store.readiness['xiaohongshu']!.ready, isTrue);
-      store.setDraftValue(
-        'xiaohongshu',
-        'title',
-        '这是一个明显超过小红书二十个字上限的标题啊啊啊',
-      );
+      store.setDraftValue('xiaohongshu', 'title', '这是一个明显超过小红书二十个字上限的标题啊啊啊');
       expect(store.isDirty('xiaohongshu'), isTrue);
       expect(store.readiness['xiaohongshu']!.ready, isFalse);
       expect(
@@ -128,14 +124,19 @@ void main() {
     late Directory tmp;
     late IoBridge fs;
     setUp(() async {
-      tmp = await Directory.systemTemp.createTemp('onefish_audit_');
+      tmp = await Directory.systemTemp.createTemp(
+        'multi_platform_publisher_audit_',
+      );
       fs = IoBridge();
       final ep1 = Directory('${tmp.path}/第01期-测试')..createSync();
       File('${ep1.path}/正片.mp4').writeAsBytesSync([0, 1, 2, 3]);
       File('${ep1.path}/封面-4x3.jpg').writeAsBytesSync([255, 216, 255]);
       File('${ep1.path}/封面-3x4.jpg').writeAsBytesSync([255, 216, 255]);
       File('${ep1.path}/publish.json').writeAsStringSync(
-        jsonEncode({'title': '原标题', 'tags': ['a']}),
+        jsonEncode({
+          'title': '原标题',
+          'tags': ['a'],
+        }),
       );
       final ep2 = Directory('${tmp.path}/第02期-md')..createSync();
       File('${ep2.path}/v.mov').writeAsBytesSync([0]);
@@ -167,9 +168,8 @@ void main() {
         'declarations.ai_generated': true,
         'schedule': '2027-01-01T20:00:00+08:00',
       });
-      final raw = jsonDecode(
-        File('${e1.path}/publish.json').readAsStringSync(),
-      ) as Map;
+      final raw =
+          jsonDecode(File('${e1.path}/publish.json').readAsStringSync()) as Map;
       expect(raw['title'], '原标题'); // generic fields untouched
       final ov = (raw['platforms'] as Map)['bilibili'] as Map;
       expect(ov['title'], 'B站标题');
@@ -178,41 +178,36 @@ void main() {
       // rescan sees it
       final again = await fs.scan(tmp.path);
       final e1b = again.firstWhere((e) => e.name.contains('第01期'));
-      expect(
-        resolveForPlatform(e1b.meta, 'bilibili')['title'],
-        'B站标题',
-      );
+      expect(resolveForPlatform(e1b.meta, 'bilibili')['title'], 'B站标题');
     });
 
     test('links round-trip', () async {
       final eps = await fs.scan(tmp.path);
       final e1 = eps.first;
       await fs.saveLinks(e1, {'douyin': 'https://example.com/v/1'});
-      final onDisk = jsonDecode(
-        File('${e1.path}/links.json').readAsStringSync(),
-      ) as Map;
+      final onDisk =
+          jsonDecode(File('${e1.path}/links.json').readAsStringSync()) as Map;
       expect((onDisk['douyin'] as Map)['url'], 'https://example.com/v/1');
       final fresh = IoBridge();
       expect(await fresh.loadLinks(e1), {'douyin': 'https://example.com/v/1'});
     });
 
-    test('bad publish.json: scan surfaces error, save refuses overwrite',
-        () async {
-      final eps = await fs.scan(tmp.path);
-      final e1 = eps.firstWhere((e) => e.name.contains('第01期'));
-      File('${e1.path}/publish.json').writeAsStringSync('{broken');
-      final eps2 = await fs.scan(tmp.path);
-      final bad = eps2.firstWhere((e) => e.name.contains('第01期'));
-      expect(bad.meta['error'], contains('err.publishParse'));
-      await expectLater(
-        fs.saveOverride(bad, 'douyin', {'title': 'x'}),
-        throwsA(contains('err.publishParseNoOverwrite')),
-      );
-      expect(
-        File('${e1.path}/publish.json').readAsStringSync(),
-        '{broken',
-      );
-    });
+    test(
+      'bad publish.json: scan surfaces error, save refuses overwrite',
+      () async {
+        final eps = await fs.scan(tmp.path);
+        final e1 = eps.firstWhere((e) => e.name.contains('第01期'));
+        File('${e1.path}/publish.json').writeAsStringSync('{broken');
+        final eps2 = await fs.scan(tmp.path);
+        final bad = eps2.firstWhere((e) => e.name.contains('第01期'));
+        expect(bad.meta['error'], contains('err.publishParse'));
+        await expectLater(
+          fs.saveOverride(bad, 'douyin', {'title': 'x'}),
+          throwsA(contains('err.publishParseNoOverwrite')),
+        );
+        expect(File('${e1.path}/publish.json').readAsStringSync(), '{broken');
+      },
+    );
 
     test('nonexistent root throws plain error', () async {
       await expectLater(

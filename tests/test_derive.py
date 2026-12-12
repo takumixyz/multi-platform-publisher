@@ -4,14 +4,14 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from onefish import engine
-from onefish.metadata import load_meta
-from onefish.metadata import empty_meta
-from onefish.platforms import (DEFAULT_PLATFORMS, PLATFORMS, StepDef,
+from publisher import engine
+from publisher.metadata import load_meta
+from publisher.metadata import empty_meta
+from publisher.platforms import (DEFAULT_PLATFORMS, PLATFORMS, StepDef,
                                derive_platform_result, derive_step,
                                public_platforms)
-from onefish.sample import make_sample
-from onefish.scan import scan_root
+from publisher.sample import make_sample
+from publisher.scan import scan_root
 
 
 class TestRegistry(unittest.TestCase):

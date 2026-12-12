@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onefish_publisher/src/demo_data.dart';
-import 'package:onefish_publisher/src/l10n.dart';
-import 'package:onefish_publisher/src/logic.dart';
-import 'package:onefish_publisher/src/models.dart';
-import 'package:onefish_publisher/src/store.dart';
+import 'package:multi_platform_publisher/src/demo_data.dart';
+import 'package:multi_platform_publisher/src/l10n.dart';
+import 'package:multi_platform_publisher/src/logic.dart';
+import 'package:multi_platform_publisher/src/models.dart';
+import 'package:multi_platform_publisher/src/store.dart';
 
 FieldDef fieldOf(String pid, String key) =>
     platformById[pid]!.fields.firstWhere((f) => f.key == key);
@@ -218,10 +218,9 @@ void main() {
         ),
         'instagram',
       );
-      expect(
-        fieldValueFromMeta(fieldOf('instagram', 'mentions'), resolved),
-        ['m1'],
-      );
+      expect(fieldValueFromMeta(fieldOf('instagram', 'mentions'), resolved), [
+        'm1',
+      ]);
       expect(fieldValueFromMeta(fieldOf('instagram', 'collab'), resolved), [
         'c1',
       ]);
@@ -286,9 +285,7 @@ void main() {
       final empty = parsePublishJson('{"title":"t"}');
       expect(stepOf('instagram', empty, 'collab').status, 'skip');
 
-      final over = parsePublishJson(
-        '{"title":"t","collab":["a","b","c","d"]}',
-      );
+      final over = parsePublishJson('{"title":"t","collab":["a","b","c","d"]}');
       final fail = stepOf('instagram', over, 'collab');
       expect(fail.status, 'fail');
       expect(fail.note, contains('4'));
@@ -321,8 +318,7 @@ void main() {
       expect(stepOf('x', withPoll(['a', 'b']), 'poll_options').status, 'done');
       expect(stepOf('x', withPoll(['a']), 'poll_options').status, 'fail');
       expect(
-        stepOf('x', withPoll(['a', 'b', 'c', 'd', 'e']), 'poll_options')
-            .status,
+        stepOf('x', withPoll(['a', 'b', 'c', 'd', 'e']), 'poll_options').status,
         'fail',
       );
       expect(
@@ -346,9 +342,7 @@ void main() {
   group('thread', () {
     test('thread on: over-limit body splits instead of failing', () {
       final body = 'x' * 600;
-      final meta = parsePublishJson(
-        '{"description":"$body","thread":true}',
-      );
+      final meta = parsePublishJson('{"description":"$body","thread":true}');
       final bodyStep = stepOf('x', meta, 'body');
       expect(bodyStep.status, 'done');
       expect(bodyStep.note, contains('3'));

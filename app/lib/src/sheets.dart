@@ -1,7 +1,9 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'detail.dart' show CoverSlot;
+import 'dev_tools.dart';
 import 'glass.dart';
 import 'l10n.dart';
 import 'logic.dart';
@@ -12,67 +14,110 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Glass sheet container (overlay layer = glass, per HIG).
+/// Esc closes (unless [escDismissible] is false, e.g. first-run
+/// onboarding); Enter confirms the primary action when [onEnter] is
+/// given — key events from a focused text field are handled there
+/// first, so multiline editing is never hijacked. Content height
+/// eases between sizes (onboarding steps, log appearing).
 class GlassSheet extends StatelessWidget {
   final String title;
   final Widget child;
   final double width;
+  final VoidCallback? onEnter;
+  final bool escDismissible;
   const GlassSheet({
     super.key,
     required this.title,
     required this.child,
     this.width = 640,
+    this.onEnter,
+    this.escDismissible = true,
   });
   @override
   Widget build(BuildContext context) {
     final mac = context.mac;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: width,
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: LiquidGlass(
-          radius: Radii.sheet,
-          padding: const EdgeInsets.fromLTRB(26, 22, 26, 26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (escDismissible) Navigator.of(context).maybePop();
+        },
+        if (onEnter != null) ...{
+          const SingleActivator(LogicalKeyboardKey.enter): onEnter!,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter): onEnter!,
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: width,
+              maxHeight: MediaQuery.of(context).size.height * 0.88,
+            ),
+            child: LiquidGlass(
+              radius: Radii.sheet,
+              shadow: GlassShadow.sheet,
+              padding: const EdgeInsets.fromLTRB(26, 22, 26, 26),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                        color: mac.label,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FadeSlideSwitcher(
+                          alignment: Alignment.centerLeft,
+                          begin: const Offset(0, 0.3),
+                          child: Text(
+                            title,
+                            key: ValueKey(title),
+                            style: TextStyle(
+                              fontSize: 17,
+                              height: 22 / 17,
+                              fontWeight: FontWeight.w600,
+                              color: mac.label,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      Pressable(
+                        onTap: () => Navigator.of(context).pop(),
+                        borderRadius: Radii.capsuleR,
+                        pressScale: 0.98,
+                        semanticLabel: MaterialLocalizations.of(context)
+                            .closeButtonLabel,
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: mac.fillTertiary,
+                          ),
+                          child: Icon(
+                            CupertinoIcons.xmark,
+                            size: 13,
+                            color: mac.secondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: mac.fillTertiary,
-                      ),
-                      child: Icon(
-                        CupertinoIcons.xmark,
-                        size: 13,
-                        color: mac.secondary,
+                  const SizedBox(height: 16),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: AnimatedSize(
+                        duration: context.motion(Motion.base),
+                        curve: Motion.curveInOut,
+                        alignment: Alignment.topCenter,
+                        child: child,
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Flexible(child: SingleChildScrollView(child: child)),
-            ],
+            ),
           ),
         ),
       ),
@@ -81,9 +126,9 @@ class GlassSheet extends StatelessWidget {
 }
 
 Future<void> showSettings(BuildContext context, AppStore store) {
-  return showDialog(
+  final pageContext = context;
+  return showGlassDialog(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (_) => AnimatedBuilder(
       animation: store,
       builder: (context, _) {
@@ -142,12 +187,22 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                                     style: mac.body,
                                   ),
                                   const SizedBox(height: 2),
-                                  Text(
-                                    _glassLabel(
-                                      store.s,
-                                      store.glassTransparency,
+                                  FadeSlideSwitcher(
+                                    alignment: Alignment.centerLeft,
+                                    begin: const Offset(0, 0.3),
+                                    child: Text(
+                                      _glassLabel(
+                                        store.s,
+                                        store.glassTransparency,
+                                      ),
+                                      key: ValueKey(
+                                        _glassLabel(
+                                          store.s,
+                                          store.glassTransparency,
+                                        ),
+                                      ),
+                                      style: mac.caption,
                                     ),
-                                    style: mac.caption,
                                   ),
                                 ],
                               ),
@@ -169,21 +224,52 @@ Future<void> showSettings(BuildContext context, AppStore store) {
               GroupedSection(
                 header: store.s.t('language'),
                 children: [
-                  for (final (code, name) in S.locales)
-                    GestureDetector(
+                  for (final (i, (code, name)) in S.locales.indexed)
+                    Pressable(
                       onTap: () => store.setLocale(code),
-                      behavior: HitTestBehavior.opaque,
+                      borderRadius: groupedRowRadius(i, S.locales.length),
+                      semanticLabel: name,
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
                         child: Row(
                           children: [
-                            Expanded(child: Text(name, style: mac.body)),
-                            if (store.localeCode == code)
-                              Icon(
-                                CupertinoIcons.check_mark,
-                                size: 16,
-                                color: mac.accentC,
+                            Expanded(
+                              child: AnimatedDefaultTextStyle(
+                                duration: context.motion(Motion.base),
+                                curve: Motion.curve,
+                                style: mac.body.copyWith(
+                                  fontWeight: store.localeCode == code
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                                child: Text(name),
                               ),
+                            ),
+                            AnimatedSwitcher(
+                              duration: context.motion(Motion.base),
+                              switchInCurve: Motion.curvePop,
+                              switchOutCurve: Motion.curveExit,
+                              transitionBuilder: (child, animation) =>
+                                  ScaleTransition(
+                                    scale: animation,
+                                    child: FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    ),
+                                  ),
+                              child: store.localeCode == code
+                                  ? Icon(
+                                      CupertinoIcons.check_mark,
+                                      key: const ValueKey('on'),
+                                      size: 16,
+                                      color: mac.accentC,
+                                    )
+                                  : const SizedBox(
+                                      key: ValueKey('off'),
+                                      width: 16,
+                                      height: 16,
+                                    ),
+                            ),
                           ],
                         ),
                       ),
@@ -240,6 +326,15 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                     ),
                   ),
                 ],
+              ),
+              AdvancedSettingsSections(
+                store: store,
+                onResetOnboarding: () {
+                  // Close Settings first, then run the wizard from
+                  // the page underneath.
+                  Navigator.of(context).pop();
+                  showOnboarding(pageContext, store);
+                },
               ),
               const SizedBox(height: 20),
               Row(
@@ -311,53 +406,62 @@ class _ThemeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final mac = context.mac;
     return Expanded(
-      child: GestureDetector(
+      child: Pressable(
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: mac.groupBg,
-            borderRadius: Radii.cardR,
-            border: Border.all(
-              color: selected ? mac.accentC : mac.separator,
-              width: selected ? 2 : 0.8,
+        borderRadius: Radii.cardR,
+        semanticLabel: label,
+        child: AnimatedScale(
+          scale: 1.0,
+          duration: context.motion(Motion.base),
+          curve: Motion.curve,
+          child: AnimatedContainer(
+            duration: context.motion(Motion.base),
+            curve: Motion.curve,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: mac.groupBg,
+              borderRadius: Radii.cardR,
+              border: Border.all(
+                color: selected ? mac.accentC : mac.separator,
+                width: selected ? 2 : Radii.hairline,
+              ),
             ),
-          ),
-          child: Column(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(
-                  Radii.nested(Radii.card, 10),
-                ),
-                child: SizedBox(
-                  height: 64,
-                  child: Row(
-                    children: [
-                      if (mode != ThemeChoice.dark)
-                        Expanded(child: _miniWindow(false)),
-                      if (mode != ThemeChoice.light)
-                        Expanded(child: _miniWindow(true)),
-                    ],
+            child: Column(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                    Radii.nested(Radii.card, 10),
+                  ),
+                  child: SizedBox(
+                    height: 64,
+                    child: Row(
+                      children: [
+                        if (mode != ThemeChoice.dark)
+                          Expanded(child: _miniWindow(false)),
+                        if (mode != ThemeChoice.light)
+                          Expanded(child: _miniWindow(true)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 9),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: mac.label,
+                const SizedBox(height: 9),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: mac.label,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                sub,
-                style: mac.caption,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  sub,
+                  style: mac.caption,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -366,7 +470,7 @@ class _ThemeCard extends StatelessWidget {
 
   Widget _miniWindow(bool dark) {
     return Container(
-      color: dark ? const Color(0xFF171716) : const Color(0xFFF6F4F0),
+      color: dark ? const Color(0xFF1E1E1E) : const Color(0xFFFFFFFF),
       padding: const EdgeInsets.all(7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -374,13 +478,13 @@ class _ThemeCard extends StatelessWidget {
           Container(
             height: 13,
             decoration: BoxDecoration(
-              color: (dark ? Colors.white : Colors.white).withValues(
-                alpha: dark ? 0.22 : 0.75,
-              ),
+              color: dark ? const Color(0xFF2C2C2E) : const Color(0xFFF5F5F7),
               borderRadius: Radii.capsuleR,
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.5),
-                width: 0.6,
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.10),
+                width: Radii.hairline,
               ),
             ),
           ),
@@ -415,14 +519,19 @@ class _ThemeCard extends StatelessWidget {
 /// Progress overlay (covers middle+right in web v5; here a glass sheet
 /// with grouped result cards — content inside stays solid).
 Future<void> showProgress(BuildContext context, AppStore store) {
-  return showDialog(
+  return showGlassDialog(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (_) => AnimatedBuilder(
       animation: store,
       builder: (context, _) {
         final mac = context.mac;
         final results = store.progress ?? const <PlatformResult>[];
+        final totalSteps = results.fold<int>(0, (a, r) => a + r.steps.length);
+        final doneSteps = results.fold<int>(
+          0,
+          (a, r) => a + r.steps.where((s) => s.status == 'done').length,
+        );
+        final anyFailed = results.any((r) => r.statusKey == 'Failed');
         return GlassSheet(
           title: store.s.t('fillTitle', {
             'title': store.episode?.displayTitle ?? '',
@@ -432,15 +541,25 @@ Future<void> showProgress(BuildContext context, AppStore store) {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(store.s.t('progressHint'), style: mac.caption),
+              const SizedBox(height: 12),
+              // Overall fill progress: tweens as results land.
+              AnimatedProgressBar(
+                value: totalSteps == 0 ? 0 : doneSteps / totalSteps,
+                color: anyFailed ? mac.orangeC : mac.greenC,
+              ),
               const SizedBox(height: 14),
               Wrap(
                 spacing: 14,
                 runSpacing: 14,
                 children: [
-                  for (final r in results)
-                    SizedBox(
-                      width: 292,
-                      child: _ProgressCard(store: store, result: r),
+                  for (final (i, r) in results.indexed)
+                    FadeSlideIn(
+                      key: ValueKey(r.platform.id),
+                      index: i,
+                      child: SizedBox(
+                        width: 292,
+                        child: _ProgressCard(store: store, result: r),
+                      ),
                     ),
                 ],
               ),
@@ -463,20 +582,22 @@ Future<void> showProgress(BuildContext context, AppStore store) {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1B1A18),
-                    borderRadius: Radii.insetR,
-                  ),
-                  child: SelectableText(
-                    store.log.join('\n'),
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      height: 1.55,
-                      fontFamily: 'monospace',
-                      color: Color(0xFFE3DED2),
+                FadeSlideIn(
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E1E1E),
+                      borderRadius: Radii.insetR,
+                    ),
+                    child: SelectableText(
+                      store.log.join('\n'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        height: 1.55,
+                        fontFamily: 'monospace',
+                        color: Color(0xFFE8E8ED),
+                      ),
                     ),
                   ),
                 ),
@@ -502,17 +623,19 @@ class _ProgressCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: mac.groupBg,
         borderRadius: Radii.cardR,
-        border: Border.all(color: mac.separator, width: 0.7),
+        border: Border.all(color: mac.separator, width: Radii.hairline),
       ),
       child: ClipRRect(
         borderRadius: Radii.cardR,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
+            AnimatedContainer(
+              duration: context.motion(Motion.slow),
+              curve: Motion.curve,
               height: 4,
               decoration: BoxDecoration(
-                color: failed ? Mac.red : Mac.green,
+                color: failed ? mac.redC : mac.greenC,
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(Radii.card),
                 ),
@@ -525,27 +648,27 @@ class _ProgressCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      PlatformAvatar(p, size: 30),
+                      PlatformAvatar(p, size: 28),
                       const SizedBox(width: 10),
                       Text(store.s.platformName(p.id), style: mac.headline),
                       const SizedBox(width: 9),
-                      Container(
+                      AnimatedContainer(
+                        duration: context.motion(Motion.base),
+                        curve: Motion.curve,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 9,
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: (failed ? Mac.red : Mac.green).withValues(
-                            alpha: 0.13,
-                          ),
+                          color: mac.label.withValues(alpha: 0.06),
                           borderRadius: Radii.capsuleR,
                         ),
                         child: Text(
                           store.s.t('status${result.statusKey}'),
                           style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: failed ? Mac.red : Mac.green,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w400,
+                            color: mac.label,
                           ),
                         ),
                       ),
@@ -558,7 +681,7 @@ class _ProgressCard extends StatelessWidget {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _stepMark(s.status),
+                          _stepMark(context, s.status),
                           const SizedBox(width: 9),
                           Expanded(
                             child: Column(
@@ -573,7 +696,7 @@ class _ProgressCard extends StatelessWidget {
                                           ? ' · ${store.s.t('skipped')}'
                                           : ''),
                                   style: TextStyle(
-                                    fontSize: 12.5,
+                                    fontSize: 12,
                                     color: s.status == 'skip'
                                         ? mac.secondary
                                         : mac.label,
@@ -624,20 +747,31 @@ class _ProgressCard extends StatelessWidget {
     );
   }
 
-  Widget _stepMark(String status) {
+  Widget _stepMark(BuildContext context, String status) {
+    final mac = context.mac;
     final (icon, color) = switch (status) {
-      'done' => (CupertinoIcons.check_mark, Mac.green),
-      'fail' => (CupertinoIcons.xmark, Mac.red),
+      'done' => (CupertinoIcons.check_mark, mac.greenC),
+      'fail' => (CupertinoIcons.xmark, mac.redC),
       _ => (CupertinoIcons.minus, const Color(0xFF8E8E93)),
     };
-    return Container(
-      width: 19,
-      height: 19,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: color.withValues(alpha: 0.14),
+    return AnimatedSwitcher(
+      duration: context.motion(Motion.base),
+      switchInCurve: Motion.curvePop,
+      switchOutCurve: Motion.curveExit,
+      transitionBuilder: (child, animation) => ScaleTransition(
+        scale: animation,
+        child: FadeTransition(opacity: animation, child: child),
       ),
-      child: Icon(icon, size: 11, color: color),
+      child: Container(
+        key: ValueKey(status),
+        width: 19,
+        height: 19,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: color.withValues(alpha: 0.14),
+        ),
+        child: Icon(icon, size: 11, color: color),
+      ),
     );
   }
 }
@@ -651,43 +785,72 @@ Future<void> showLinks(BuildContext context, AppStore store) async {
     for (final p in platforms)
       p.id: TextEditingController(text: existing[p.id] ?? ''),
   };
-  await showDialog(
+  await showGlassDialog(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (context) {
       final mac = context.mac;
+      Future<void> save() async {
+        final links = <String, String>{
+          for (final e in controllers.entries)
+            if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
+        };
+        try {
+          await store.fs.saveLinks(ep, links);
+        } catch (e) {
+          if (context.mounted) {
+            showToast(
+              context,
+              store.s.t('saveFailed', {'error': store.s.localizeError(e)}),
+              error: true,
+            );
+          }
+          return;
+        }
+        store.recordLinks(ep, links.length);
+        if (context.mounted) {
+          Navigator.of(context).pop();
+          showToast(context, store.s.t('saved'), success: true);
+        }
+      }
+
       return GlassSheet(
         title: store.s.t('publishLinks'),
         width: 720,
+        onEnter: save,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(store.s.t('savedToLinks'), style: mac.caption),
             GroupedSection(
               children: [
-                for (final p in platforms)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                    child: Row(
-                      children: [
-                        PlatformAvatar(p, size: 28),
-                        const SizedBox(width: 11),
-                        SizedBox(
-                          width: 86,
-                          child: Text(
-                            store.s.platformName(p.id),
-                            style: mac.body,
+                for (final (i, p) in platforms.indexed)
+                  FadeSlideIn(
+                    key: ValueKey(p.id),
+                    index: i,
+                    offset: const Offset(0, 6),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Row(
+                        children: [
+                          PlatformAvatar(p, size: 28),
+                          const SizedBox(width: 11),
+                          SizedBox(
+                            width: 86,
+                            child: Text(
+                              store.s.platformName(p.id),
+                              style: mac.body,
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: MacTextField(
-                            controller: controllers[p.id]!,
-                            placeholder: store.s.t('platformLink', {
-                              'name': store.s.platformName(p.id),
-                            }),
+                          Expanded(
+                            child: MacTextField(
+                              controller: controllers[p.id]!,
+                              placeholder: store.s.t('platformLink', {
+                                'name': store.s.platformName(p.id),
+                              }),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
               ],
@@ -699,32 +862,7 @@ Future<void> showLinks(BuildContext context, AppStore store) async {
                 GlassButton(
                   label: store.s.t('save'),
                   prominent: true,
-                  onTap: () async {
-                    final links = <String, String>{
-                      for (final e in controllers.entries)
-                        if (e.value.text.trim().isNotEmpty)
-                          e.key: e.value.text.trim(),
-                    };
-                    try {
-                      await store.fs.saveLinks(ep, links);
-                    } catch (e) {
-                      if (context.mounted) {
-                        showToast(
-                          context,
-                          store.s.t('saveFailed', {
-                            'error': store.s.localizeError(e),
-                          }),
-                          error: true,
-                        );
-                      }
-                      return;
-                    }
-                    store.recordLinks(ep, links.length);
-                    if (context.mounted) {
-                      Navigator.of(context).pop();
-                      showToast(context, store.s.t('saved'), success: true);
-                    }
-                  },
+                  onTap: save,
                 ),
               ],
             ),
@@ -736,9 +874,8 @@ Future<void> showLinks(BuildContext context, AppStore store) async {
 }
 
 Future<void> showHistory(BuildContext context, AppStore store) {
-  return showDialog(
+  return showGlassDialog(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (context) {
       final mac = context.mac;
       String two(int n) => n.toString().padLeft(2, '0');
@@ -746,26 +883,32 @@ Future<void> showHistory(BuildContext context, AppStore store) {
         title: store.s.t('history'),
         width: 640,
         child: store.history.isEmpty
-            ? Text(store.s.t('noRecords'), style: mac.bodySecondary)
+            ? FadeSlideIn(
+                child: Text(store.s.t('noRecords'), style: mac.bodySecondary),
+              )
             : GroupedSection(
                 children: [
-                  for (final h in store.history.take(30))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${h.at.year}-${two(h.at.month)}-${two(h.at.day)} ${two(h.at.hour)}:${two(h.at.minute)} · ${store.s.t(switch (h.kind) {
-                              'links' => 'kindLinks',
-                              'login' => 'kindLogin',
-                              _ => 'kindFill',
-                            })} · ${h.episodeName}',
-                            style: mac.body,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(h.summary, style: mac.caption),
-                        ],
+                  for (final (i, h) in store.history.take(30).indexed)
+                    FadeSlideIn(
+                      index: i,
+                      offset: const Offset(0, 6),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${h.at.year}-${two(h.at.month)}-${two(h.at.day)} ${two(h.at.hour)}:${two(h.at.minute)} · ${store.s.t(switch (h.kind) {
+                                'links' => 'kindLinks',
+                                'login' => 'kindLogin',
+                                _ => 'kindFill',
+                              })} · ${h.episodeName}',
+                              style: mac.body,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(h.summary, style: mac.caption),
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -785,8 +928,13 @@ class CoverStrip extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final ratio in const ['4x3', '3x4', '16x9']) ...[
-          CoverSlot(episode: episode, ratio: ratio, height: 54, s: s),
+        for (final (i, ratio) in const ['4x3', '3x4', '16x9'].indexed) ...[
+          FadeSlideIn(
+            key: ValueKey('${episode.id}|$ratio'),
+            index: i,
+            offset: const Offset(0, 6),
+            child: CoverSlot(episode: episode, ratio: ratio, height: 54, s: s),
+          ),
           const SizedBox(width: 10),
         ],
       ],

@@ -1,5 +1,5 @@
 import unittest
-from onefish.filler import classify_login
+from publisher.filler import classify_login
 
 MARKERS = ("扫码登录", "请登录", "登录后", "Sign in", "Log in")
 

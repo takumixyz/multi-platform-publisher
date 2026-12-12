@@ -44,8 +44,8 @@ GitHub Actions (`.github/workflows/build.yml`) builds Windows and macOS artifact
 Requires Python 3.10+. On Windows double-click `start-windows.bat`, on macOS `start-macos.command`; the browser opens <http://127.0.0.1:8765>.
 
 ```bash
-python -m onefish serve            # --no-open, --port to change port
-python -m onefish check <episode>  # check one episode, JSON output
+python -m publisher serve            # --no-open, --port to change port
+python -m publisher check <episode>  # check one episode, JSON output
 python -m unittest discover -s tests
 ```
 
@@ -123,22 +123,22 @@ Per-platform fields beyond title/description/cover: collection/playlist and loca
 
 Automating uploads may violate some platforms' terms of service. Use at your own risk; you are responsible for your accounts and content.
 
-- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.onefish/snapshots/`); adjust `selectors` in `onefish/platforms.py` from the snapshot.
+- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.multi-platform-publisher/snapshots/`); adjust `selectors` in `publisher/platforms.py` from the snapshot.
 - The upload entries for Weibo, Zhihu, Xigua, Instagram, and Facebook need checking on first use.
 - The Flutter app does no browser automation: open the upload page and paste the copied text. Use the Python version for automatic filling.
-- Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in a local browser profile (`~/.onefish/browser-profile/`).
+- Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in a local browser profile (`~/.multi-platform-publisher/browser-profile/`).
 - Runs locally; the UI binds to `127.0.0.1` only.
 
 ## Layout
 
 ```
 app/        Flutter desktop app
-onefish/    Python core (scan, parse, validate, fill)
+publisher/  Python core (scan, parse, validate, fill)
 web/        Python version UI
 examples/   Format reference
 tests/      Tests
 ```
 
-Platform icons from [Simple Icons](https://simpleicons.org) (CC0); trademarks belong to their owners. The Xigua Video icon is hand-drawn.
+Platform icons from [Simple Icons](https://simpleicons.org) (CC0), except the Xigua Video icon, which is from ByteDance [IconPark](https://iconpark.oceanengine.com/) under the Apache License 2.0, recoloured to #FE0944; see `NOTICE`. Trademarks belong to their owners.
 
 MIT License

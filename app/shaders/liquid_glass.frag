@@ -33,18 +33,18 @@ void main() {
   float sd = sdRoundRect(rel, centre, uRadius);
   float depth = -sd; // px inside the glass
 
-  // Lensing: strongest within ~16px of the rim, direction = gradient
+  // Lensing: strongest within ~10px of the rim, direction = gradient
   // approximated by the normalized offset from centre, biased to the
   // nearest edge so corners bend diagonally.
-  float rimBand = 1.0 - smoothstep(0.0, 16.0, depth);
+  float rimBand = 1.0 - smoothstep(0.0, 10.0, depth);
   vec2 dir = normalize(rel / max(centre, vec2(1.0)) + vec2(0.0001));
-  float pull = rimBand * rimBand * (7.0 + uIntensity * 3.0);
+  float pull = rimBand * rimBand * (4.0 + uIntensity * 1.5);
   vec2 offset = dir * pull / uSize;
 
   vec4 c;
-  c.r = texture(uTexture, uv - offset * 1.25).r;
+  c.r = texture(uTexture, uv - offset * 1.12).r;
   c.g = texture(uTexture, uv - offset).g;
-  c.b = texture(uTexture, uv - offset * 0.75).b;
+  c.b = texture(uTexture, uv - offset * 0.88).b;
   c.a = texture(uTexture, uv).a;
 
   // Regular variant: gentle luminosity adjustment toward legibility.
@@ -55,10 +55,8 @@ void main() {
   // Specular highlight hugging the top edge, fading down.
   float topBand = smoothstep(26.0, 0.0, frag.y) *
                   smoothstep(0.0, 3.0, depth);
-  float spec = topBand * mix(0.20, 0.10, uDark);
-  // Secondary sheen sweeping from top-left.
-  float sheen = pow(max(0.0, 1.0 - (uv.x + uv.y) * 0.7), 3.0) * 0.05;
-  c.rgb += spec + sheen + uIntensity * 0.05;
+  float spec = topBand * mix(0.10, 0.06, uDark);
+  c.rgb += spec + uIntensity * 0.03;
 
   // Darkened rim for depth (macOS 27 trait) + bright hairline just inside.
   float rimDark = smoothstep(3.0, 0.0, depth) * mix(0.10, 0.22, uDark);

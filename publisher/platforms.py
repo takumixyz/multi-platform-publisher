@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .i18n import en_label, localize_label, norm_lang, pick, status_text
 from .metadata import resolve_for_platform
 
 DEFAULT_PLATFORMS = ["douyin", "xiaohongshu", "shipinhao", "bilibili", "youtube"]
@@ -36,6 +37,14 @@ class StepDef:
     note_done: str = ""         # human-readable note when done (optional)
     max_items: int = 0          # chips/poll/tags count cap, 0 = unchecked
     limit: int = 0              # character cap (opt_text / single poll item / description), 0 = unchecked
+
+    @property
+    def label_zh(self) -> str:
+        return self.label
+
+    @property
+    def label_en(self) -> str:
+        return en_label(self.label)
 
 
 @dataclass
@@ -57,6 +66,22 @@ class FieldDef:
     ratios: tuple = ()          # cover ratio slot
     max_items: int = 0          # chips count cap
 
+    @property
+    def label_zh(self) -> str:
+        return self.label
+
+    @property
+    def label_en(self) -> str:
+        return en_label(self.label)
+
+    @property
+    def help_en(self) -> str:
+        return en_label(self.help)
+
+    @property
+    def placeholder_en(self) -> str:
+        return en_label(self.placeholder)
+
 
 @dataclass
 class PlatformDef:
@@ -73,6 +98,17 @@ class PlatformDef:
     fields: list = field(default_factory=list)   # detail-panel field schema (see PLATFORM_FIELDS)
     login_markers: tuple = ("扫码登录", "请登录", "登录后", "Sign in", "Log in")
     selectors: dict = field(default_factory=dict)  # selector hints for filling (best-effort)
+
+    @property
+    def name_zh(self) -> str:
+        return self.name
+
+    @property
+    def name_en(self) -> str:
+        return en_label(self.name)
+
+    def localized_name(self, lang) -> str:
+        return localize_label(self.name, lang)
 
 
 def _s(key, label, kind=None, ratios=(), note_done="", max_items=0, limit=0):
@@ -370,12 +406,15 @@ PLATFORM_ORDER = list(PLATFORMS.keys())
 CRITICAL_KINDS = {"upload", "title", "short_title", "body"}
 
 
-# ---------------- brand colors / avatar letters (UI only, no external logos) ----------------
+# ---------------- brand colors / avatar fallback monograms ----------------
+# The web UI shows the real brand icons (web/icons/<id>.svg, same set as
+# the Flutter app); the letter is only a fallback if an icon fails to
+# load, so it is a Latin monogram in both languages.
 PLATFORM_BRAND = {
-    "douyin": ("抖", "#161823"), "xiaohongshu": ("红", "#ff2442"),
-    "shipinhao": ("视", "#07c160"), "bilibili": ("B", "#00a1d6"),
-    "kuaishou": ("快", "#ff4906"), "weibo": ("微", "#e6162d"),
-    "zhihu": ("知", "#0066ff"), "xigua": ("西", "#fe2c55"),
+    "douyin": ("D", "#161823"), "xiaohongshu": ("R", "#ff2442"),
+    "shipinhao": ("W", "#07c160"), "bilibili": ("B", "#00a1d6"),
+    "kuaishou": ("K", "#ff4906"), "weibo": ("W", "#e6162d"),
+    "zhihu": ("Z", "#0066ff"), "xigua": ("X", "#fe2c55"),
     "youtube": ("Y", "#ff0000"), "tiktok": ("T", "#010101"),
     "x": ("X", "#000000"), "instagram": ("I", "#c13584"),
     "facebook": ("f", "#1877f2"),
@@ -615,52 +654,79 @@ for _p in PLATFORMS.values():
     _p.fields = PLATFORM_FIELDS[_p.id]
 
 
-def _field_public(f: FieldDef) -> dict:
+def _field_public(f: FieldDef, lang=None) -> dict:
+    # Legacy label/help/placeholder keys stay Chinese unless a language
+    # is requested; label_en/label_zh (etc.) are always present so the
+    # UI can switch language without refetching.
+    loc = (lambda s: localize_label(s, lang)) if lang else (lambda s: s)
     options = []
     for o in f.options:
-        if isinstance(o, (list, tuple)):
-            options.append({"value": o[0], "label": o[1]})
-        else:
-            options.append({"value": o, "label": o})
-    return {"key": f.key, "label": f.label, "type": f.type, "limit": f.limit,
-            "help": f.help, "placeholder": f.placeholder, "options": options,
+        value, label = (o[0], o[1]) if isinstance(o, (list, tuple)) else (o, o)
+        options.append({"value": value, "label": loc(label),
+                        "label_zh": label, "label_en": en_label(label)})
+    return {"key": f.key, "label": loc(f.label),
+            "label_zh": f.label_zh, "label_en": f.label_en,
+            "type": f.type, "limit": f.limit,
+            "help": loc(f.help), "help_zh": f.help, "help_en": f.help_en,
+            "placeholder": loc(f.placeholder),
+            "placeholder_zh": f.placeholder,
+            "placeholder_en": f.placeholder_en,
+            "options": options,
             "ratios": list(f.ratios), "max_items": f.max_items}
 
 
-def public_platforms() -> list:
+def public_platforms(lang=None) -> list:
     """Platform list for the UI (field schemas and brand colors,
-    no selector details)."""
+    no selector details).
+
+    With no ``lang`` the legacy name/group/label fields are Chinese
+    (API compat); ``name_en``/``name_zh``/``label_en``/``label_zh``
+    variants are always included. With ``lang`` ("en"/"zh") the
+    legacy fields are localized to that language instead.
+    """
+    loc = (lambda s: localize_label(s, lang)) if lang else (lambda s: s)
     out = []
     for p in PLATFORMS.values():
-        letter, color = PLATFORM_BRAND.get(p.id, (p.name[:1], "#6f6c63"))
+        letter, color = PLATFORM_BRAND.get(p.id, (p.name_en[:1], "#6f6c63"))
         out.append({
-            "id": p.id, "name": p.name, "group": p.group,
-            "upload_url": p.upload_url, "url_note": p.url_note,
+            "id": p.id, "name": loc(p.name),
+            "name_zh": p.name_zh, "name_en": p.name_en,
+            "group": loc(p.group),
+            "group_zh": p.group, "group_en": en_label(p.group),
+            "upload_url": p.upload_url, "url_note": loc(p.url_note),
+            "url_note_zh": p.url_note, "url_note_en": en_label(p.url_note),
             "title_limit": p.title_limit, "body_limit": p.body_limit,
             "covers": list(p.covers), "cover_strict": p.cover_strict,
             "default": p.id in DEFAULT_PLATFORMS,
             "letter": letter, "color": color,
-            "steps": [s.label for s in p.steps],
-            "fields": [_field_public(f) for f in p.fields],
+            "icon": f"/icons/{p.id}.svg",
+            "steps": [loc(s.label) for s in p.steps],
+            "steps_zh": [s.label_zh for s in p.steps],
+            "steps_en": [s.label_en for s in p.steps],
+            "fields": [_field_public(f, lang) for f in p.fields],
         })
     return out
 
 
-def platform_readiness(episode: dict, meta: dict, now=None) -> dict:
+def platform_readiness(episode: dict, meta: dict, now=None, lang="zh") -> dict:
     """Readiness per platform: pending items from the same derivation,
     plus a preview of the title that will be filled.
 
     Returns {platform_id: {ready, issues:[{label,note,kind}], preview}}.
     ready = no fail steps (skips are not problems, e.g. no schedule set).
+    Labels/notes are localized to ``lang`` ("en"/"zh", default zh for
+    API compat; the web UI passes its UI language).
     """
     out = {}
     for pid, p in PLATFORMS.items():
         resolved = resolve_for_platform(meta, pid)
         issues = []
         for step in p.steps:
-            status, note = derive_step(p, step, episode, resolved, now=now)
+            status, note = derive_step(p, step, episode, resolved, now=now,
+                                       lang=lang)
             if status == "fail":
-                issues.append({"label": step.label, "note": note, "kind": step.kind})
+                issues.append({"label": localize_label(step.label, lang),
+                               "note": note, "kind": step.kind})
         preview = (resolved.get("short_title") if pid == "shipinhao" else "") \
             or resolved.get("title") or resolved.get("description") or ""
         out[pid] = {"ready": not issues, "issues": issues,
@@ -682,6 +748,7 @@ def parse_schedule(raw):
     return dt
 
 
+
 def _fmt_size(n) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -689,35 +756,46 @@ def _fmt_size(n) -> str:
         n /= 1024
 
 
-def _cover_step(p: PlatformDef, step: StepDef, episode: dict):
+
+def _cover_step(p: PlatformDef, step: StepDef, episode: dict, lang="zh"):
     covers = episode.get("covers") or {}
     want = list(step.ratios)
     have = [r for r in want if covers.get(r)]
     missing = [r for r in want if not covers.get(r)]
     pretty = lambda r: r.replace("x", ":")
+    joiner = pick(lang, "、", ", ")
     if not missing:
-        names = "、".join(os.path.basename(covers[r]) for r in want)
+        names = joiner.join(os.path.basename(covers[r]) for r in want)
         if p.id == "youtube":
-            return "done", f"已提交 {names}"
+            return "done", pick(lang, f"已提交 {names}", f"Submitted {names}")
         if len(want) > 1:
-            return "done", f"已传 {'、'.join(pretty(r) for r in want)}（检查裁剪）"
-        return "done", "已上传，检查裁剪"
+            ratios = joiner.join(pretty(r) for r in want)
+            return "done", pick(lang, f"已传 {ratios}（检查裁剪）",
+                                f"Uploaded {ratios}; check cropping")
+        return "done", pick(lang, "已上传，检查裁剪",
+                            "Uploaded; check cropping")
     if have:  # some ratios present (e.g. Douyin with only landscape)
-        return "done", (f"已传 {'、'.join(pretty(r) for r in have)}；"
-                        f"缺 {'、'.join(pretty(r) for r in missing)}，请手动补一张")
+        have_s = joiner.join(pretty(r) for r in have)
+        miss_s = joiner.join(pretty(r) for r in missing)
+        return "done", pick(
+            lang, f"已传 {have_s}；缺 {miss_s}，请手动补一张",
+            f"Uploaded {have_s}; missing {miss_s}, add one manually")
     # all specified ratios missing
     fallback = next((r for r in ("4x3", "3x4", "16x9", "any") if covers.get(r)), None)
     if fallback and not p.cover_strict:
-        return "done", (f"没有 {pretty(want[0])} 封面，已用 {os.path.basename(covers[fallback])} "
-                        f"代替，检查裁剪")
+        name = os.path.basename(covers[fallback])
+        return "done", pick(
+            lang, f"没有 {pretty(want[0])} 封面，已用 {name} 代替，检查裁剪",
+            f"No {pretty(want[0])} cover; using {name}, check cropping")
     names = " / ".join(f"cover-{r}.jpg" for r in missing)
-    return "fail", f"缺 {names}"
+    return "fail", pick(lang, f"缺 {names}", f"Missing {names}")
 
 
 def _truthy(val) -> bool:
     if isinstance(val, bool):
         return val
     return str(val).strip().lower() in ("true", "yes", "y", "1", "是", "有", "开启")
+
 
 
 def _as_items(val) -> list:
@@ -730,13 +808,14 @@ def _as_items(val) -> list:
     return [x for x in re.split(r"[,，、\s]+", str(val)) if x]
 
 
+
 # A chapter timestamp line in the description: 00:00 / 0:00 / 1:02:03
 # (line start, optional bullet)
 _CHAPTER_RE = re.compile(
     r"^\s*[-*•]?\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?=\s|$|[-–—:：])")
 
 
-def _derive_yt_chapters(meta: dict):
+def _derive_yt_chapters(meta: dict, lang="zh"):
     """YouTube chapters: timestamps in the description must start at
     00:00, number at least 3, increase, and be >=10s apart."""
     stamps = []
@@ -748,21 +827,31 @@ def _derive_yt_chapters(meta: dict):
                                    int(m.group(3)))
         raw = m.group(0).strip().lstrip("-*•").strip()
         if minutes >= 60 or seconds >= 60:
-            return "fail", f"章节时间戳 {raw} 不合法（分/秒须小于 60）"
+            return "fail", pick(
+                lang, f"章节时间戳 {raw} 不合法（分/秒须小于 60）",
+                f"Chapter timestamp {raw} is invalid (minutes/seconds must be under 60)")
         stamps.append((hours * 3600 + minutes * 60 + seconds, raw))
     if not stamps:
-        return "skip", "未设置章节"
+        return "skip", pick(lang, "未设置章节", "No chapters set")
     if stamps[0][0] != 0:
-        return "fail", f"章节须从 00:00 开始（首个时间戳是 {stamps[0][1]}）"
+        return "fail", pick(
+            lang, f"章节须从 00:00 开始（首个时间戳是 {stamps[0][1]}）",
+            f"Chapters must start at 00:00 (first timestamp is {stamps[0][1]})")
     if len(stamps) < 3:
-        return "fail", f"章节至少需要 3 个时间戳（当前 {len(stamps)} 个）"
+        return "fail", pick(
+            lang, f"章节至少需要 3 个时间戳（当前 {len(stamps)} 个）",
+            f"Chapters need at least 3 timestamps (currently {len(stamps)})")
     for (prev_s, prev_raw), (cur_s, cur_raw) in zip(stamps, stamps[1:]):
         if cur_s <= prev_s:
-            return "fail", f"章节时间戳须递增（{prev_raw} 之后是 {cur_raw}）"
+            return "fail", pick(
+                lang, f"章节时间戳须递增（{prev_raw} 之后是 {cur_raw}）",
+                f"Chapter timestamps must increase ({prev_raw} is followed by {cur_raw})")
         if cur_s - prev_s < 10:
-            return "fail", (f"章节间隔至少 10 秒（{prev_raw} 与 {cur_raw} "
-                            f"只差 {cur_s - prev_s} 秒）")
-    return "done", f"章节 {len(stamps)} 个"
+            return "fail", pick(
+                lang, f"章节间隔至少 10 秒（{prev_raw} 与 {cur_raw} 只差 {cur_s - prev_s} 秒）",
+                f"Chapters must be at least 10s apart ({prev_raw} and {cur_raw} are {cur_s - prev_s}s apart)")
+    return "done", pick(lang, f"章节 {len(stamps)} 个",
+                        f"{len(stamps)} chapters")
 
 
 def _x_body(meta: dict):
@@ -775,36 +864,45 @@ def _x_body(meta: dict):
     return body, limit
 
 
-def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=None):
+def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict,
+                now=None, lang="zh"):
     """Derive one step's readiness from real episode data -> (status, note).
 
     status: done / skip / fail. Never an unconditional success: missing
     files, missing fields and over-limit text all land in skip/fail with
     a reason. The fill engine reuses the same pre-checks (data-level
     skip reasons match readiness derivation; page-level failures are
-    reported separately).
+    reported separately). Notes are localized to ``lang``.
     """
     now = now or datetime.now().astimezone()
     kind = step.kind
     decl = meta.get("declarations") or {}
+    name = p.localized_name(lang)
+    label = localize_label(step.label, lang)
+    joiner = pick(lang, "、", ", ")
 
     if kind == "upload":
         video = episode.get("video")
         if not video:
-            return "fail", "无视频文件"
+            return "fail", pick(lang, "无视频文件", "No video file")
         try:
             size = _fmt_size(os.path.getsize(video))
         except OSError:
-            size = "大小未知"
-        return "done", f"{os.path.basename(video)}（{size}）"
+            size = pick(lang, "大小未知", "size unknown")
+        return "done", pick(lang, f"{os.path.basename(video)}（{size}）",
+                            f"{os.path.basename(video)} ({size})")
 
     if kind == "title":
         title = (meta.get("title") or "").strip()
         if not title:
-            return "fail", "未填写标题"
+            return "fail", pick(lang, "未填写标题", "No title")
         if p.title_limit and len(title) > p.title_limit:
-            return "fail", (f"标题 {len(title)} 字，超过{p.name}上限 {p.title_limit} 字，"
-                            f"请改短或在 platforms.{p.id}.title 写平台版标题")
+            return "fail", pick(
+                lang,
+                f"标题 {len(title)} 字，超过{p.name}上限 {p.title_limit} 字，"
+                f"请改短或在 platforms.{p.id}.title 写平台版标题",
+                f"Title is {len(title)} characters, over the {name} limit "
+                f"of {p.title_limit}; shorten it or set platforms.{p.id}.title")
         return "done", ""
 
     if kind == "short_title":
@@ -812,19 +910,27 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
         title = (meta.get("title") or "").strip()
         text = short or title
         if not text:
-            return "fail", "未填写标题/短标题"
+            return "fail", pick(lang, "未填写标题/短标题", "No title/short title")
         if p.title_limit and len(text) > p.title_limit:
-            return "fail", (f"{'短标题' if short else '标题'} {len(text)} 字，超过{p.name}短标题"
-                            f"上限 {p.title_limit} 字，请在 publish.json 写 short_title（6–16 字）")
-        return "done", "" if short else "用标题作短标题"
+            return "fail", pick(
+                lang,
+                f"{'短标题' if short else '标题'} {len(text)} 字，超过{p.name}短标题"
+                f"上限 {p.title_limit} 字，请在 publish.json 写 short_title（6–16 字）",
+                f"{'Short title' if short else 'Title'} is {len(text)} characters, "
+                f"over the {name} short-title limit of {p.title_limit}; "
+                f"set short_title (6-16 characters) in publish.json")
+        return "done", "" if short else pick(lang, "用标题作短标题",
+                                             "Using title as short title")
 
     if kind == "description":
         text = (meta.get("description") or "").strip()
         if not text:
-            return "skip", "无简介，"
+            return "skip", pick(lang, "无简介，", "No description, ")
         if step.limit and len(text) > step.limit:
-            return "fail", (f"简介 {len(text)} 字，超过{p.name}上限 "
-                            f"{step.limit} 字")
+            return "fail", pick(
+                lang, f"简介 {len(text)} 字，超过{p.name}上限 {step.limit} 字",
+                f"Description is {len(text)} characters, over the {name} "
+                f"limit of {step.limit}")
         return "done", ""
 
     if kind == "body":
@@ -832,9 +938,9 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
         note = ""
         if not body:
             body = (meta.get("title") or "").strip()
-            note = "无正文，用标题代替"
+            note = pick(lang, "无正文，用标题代替", "No text; using title")
         if not body:
-            return "fail", "无正文"
+            return "fail", pick(lang, "无正文", "No text")
         if p.id == "x":
             _, limit = _x_body(meta)
         else:
@@ -843,143 +949,190 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
         if limit and len(body) > limit:
             if p.id == "x" and _truthy(meta.get("thread")):
                 n = math.ceil(len(body) / limit)
-                return "done", f"正文 {len(body)} 字，超过上限 {limit} 字，将拆为 {n} 条"
-            extra = "（Premium 账号可在 publish.json 调 x_char_limit）" if p.id == "x" else ""
-            return "fail", f"正文 {len(body)} 字，超过{p.name}上限 {limit} 字{extra}"
+                return "done", pick(
+                    lang, f"正文 {len(body)} 字，超过上限 {limit} 字，将拆为 {n} 条",
+                    f"Text is {len(body)} characters, over the {limit} limit; "
+                    f"will split into {n} posts")
+            extra = pick(lang, "（Premium 账号可在 publish.json 调 x_char_limit）",
+                         " (Premium accounts can raise x_char_limit in publish.json)") \
+                if p.id == "x" else ""
+            return "fail", pick(
+                lang, f"正文 {len(body)} 字，超过{p.name}上限 {limit} 字{extra}",
+                f"Text is {len(body)} characters, over the {name} limit "
+                f"of {limit}{extra}")
         return "done", note
 
     if kind in ("tags", "topics"):
         tags = _as_items(meta.get("tags"))
         if step.max_items and len(tags) > step.max_items:
-            return "fail", (f"{step.label} {len(tags)} 个，超过上限 "
-                            f"{step.max_items} 个")
+            return "fail", pick(
+                lang, f"{step.label} {len(tags)} 个，超过上限 {step.max_items} 个",
+                f"{len(tags)} {label.lower()}, over the max of {step.max_items}")
         if tags:
-            return "done", "、".join(("#" + t) if kind == "topics" else t for t in tags)
-        return "skip", f"未填写{'话题' if kind == 'topics' else '标签'}，"
+            return "done", joiner.join(("#" + t) if kind == "topics" else t
+                                       for t in tags)
+        return "skip", pick(lang, f"未填写{'话题' if kind == 'topics' else '标签'}，",
+                            f"No {'topics' if kind == 'topics' else 'tags'}, ")
 
     if kind == "cover":
-        return _cover_step(p, step, episode)
+        return _cover_step(p, step, episode, lang)
 
     if kind == "type":
         if (meta.get("type") or "").strip():
-            return "done", meta["type"].strip()
-        return "skip", "未设置，保留平台默认"
+            return "done", localize_label(meta["type"].strip(), lang)
+        return "skip", pick(lang, "未设置，保留平台默认",
+                            "Not set; keeping platform default")
 
     if kind == "category":
         if (meta.get("category") or "").strip():
-            return "done", meta["category"].strip()
-        return "skip", f"未设置，保留平台推荐"
+            return "done", localize_label(meta["category"].strip(), lang)
+        return "skip", pick(lang, "未设置，保留平台推荐",
+                            "Not set; keeping platform recommendation")
 
     if kind == "decl_ai":
         # AI disclosure is optional: unset neither blocks nor warns;
-            # the platform default stands
+        # the platform default stands
         if decl.get("ai_generated"):
-            return "done", "已标注 AI 生成"
-        return "skip", "未设置（可选），保留平台默认"
+            return "done", pick(lang, "已标注 AI 生成",
+                                "AI-generated content declared")
+        return "skip", pick(lang, "未设置（可选），保留平台默认",
+                            "Not set (optional); keeping platform default")
 
     if kind == "decl_original":
         if decl.get("original"):
-            return "done", "已声明原创"
-        return "skip", "未声明原创，保留平台默认"
+            return "done", pick(lang, "已声明原创", "Declared original")
+        return "skip", pick(lang, "未声明原创，保留平台默认",
+                            "Not declared; keeping platform default")
 
     if kind == "save_permission":
         if (meta.get("save_permission") or "").strip():
-            return "done", meta["save_permission"].strip()
-        return "skip", "未设置，保留平台默认"
+            return "done", localize_label(meta["save_permission"].strip(), lang)
+        return "skip", pick(lang, "未设置，保留平台默认",
+                            "Not set; keeping platform default")
 
     if kind == "chapters":
         if (meta.get("chapters") or "").strip():
-            return "done", meta["chapters"].strip()
-        return "skip", "未设置，保留平台默认"
+            return "done", localize_label(meta["chapters"].strip(), lang)
+        return "skip", pick(lang, "未设置，保留平台默认",
+                            "Not set; keeping platform default")
 
     if kind == "privacy":
         if (meta.get("privacy") or "").strip():
-            return "done", meta["privacy"].strip()
-        return "skip", "未填写隐私，保留平台默认"
+            return "done", localize_label(meta["privacy"].strip(), lang)
+        return "skip", pick(lang, "未填写隐私，保留平台默认",
+                            "Privacy not set; keeping platform default")
 
     if kind in ("opt_text", "opt_select"):
         val = meta.get(step.key)
         text = "" if val is None or isinstance(val, bool) else str(val).strip()
         if not text:
-            return "skip", "未设置，保留平台默认"
+            return "skip", pick(lang, "未设置，保留平台默认",
+                                "Not set; keeping platform default")
         if step.limit and len(text) > step.limit:
-            return "fail", (f"{step.label} {len(text)} 字，超过上限 "
-                            f"{step.limit} 字")
-        return "done", text
+            return "fail", pick(
+                lang, f"{step.label} {len(text)} 字，超过上限 {step.limit} 字",
+                f"{label} is {len(text)} characters, over the limit of {step.limit}")
+        return "done", localize_label(text, lang) if kind == "opt_select" else text
 
     if kind == "opt_toggle":
         if _truthy(meta.get(step.key)):
-            return "done", "已开启"
-        return "skip", "未开启，保留平台默认"
+            return "done", pick(lang, "已开启", "On")
+        return "skip", pick(lang, "未开启，保留平台默认",
+                            "Off; keeping platform default")
 
     if kind == "opt_chips":
         items = _as_items(meta.get(step.key))
         if not items:
-            return "skip", "未设置，保留平台默认"
+            return "skip", pick(lang, "未设置，保留平台默认",
+                                "Not set; keeping platform default")
         if step.max_items and len(items) > step.max_items:
-            return "fail", (f"{step.label} {len(items)} 个，超过上限 "
-                            f"{step.max_items} 个")
-        return "done", "、".join(items)
+            return "fail", pick(
+                lang, f"{step.label} {len(items)} 个，超过上限 {step.max_items} 个",
+                f"{len(items)} {label.lower()}, over the max of {step.max_items}")
+        return "done", joiner.join(items)
 
     if kind == "reminder":
-        return "skip", "需在平台页面手动完成"
+        return "skip", pick(lang, "需在平台页面手动完成",
+                            "Do this manually on the upload page")
 
     if kind == "yt_chapters":
-        return _derive_yt_chapters(meta)
+        return _derive_yt_chapters(meta, lang)
 
     if kind == "poll":
         options = _as_items(meta.get(step.key) or meta.get("poll_options"))
         if not options:
-            return "skip", "未设置投票，保留平台默认"
+            return "skip", pick(lang, "未设置投票，保留平台默认",
+                                "No poll set; keeping platform default")
         if len(options) < 2:
-            return "fail", f"投票至少需要 2 个选项（当前 {len(options)} 个）"
+            return "fail", pick(
+                lang, f"投票至少需要 2 个选项（当前 {len(options)} 个）",
+                f"A poll needs at least 2 options (currently {len(options)})")
         if step.max_items and len(options) > step.max_items:
-            return "fail", (f"投票选项 {len(options)} 个，超过上限 "
-                            f"{step.max_items} 个")
+            return "fail", pick(
+                lang, f"投票选项 {len(options)} 个，超过上限 {step.max_items} 个",
+                f"{len(options)} poll options, over the max of {step.max_items}")
         if step.limit:
             for opt in options:
                 if len(opt) > step.limit:
-                    return "fail", (f"投票选项「{opt}」{len(opt)} 字，"
-                                    f"超过上限 {step.limit} 字")
-        return "done", "、".join(options)
+                    return "fail", pick(
+                        lang, f"投票选项「{opt}」{len(opt)} 字，超过上限 {step.limit} 字",
+                        f"Poll option “{opt}” is {len(opt)} characters, "
+                        f"over the limit of {step.limit}")
+        return "done", joiner.join(options)
 
     if kind == "thread":
         if not _truthy(meta.get("thread")):
-            return "skip", "未开启长文拆串，保留平台默认"
+            return "skip", pick(lang, "未开启长文拆串，保留平台默认",
+                                "Thread splitting off; keeping platform default")
         body, limit = _x_body(meta)
         if limit and len(body) > limit:
             n = math.ceil(len(body) / limit)
-            return "done", f"拆为 {n} 条（正文 {len(body)} 字 / 上限 {limit} 字）"
-        return "done", "已开启，正文未超限，无需拆分"
+            return "done", pick(
+                lang, f"拆为 {n} 条（正文 {len(body)} 字 / 上限 {limit} 字）",
+                f"Split into {n} posts (text {len(body)} characters / limit {limit})")
+        return "done", pick(lang, "已开启，正文未超限，无需拆分",
+                            "On; text is within the limit, no split needed")
 
     if kind == "schedule":
         raw = meta.get("schedule")
         if not raw:
-            return "skip", "未设定时"
+            return "skip", pick(lang, "未设定时", "Not scheduled")
         dt = parse_schedule(raw)
         if dt is None:
-            return "fail", f"定时格式错误：{raw}"
+            return "fail", pick(lang, f"定时格式错误：{raw}",
+                                f"Invalid schedule format: {raw}")
         if dt <= now:
-            return "fail", f"定时时间 {dt:%Y-%m-%d %H:%M} 已过期"
-        return "done", f"定时 {dt:%Y-%m-%d %H:%M}"
+            return "fail", pick(lang, f"定时时间 {dt:%Y-%m-%d %H:%M} 已过期",
+                                f"Schedule {dt:%Y-%m-%d %H:%M} has passed")
+        return "done", pick(lang, f"定时 {dt:%Y-%m-%d %H:%M}",
+                            f"Scheduled {dt:%Y-%m-%d %H:%M}")
 
-    return "skip", f"未知步骤 {kind}"
+    return "skip", pick(lang, f"未知步骤 {kind}", f"Unknown step {kind}")
 
 
-def derive_platform_result(platform_id: str, episode: dict, meta: dict, now=None) -> dict:
+def derive_platform_result(platform_id: str, episode: dict, meta: dict,
+                           now=None, lang="zh") -> dict:
     """One platform's full result card (step list + platform status)."""
     p = PLATFORMS[platform_id]
     resolved = resolve_for_platform(meta, platform_id)
     steps = []
     for step in p.steps:
-        status, note = derive_step(p, step, episode, resolved, now=now)
-        steps.append({"key": step.key, "label": step.label, "kind": step.kind,
-                      "status": status, "note": note})
+        status, note = derive_step(p, step, episode, resolved, now=now,
+                                   lang=lang)
+        steps.append({"key": step.key,
+                      "label": localize_label(step.label, lang),
+                      "label_zh": step.label_zh, "label_en": step.label_en,
+                      "kind": step.kind, "status": status, "note": note})
     critical_fail = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
                         for s in steps)
+    status_key = "failed" if critical_fail else "pending"
     return {
-        "id": p.id, "name": p.name, "group": p.group,
+        "id": p.id, "name": p.localized_name(lang),
+        "name_zh": p.name_zh, "name_en": p.name_en,
+        "group": localize_label(p.group, lang),
+        "group_zh": p.group, "group_en": en_label(p.group),
         "upload_url": p.upload_url,
-        "status": "失败" if critical_fail else "待发布",
+        "status": status_text(status_key, lang),
+        "status_key": status_key,
         "steps": steps,
     }

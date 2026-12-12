@@ -33,6 +33,8 @@ import json
 import re
 from pathlib import Path
 
+from .i18n import pick
+
 META_JSON = "publish.json"
 META_MD = "metadata.md"
 META_MD_LEGACY = "发布素材.md"  # legacy name, still read
@@ -289,7 +291,7 @@ def parse_publish_md(text: str, source: str = META_MD) -> dict:
     return _normalize(raw, source)
 
 
-def load_meta(episode_dir) -> dict:
+def load_meta(episode_dir, lang="zh") -> dict:
     """Read metadata from an episode folder: publish.json first, then
     metadata.md, then the legacy 发布素材.md; empty meta if none."""
     d = Path(episode_dir)
@@ -299,7 +301,8 @@ def load_meta(episode_dir) -> dict:
             return parse_publish_json(pj.read_text(encoding="utf-8"))
         except (ValueError, OSError) as exc:
             meta = empty_meta(META_JSON)
-            meta["error"] = f"publish.json 解析失败：{exc}"
+            meta["error"] = pick(lang, f"publish.json 解析失败：{exc}",
+                                 f"Could not parse publish.json: {exc}")
             return meta
     for name in META_MD_NAMES:
         md = d / name
@@ -308,7 +311,8 @@ def load_meta(episode_dir) -> dict:
                 return parse_publish_md(md.read_text(encoding="utf-8"), name)
             except OSError as exc:
                 meta = empty_meta(name)
-                meta["error"] = f"{name} 读取失败：{exc}"
+                meta["error"] = pick(lang, f"{name} 读取失败：{exc}",
+                                     f"Could not read {name}: {exc}")
                 return meta
     return empty_meta(None)
 
@@ -355,7 +359,8 @@ def resolve_for_platform(meta: dict, platform_id: str) -> dict:
     return out
 
 
-def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
+def save_platform_override(episode_dir, platform_id: str, values: dict,
+                           lang="zh") -> dict:
     """Write a platform's field overrides back to platforms.<id> in this
     episode's publish.json.
 
@@ -378,14 +383,14 @@ def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
                 raw = {}
         except (ValueError, OSError):
             raw = {}
-        note = "已保存"
+        note = pick(lang, "已保存", "Saved")
     else:
         meta = load_meta(d)
         raw = {k: v for k, v in meta.items() if k not in ("source", "error")}
         if meta.get("source") in META_MD_NAMES:
-            note = "已新建 publish.json"
+            note = pick(lang, "已新建 publish.json", "Created publish.json")
         else:
-            note = "已新建 publish.json"
+            note = pick(lang, "已新建 publish.json", "Created publish.json")
     platforms = raw.get("platforms")
     if not isinstance(platforms, dict):
         platforms = {}

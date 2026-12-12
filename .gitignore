@@ -1,14 +1,14 @@
 __pycache__/
 *.pyc
 .venv/
-.onefish/
+.multi-platform-publisher/
 browser-profile/
 snapshots/
 # generated media is not committed
 examples/sample-episode/*.mp4
 examples/sample-episode/*.jpg
 examples/sample-episode/links.json
-onefish-sample/
+multi-platform-publisher-sample/
 ref/
 # Generated raster icons (packaging/generate_icons.py)
 app/assets/logo-1024.png

@@ -1,9 +1,9 @@
 """Command-line entry point:
 
-  python -m onefish serve [--port 8765] [--root EPISODES_DIR] [--no-open]
-  python -m onefish make-sample [DIR]      generate sample data (default ~/onefish-sample)
-  python -m onefish check <EPISODE_DIR>    check one episode from the CLI (JSON out)
-  python -m onefish check-login <platform-id...>  check login state (JSON out)
+  python -m publisher serve [--port 8765] [--root EPISODES_DIR] [--no-open]
+  python -m publisher make-sample [DIR]      generate sample data (default ~/multi-platform-publisher-sample)
+  python -m publisher check <EPISODE_DIR>    check one episode from the CLI (JSON out)
+  python -m publisher check-login <platform-id...>  check login state (JSON out)
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .validate import validate_episode
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="onefish", description="多平台发布助手")
+    parser = argparse.ArgumentParser(prog="publisher", description="多平台发布助手")
     sub = parser.add_subparsers(dest="cmd")
 
     p_serve = sub.add_parser("serve", help="启动本地 Web UI")
@@ -30,7 +30,7 @@ def main(argv=None) -> int:
                          help="启动后不自动打开浏览器")
 
     p_sample = sub.add_parser("make-sample", help="生成成品数据")
-    p_sample.add_argument("path", nargs="?", default=str(Path.home() / "onefish-sample"))
+    p_sample.add_argument("path", nargs="?", default=str(Path.home() / "multi-platform-publisher-sample"))
 
     p_check = sub.add_parser("check", help="检查一期文件夹")
     p_check.add_argument("path")

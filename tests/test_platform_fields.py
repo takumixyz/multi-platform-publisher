@@ -3,10 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from onefish.metadata import load_meta, resolve_for_platform, save_platform_override
-from onefish.platforms import PLATFORMS, platform_readiness, public_platforms
-from onefish.scan import describe_episode
-from onefish.server import episode_detail
+from publisher.metadata import load_meta, resolve_for_platform, save_platform_override
+from publisher.platforms import PLATFORMS, platform_readiness, public_platforms
+from publisher.scan import describe_episode
+from publisher.server import episode_detail
 
 KNOWN_KEYS = {"title", "short_title", "description", "tags", "category",
               "type", "save_permission", "chapters", "privacy", "schedule",

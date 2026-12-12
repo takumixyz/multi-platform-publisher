@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'demo_data.dart';
+import 'logic.dart';
 import 'fs_bridge.dart';
 import 'models.dart';
 
@@ -7,6 +10,8 @@ FsBridge createBridge() => _Stub();
 class _Stub implements FsBridge {
   @override
   bool get isDesktop => false;
+  @override
+  String get platformLabel => 'unknown';
   @override
   Future<List<Episode>> scan(String root) async => [];
   @override
@@ -34,4 +39,32 @@ class _Stub implements FsBridge {
     String engineDir,
     List<String> platformIds,
   ) async => null;
+
+  @override
+  Future<void> clearSetting(String key) async {}
+  @override
+  Future<ReachResult> checkUrl(String url, Duration timeout) async =>
+      const ReachResult(ok: false, elapsedMs: 0, error: 'unsupported');
+  @override
+  Future<SnapshotInfo> snapshotInfo() async => const SnapshotInfo(
+    path: '~/.multi-platform-publisher/snapshots',
+    supported: false,
+    exists: false,
+  );
+  @override
+  Future<String> readPublishJson(Episode ep) async {
+    final raw = {
+      for (final e in ep.meta.entries)
+        if (e.key != '_meta_source' && e.key != 'error') e.key: e.value,
+    };
+    return '${const JsonEncoder.withIndent('  ').convert(raw)}\n';
+  }
+
+  @override
+  Future<void> writePublishJson(Episode ep, String rawText) async {
+    ep.meta = parsePublishJson(rawText);
+  }
+
+  @override
+  Future<String?> exportTextFile(String fileName, String content) async => null;
 }

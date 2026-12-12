@@ -3,9 +3,9 @@ reported as skipped/manual, never as a fake success."""
 import asyncio
 import unittest
 
-from onefish.filler import _do_step
-from onefish.metadata import empty_meta
-from onefish.platforms import PLATFORMS
+from publisher.filler import _do_step
+from publisher.metadata import empty_meta
+from publisher.platforms import PLATFORMS
 
 
 class _FailingLocator:

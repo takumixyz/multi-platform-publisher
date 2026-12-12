@@ -10,7 +10,7 @@
 #endif
 
 #define AppName "Multi-Platform Publisher"
-#define AppExe "onefish_publisher.exe"
+#define AppExe "multi_platform_publisher.exe"
 #define ReleaseDir "..\..\app\build\windows\x64\runner\Release"
 
 [Setup]

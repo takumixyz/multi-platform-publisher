@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onefish_publisher/src/demo_data.dart';
-import 'package:onefish_publisher/src/logic.dart';
-import 'package:onefish_publisher/src/models.dart';
-import 'package:onefish_publisher/src/store.dart';
+import 'package:multi_platform_publisher/src/demo_data.dart';
+import 'package:multi_platform_publisher/src/logic.dart';
+import 'package:multi_platform_publisher/src/models.dart';
+import 'package:multi_platform_publisher/src/store.dart';
 
 void main() {
   group('metadata parsing', () {
@@ -91,10 +91,7 @@ void main() {
     test('parsePublishMd source name', () {
       // metadata.md is primary; the legacy filename is still accepted.
       expect(parsePublishMd('# t\n')['_meta_source'], 'metadata.md');
-      expect(
-        parsePublishMd('# t\n', '发布素材.md')['_meta_source'],
-        '发布素材.md',
-      );
+      expect(parsePublishMd('# t\n', '发布素材.md')['_meta_source'], '发布素材.md');
     });
 
     test('classifyCover', () {

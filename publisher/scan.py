@@ -55,7 +55,7 @@ def describe_episode(d: Path, root: Path, is_root=False) -> dict:
     videos, covers, mtimes = _episode_files(d)
     meta = load_meta(d)
     if is_root:
-        name = meta.get("title") or f"{root.name}（根目录）"
+        name = meta.get("title") or root.name
         ep_id = "."
     else:
         name = d.name

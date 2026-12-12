@@ -160,6 +160,23 @@ Meta normalizeMeta(dynamic raw, String? source) {
 Meta parsePublishJson(String text) =>
     normalizeMeta(jsonDecode(text), 'publish.json');
 
+/// Validate raw publish.json text (Developer-mode editor) before it
+/// is written anywhere. Returns the decoded object, or an error code:
+/// `notObject` when the top level is not a JSON object, otherwise
+/// `invalid|<parser message>`.
+({Map<String, dynamic>? value, String? error}) validatePublishJsonText(
+  String text,
+) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException catch (e) {
+    return (value: null, error: 'invalid|${e.message}');
+  }
+  if (decoded is! Map) return (value: null, error: 'notObject');
+  return (value: Map<String, dynamic>.from(decoded), error: null);
+}
+
 const _keyAliases = {
   '标题': 'title',
   'title': 'title',
@@ -382,7 +399,8 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
   final missing = want.where((r) => ep.covers[r] == null).toList();
   if (missing.isEmpty) {
     final names = want.map((r) => _base(ep.covers[r])).join(loc.t('joiner'));
-    if (p.id == 'youtube') return ('done', loc.t('note.coverSubmitted', {'names': names}));
+    if (p.id == 'youtube')
+      return ('done', loc.t('note.coverSubmitted', {'names': names}));
     if (want.length > 1) {
       return (
         'done',
@@ -446,7 +464,10 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
         return ('fail', loc.t('note.noTitle'));
       }
       if (p.titleLimit > 0 && t.length > p.titleLimit) {
-        return ('fail', loc.t('note.titleOver', {'n': t.length, 'limit': p.titleLimit}));
+        return (
+          'fail',
+          loc.t('note.titleOver', {'n': t.length, 'limit': p.titleLimit}),
+        );
       }
       return ('done', '');
     case 'short_title':
@@ -454,11 +475,19 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       final text = short.isNotEmpty ? short : str('title');
       if (text.isEmpty) return ('fail', loc.t('note.noTitle'));
       if (p.titleLimit > 0 && text.length > p.titleLimit) {
-        return ('fail', loc.t('note.shortTitleOver', {'n': text.length, 'limit': p.titleLimit}));
+        return (
+          'fail',
+          loc.t('note.shortTitleOver', {
+            'n': text.length,
+            'limit': p.titleLimit,
+          }),
+        );
       }
       return ('done', short.isNotEmpty ? '' : loc.t('note.useTitleAsShort'));
     case 'description':
-      return str('description').isNotEmpty ? ('done', '') : ('skip', loc.t('note.noDescription'));
+      return str('description').isNotEmpty
+          ? ('done', '')
+          : ('skip', loc.t('note.noDescription'));
     case 'body':
       var body = str('description');
       var note = '';
@@ -474,10 +503,15 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
         if (p.id == 'x' && asBool(meta['thread'])) {
           return (
             'done',
-            loc.t('note.threadSplit', {'n': (body.length + limit - 1) ~/ limit}),
+            loc.t('note.threadSplit', {
+              'n': (body.length + limit - 1) ~/ limit,
+            }),
           );
         }
-        return ('fail', loc.t('note.bodyOver', {'n': body.length, 'limit': limit}));
+        return (
+          'fail',
+          loc.t('note.bodyOver', {'n': body.length, 'limit': limit}),
+        );
       }
       return ('done', note);
     case 'tags':
@@ -492,10 +526,15 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       if (tags.isNotEmpty) {
         return (
           'done',
-          tags.map((t) => step.kind == 'topics' ? '#$t' : t).join(loc.t('joiner')),
+          tags
+              .map((t) => step.kind == 'topics' ? '#$t' : t)
+              .join(loc.t('joiner')),
         );
       }
-      return ('skip', loc.t(step.kind == 'topics' ? 'note.noTopics' : 'note.noTags'));
+      return (
+        'skip',
+        loc.t(step.kind == 'topics' ? 'note.noTopics' : 'note.noTags'),
+      );
     case 'cover':
       return _coverStep(loc, p, step, ep);
     case 'type':
@@ -507,7 +546,8 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           ? ('done', loc.categoryLabel(str('category')))
           : ('skip', loc.t('note.keepRecommended'));
     case 'decl_ai':
-      if (asBool(decl['ai_generated'])) return ('done', loc.t('note.aiLabeled'));
+      if (asBool(decl['ai_generated']))
+        return ('done', loc.t('note.aiLabeled'));
       // AI disclosure is optional: unset never blocks readiness.
       return ('skip', loc.t('note.keepDefault'));
     case 'decl_original':
@@ -528,7 +568,8 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           : ('skip', loc.t('note.keepDefault'));
     case 'schedule':
       final raw = meta['schedule'];
-      if (raw == null || '$raw'.trim().isEmpty) return ('skip', loc.t('note.noSchedule'));
+      if (raw == null || '$raw'.trim().isEmpty)
+        return ('skip', loc.t('note.noSchedule'));
       final dt = parseSchedule(raw);
       if (dt == null) {
         return ('fail', loc.t('note.scheduleBad', {'raw': raw}));
@@ -536,7 +577,8 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       String two(int n) => n.toString().padLeft(2, '0');
       final label =
           '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
-      if (!dt.isAfter(now)) return ('fail', loc.t('note.scheduleExpired', {'time': label}));
+      if (!dt.isAfter(now))
+        return ('fail', loc.t('note.scheduleExpired', {'time': label}));
       return ('done', loc.t('note.scheduleAt', {'time': label}));
     case 'opt_text':
       final v = str(step.key);
@@ -562,10 +604,7 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
         );
       }
       final at = step.key == 'mentions' || step.key == 'collab';
-      return (
-        'done',
-        items.map((t) => at ? '@$t' : t).join(loc.t('joiner')),
-      );
+      return ('done', items.map((t) => at ? '@$t' : t).join(loc.t('joiner')));
     case 'reminder':
       return ('skip', loc.t('note.manualStep'));
     case 'yt_chapters':
@@ -580,10 +619,7 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           (p.id != 'x' || items.every((t) => t.length <= 25));
       return ok
           ? ('done', loc.t('note.pollOk', {'n': items.length}))
-          : (
-              'fail',
-              loc.t('note.pollBad', {'n': items.length, 'max': max}),
-            );
+          : ('fail', loc.t('note.pollBad', {'n': items.length, 'max': max}));
     case 'thread':
       if (!asBool(meta['thread'])) {
         return ('skip', loc.t('note.keepDefault'));
@@ -644,7 +680,14 @@ PlatformResult derivePlatformResult(
   return PlatformResult(p, [
     for (final s in p.steps)
       () {
-        final (status, note) = deriveStep(p, s, ep, resolved, now: now, loc: loc);
+        final (status, note) = deriveStep(
+          p,
+          s,
+          ep,
+          resolved,
+          now: now,
+          loc: loc,
+        );
         return StepResult(s, status, note);
       }(),
   ]);

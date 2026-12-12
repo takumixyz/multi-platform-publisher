@@ -34,4 +34,4 @@ macOS 未签名应用首次打开：右键 → 打开。Windows SmartScreen：�
 - `lib/src/fs_*.dart`：桌面 / Web 文件访问
 - `test/`：逻辑与文件往返测试
 
-平台图标来自 [Simple Icons](https://simpleicons.org)（CC0），商标归各权利人所有。西瓜视频图标为手绘。Logo 在 `assets/logo.svg`。
+平台图标来自 [Simple Icons](https://simpleicons.org)（CC0）；西瓜视频图标来自字节跳动 [IconPark](https://iconpark.oceanengine.com/)，采用 Apache License 2.0，颜色改为 #FE0944，见 `../NOTICE`。商标归各权利人所有。Logo 在 `assets/logo.svg`。

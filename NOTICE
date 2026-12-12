@@ -1,0 +1,21 @@
+Third-party notices
+
+Platform icons
+--------------
+Most platform icons in app/assets/icons/ and web/icons/ are from
+Simple Icons (https://simpleicons.org), released under CC0.
+Trademarks belong to their respective owners.
+
+Xigua Video icon
+----------------
+app/assets/icons/xigua.svg and web/icons/xigua.svg are derived from
+the Xigua Video icon in ByteDance IconPark
+(https://iconpark.oceanengine.com/), licensed under the Apache
+License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Modification: recoloured to #FE0944 (the app also tints the glyph at
+runtime for dark appearance and accent selection).
+
+Logo
+----
+The application logo in app/assets/logo.svg is original to this
+project.

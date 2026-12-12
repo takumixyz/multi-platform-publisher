@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onefish_publisher/src/login_state.dart';
-import 'package:onefish_publisher/src/store.dart';
+import 'package:multi_platform_publisher/src/login_state.dart';
+import 'package:multi_platform_publisher/src/store.dart';
 
 void main() {
   group('login state', () {
@@ -23,7 +23,11 @@ void main() {
         'youtube': LoginRecord(true, now.subtract(const Duration(days: 9))),
       };
       expect(
-        loginWarningIds(['douyin', 'bilibili', 'youtube', 'x'], records, now: now),
+        loginWarningIds(
+          ['douyin', 'bilibili', 'youtube', 'x'],
+          records,
+          now: now,
+        ),
         ['bilibili', 'youtube', 'x'],
       );
       expect(loginWarningIds(['douyin'], records, now: now), isEmpty);
@@ -64,8 +68,10 @@ void main() {
 
   test('appVersion matches pubspec version', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    final m = RegExp(r'^version:\s*([0-9.]+)\+', multiLine: true)
-        .firstMatch(pubspec);
+    final m = RegExp(
+      r'^version:\s*([0-9.]+)\+',
+      multiLine: true,
+    ).firstMatch(pubspec);
     expect(m, isNotNull);
     expect(appVersion, m!.group(1));
   });

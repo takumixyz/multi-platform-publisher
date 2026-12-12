@@ -89,12 +89,12 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "fun.onefish" "\0"
+            VALUE "CompanyName", "takumixyz" "\0"
             VALUE "FileDescription", "Multi-Platform Publisher" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "onefish_publisher" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 fun.onefish. All rights reserved." "\0"
-            VALUE "OriginalFilename", "onefish_publisher.exe" "\0"
+            VALUE "InternalName", "multi_platform_publisher" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 takumixyz. All rights reserved." "\0"
+            VALUE "OriginalFilename", "multi_platform_publisher.exe" "\0"
             VALUE "ProductName", "Multi-Platform Publisher" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

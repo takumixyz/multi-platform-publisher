@@ -1,4 +1,4 @@
-name: onefish_publisher
+name: multi_platform_publisher
 description: "Multi-Platform Publisher — Windows/macOS desktop app"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.

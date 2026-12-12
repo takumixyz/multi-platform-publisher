@@ -39,8 +39,10 @@ class FieldDef {
   });
 }
 
+/// Avatars are the real brand icons in assets/icons/ (one SVG per platform id)
+/// (see PlatformAvatar); there is no letter-avatar fallback.
 class PlatformDef {
-  final String id, group, uploadUrl, urlNoteKey, letter;
+  final String id, group, uploadUrl, urlNoteKey;
   final Color brand;
   final int titleLimit, bodyLimit;
   final List<String> covers;
@@ -51,7 +53,6 @@ class PlatformDef {
     required this.group,
     required this.uploadUrl,
     this.urlNoteKey = '',
-    required this.letter,
     required this.brand,
     this.titleLimit = 0,
     this.bodyLimit = 0,
@@ -72,28 +73,22 @@ StepDef _s(
 
 StepDef _coverStep(List<String> r) => r.length > 1
     ? _s('cover', 'step.coverDouyin', r)
-    : _s(
-        'cover',
-        'step.coverRatio',
-        r,
-        {'ratio': r.first.replaceAll('x', ':')},
-      );
+    : _s('cover', 'step.coverRatio', r, {
+        'ratio': r.first.replaceAll('x', ':'),
+      });
 
 // Generic optional steps: key = metadata key, label reuses field.* keys.
 StepDef _opt(String kind, String key, String labelKey, [int max = 0]) =>
     StepDef(key, labelKey, kind: kind, maxItems: max);
 StepDef _ot(String key, String labelKey) => _opt('opt_text', key, labelKey);
-StepDef _osel(String key, String labelKey) =>
-    _opt('opt_select', key, labelKey);
-StepDef _otog(String key, String labelKey) =>
-    _opt('opt_toggle', key, labelKey);
+StepDef _osel(String key, String labelKey) => _opt('opt_select', key, labelKey);
+StepDef _otog(String key, String labelKey) => _opt('opt_toggle', key, labelKey);
 StepDef _ochips(String key, String labelKey, [int max = 0]) =>
     _opt('opt_chips', key, labelKey, max);
 StepDef _rem(String key, String labelKey) => _opt('reminder', key, labelKey);
 StepDef _topicsStep([int max = 0]) =>
     StepDef('topics', 'step.topics', maxItems: max);
-StepDef _tagsStep([int max = 0]) =>
-    StepDef('tags', 'step.tags', maxItems: max);
+StepDef _tagsStep([int max = 0]) => StepDef('tags', 'step.tags', maxItems: max);
 StepDef _collectionStep() => _ot('collection', 'field.collection');
 StepDef _locationStep() => _ot('location', 'field.location');
 StepDef _declarationStep() => _osel('declaration', 'field.declaration');
@@ -103,7 +98,6 @@ final List<PlatformDef> platforms = [
     id: 'douyin',
     group: 'cn',
     uploadUrl: 'https://creator.douyin.com/creator-micro/content/upload',
-    letter: '抖',
     brand: const Color(0xFF161823),
     titleLimit: 55,
     covers: ['4x3', '3x4'],
@@ -128,7 +122,6 @@ final List<PlatformDef> platforms = [
     group: 'cn',
     uploadUrl:
         'https://creator.xiaohongshu.com/publish/publish?source=official',
-    letter: '红',
     brand: const Color(0xFFFF2442),
     titleLimit: 20,
     covers: ['3x4'],
@@ -151,7 +144,6 @@ final List<PlatformDef> platforms = [
     id: 'shipinhao',
     group: 'cn',
     uploadUrl: 'https://channels.weixin.qq.com/platform/post/create',
-    letter: '视',
     brand: const Color(0xFF07C160),
     titleLimit: 16,
     covers: ['3x4'],
@@ -175,7 +167,6 @@ final List<PlatformDef> platforms = [
     id: 'bilibili',
     group: 'cn',
     uploadUrl: 'https://member.bilibili.com/platform/upload/video/frame',
-    letter: 'B',
     brand: const Color(0xFF00A1D6),
     titleLimit: 80,
     covers: ['4x3'],
@@ -202,7 +193,6 @@ final List<PlatformDef> platforms = [
     id: 'kuaishou',
     group: 'cn',
     uploadUrl: 'https://cp.kuaishou.com/article/publish/video',
-    letter: '快',
     brand: const Color(0xFFFF4906),
     titleLimit: 50,
     covers: ['3x4'],
@@ -224,7 +214,6 @@ final List<PlatformDef> platforms = [
     group: 'cn',
     uploadUrl: 'https://studio.weibo.com',
     urlNoteKey: 'urlNote.weibo',
-    letter: '微',
     brand: const Color(0xFFE6162D),
     bodyLimit: 2000,
     covers: ['16x9'],
@@ -249,7 +238,6 @@ final List<PlatformDef> platforms = [
     group: 'cn',
     uploadUrl: 'https://www.zhihu.com/creator',
     urlNoteKey: 'urlNote.zhihu',
-    letter: '知',
     brand: const Color(0xFF0066FF),
     titleLimit: 50,
     covers: ['16x9'],
@@ -270,8 +258,7 @@ final List<PlatformDef> platforms = [
     group: 'cn',
     uploadUrl: 'https://studio.ixigua.com',
     urlNoteKey: 'urlNote.xigua',
-    letter: '西',
-    brand: const Color(0xFFFE2C55),
+    brand: const Color(0xFFFE0944),
     titleLimit: 30,
     covers: ['16x9'],
     steps: [
@@ -292,7 +279,6 @@ final List<PlatformDef> platforms = [
     group: 'intl',
     uploadUrl: 'https://studio.youtube.com',
     urlNoteKey: 'urlNote.youtube',
-    letter: 'Y',
     brand: const Color(0xFFFF0000),
     titleLimit: 100,
     covers: ['16x9'],
@@ -318,7 +304,6 @@ final List<PlatformDef> platforms = [
     id: 'tiktok',
     group: 'intl',
     uploadUrl: 'https://www.tiktok.com/tiktokstudio/upload',
-    letter: 'T',
     brand: const Color(0xFF010101),
     bodyLimit: 2200,
     covers: ['3x4'],
@@ -342,7 +327,6 @@ final List<PlatformDef> platforms = [
     id: 'x',
     group: 'intl',
     uploadUrl: 'https://x.com/compose/post',
-    letter: 'X',
     brand: const Color(0xFF000000),
     bodyLimit: 280,
     steps: [
@@ -360,7 +344,6 @@ final List<PlatformDef> platforms = [
     group: 'intl',
     uploadUrl: 'https://www.instagram.com',
     urlNoteKey: 'urlNote.instagram',
-    letter: 'I',
     brand: const Color(0xFFC13584),
     bodyLimit: 2200,
     covers: ['3x4'],
@@ -382,7 +365,6 @@ final List<PlatformDef> platforms = [
     group: 'intl',
     uploadUrl: 'https://business.facebook.com',
     urlNoteKey: 'urlNote.facebook',
-    letter: 'f',
     brand: const Color(0xFF1877F2),
     covers: ['3x4'],
     coverStrict: false,
@@ -427,15 +409,19 @@ FieldDef _ta(String k, String labelKey, [int lim = 0, String helpKey = '']) =>
           : (lim > 0 ? 'help.limitChars' : ''),
       helpParams: {'n': lim},
     );
-FieldDef _chips(String k, String labelKey, [int max = 0, String helpKey = '']) =>
-    FieldDef(
-      k,
-      labelKey,
-      'chips',
-      maxItems: max,
-      helpKey: helpKey,
-      helpParams: {'n': max},
-    );
+FieldDef _chips(
+  String k,
+  String labelKey, [
+  int max = 0,
+  String helpKey = '',
+]) => FieldDef(
+  k,
+  labelKey,
+  'chips',
+  maxItems: max,
+  helpKey: helpKey,
+  helpParams: {'n': max},
+);
 FieldDef _sel(
   String k,
   String labelKey,
@@ -551,7 +537,7 @@ final Map<String, List<FieldDef>> platformFields = {
     _sel('category', 'field.category', [
       ('', 'opt.keepBili'),
       for (final c in _biliCats) (c, 'cat.$c'),
-    ] , 'help.keepRecommended'),
+    ], 'help.keepRecommended'),
     _chips('tags', 'field.tags', 10, 'help.maxTagsEnter'),
     _ta('description', 'field.description', 2000),
     _cover(['4x3']),
@@ -789,10 +775,9 @@ class PlatformResult {
     (s) => s.status == 'fail' && criticalKinds.contains(s.step.kind),
   );
   // Status key; localize with S.t('status$statusKey').
-  String get statusKey =>
-      criticalFail || opened == false
-          ? 'Failed'
-          : (opened == true ? 'Opened' : 'Pending');
+  String get statusKey => criticalFail || opened == false
+      ? 'Failed'
+      : (opened == true ? 'Opened' : 'Pending');
   PlatformResult withOpened(bool value) =>
       PlatformResult(platform, steps, opened: value);
 }

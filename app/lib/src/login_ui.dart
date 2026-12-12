@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
 import 'glass.dart';
 import 'login_state.dart';
@@ -9,11 +8,14 @@ import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-Color loginColor(LoginStatus s) => switch (s) {
-  LoginStatus.confirmed => Mac.green,
-  LoginStatus.notLoggedIn => Mac.red,
-  _ => Mac.orange,
-};
+Color loginColor(LoginStatus s, {bool dark = false}) {
+  final mac = Mac(dark);
+  return switch (s) {
+    LoginStatus.confirmed => mac.greenC,
+    LoginStatus.notLoggedIn => mac.redC,
+    _ => mac.orangeC,
+  };
+}
 
 String loginLabel(AppStore store, String platformId) =>
     store.s.t(switch (store.loginStatus(platformId)) {
@@ -47,51 +49,65 @@ Future<bool> showLoginWarning(
       : store.s.t(allNotLoggedIn ? 'login.warnMany' : 'login.unknownMany', {
           'names': names,
         });
-  final choice = await showDialog<String>(
+  final choice = await showGlassDialog<String>(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (context) {
       final mac = context.mac;
       return GlassSheet(
         title: store.s.t('loginStatus'),
         width: 520,
+        // Enter = the prominent action (check sign-in).
+        onEnter: () => Navigator.of(context).pop('check'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
-                  CupertinoIcons.exclamationmark_circle_fill,
-                  size: 20,
-                  color: Mac.orange,
+                FadeSlideIn(
+                  offset: const Offset(0, 6),
+                  child: Icon(
+                    CupertinoIcons.exclamationmark_circle_fill,
+                    size: 20,
+                    color: mac.orangeC,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: Text(message, style: mac.body)),
               ],
             ),
             const SizedBox(height: 14),
-            for (final id in ids)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    PlatformAvatar(platformById[id]!, size: 26),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(store.s.platformName(id), style: mac.body),
-                    ),
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: loginColor(store.loginStatus(id)),
+            for (final (i, id) in ids.indexed)
+              FadeSlideIn(
+                key: ValueKey(id),
+                index: i,
+                offset: const Offset(0, 6),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      PlatformAvatar(platformById[id]!, size: 28),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(store.s.platformName(id), style: mac.body),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(loginLabel(store, id), style: mac.caption),
-                  ],
+                      AnimatedContainer(
+                        duration: context.motion(Motion.base),
+                        curve: Motion.curve,
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: loginColor(
+                            store.loginStatus(id),
+                            dark: mac.dark,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(loginLabel(store, id), style: mac.caption),
+                    ],
+                  ),
                 ),
               ),
             const SizedBox(height: 10),
@@ -160,20 +176,21 @@ Future<void> runLoginCheck(
     final p = platformById[id]!;
     await store.fs.openUrl(p.uploadUrl);
     if (!context.mounted) return;
-    final answer = await showDialog<bool?>(
+    final answer = await showGlassDialog<bool?>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.28),
       builder: (context) {
         final mac = context.mac;
         return GlassSheet(
           title: store.s.t('login.check'),
           width: 520,
+          // Enter = Yes, I am signed in (the prominent action).
+          onEnter: () => Navigator.of(context).pop(true),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  PlatformAvatar(p, size: 34),
+                  PlatformAvatar(p, size: 28),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(

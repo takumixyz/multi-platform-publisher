@@ -1,16 +1,31 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>多平台发布助手</title>
+<title>Multi-Platform Publisher</title>
 <script>
   /* Theme: follows the system by default; a manual choice is remembered (localStorage) */
   (function () {
-    var saved = null;
-    try { saved = localStorage.getItem("onefish-theme"); } catch (e) {}
+    /* Preference keys were renamed from the "onefish-" prefix; migrate
+       any legacy value once, then drop the old key. */
+    function pref(name) {
+      try {
+        var value = localStorage.getItem("multi-platform-publisher-" + name);
+        if (value === null) {
+          value = localStorage.getItem("onefish-" + name);
+          if (value !== null) {
+            localStorage.setItem("multi-platform-publisher-" + name, value);
+            localStorage.removeItem("onefish-" + name);
+          }
+        }
+        return value;
+      } catch (e) { return null; }
+    }
+    var saved = pref("theme");
     document.documentElement.dataset.theme =
       (saved === "light" || saved === "dark" || saved === "system") ? saved : "system";
+    document.documentElement.lang = pref("lang") === "zh" ? "zh-CN" : "en";
   })();
 </script>
 <link rel="stylesheet" href="/style.css">
@@ -24,12 +39,12 @@
       <svg viewBox="0 0 32 32" width="20" height="20"><path d="M4 16c3.6-5.4 8.4-8.4 13.2-8.4C20.4 7.6 23.2 8.8 23.2 8.8S21.3 12.9 21.3 16s1.9 7.2 1.9 7.2S20.4 24.4 17.2 24.4C12.4 24.4 7.6 21.4 4 16z" fill="currentColor"/><circle cx="11" cy="14.2" r="1.7" fill="var(--accent)"/><path d="M23.2 8.8 28 5.6v20.8l-4.8-3.2z" fill="currentColor" opacity=".65"/></svg>
     </span>
     <div class="brand-text">
-      <div class="brand-name">多平台发布助手</div>
+      <div class="brand-name" data-i18n="appName">Multi-Platform Publisher</div>
           </div>
   </div>
   <div class="topbar-right">
-    <span class="pill pill-muted" id="pw-pill">Playwright 检测中…</span>
-    <button class="icon-btn" id="btn-settings" title="设置" aria-label="打开设置">
+    <span class="pill pill-muted" id="pw-pill" data-i18n="pwChecking">Checking Playwright…</span>
+    <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Open settings" data-i18n-title="settings" data-i18n-aria="openSettings">
       <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01A1.7 1.7 0 0 0 10 2.99V3a2 2 1 1 1 4 0v.09c0 .68.4 1.3 1 1.55.61.26 1.32.13 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01c.26.6.87 1 1.55 1H21a2 2 0 1 1 0 4h-.09c-.68 0-1.3.4-1.51 1z"/></svg>
     </button>
   </div>
@@ -42,46 +57,46 @@
   <aside class="sidebar">
     <section class="side-block">
       <div class="side-head">
-        <h2>根目录</h2>
+        <h2 data-i18n="root">Root</h2>
         <div class="btns">
-          <button class="btn ghost small" id="btn-refresh" title="重新扫描根目录">刷新</button>
-          <button class="btn ghost small" id="btn-choose">选择…</button>
+          <button class="btn ghost small" id="btn-refresh" title="Rescan root folder" data-i18n="refresh" data-i18n-title="rescanRoot">Refresh</button>
+          <button class="btn ghost small" id="btn-choose" data-i18n="choose">Choose…</button>
         </div>
       </div>
-      <div class="root-name" id="root-name">（未设置）</div>
-      <div class="root-path" id="root-path">未设置</div>
+      <div class="root-name" id="root-name">(Not set)</div>
+      <div class="root-path" id="root-path">Not set</div>
       <div id="root-editor" class="root-editor hidden">
         <input id="root-input" type="text" spellcheck="false"
-               placeholder="C:\Users\你\成品  或  /Users/你/成品">
-        <p class="hint">Windows 例：<code>C:\Users\you\Videos\成品</code><br>
-                      macOS 例：<code>/Users/you/Movies/成品</code></p>
+               placeholder="C:\Users\you\videos  or  /Users/you/videos">
+        <p class="hint"><span data-i18n="winExample">Windows example:</span> <code>C:\Users\you\Videos</code><br>
+                      <span data-i18n="macExample">macOS example:</span> <code>/Users/you/Movies/videos</code></p>
         <div class="btns">
-          <button class="btn primary small" id="btn-root-save">确定</button>
-          <button class="linklike" id="btn-sample">载入示例</button>
+          <button class="btn primary small" id="btn-root-save" data-i18n="ok">OK</button>
+          <button class="linklike" id="btn-sample" data-i18n="loadExample">Load example</button>
         </div>
       </div>
     </section>
 
     <section class="side-block episodes-block">
       <div class="side-head">
-        <h2>各期</h2>
+        <h2 data-i18n="episodes">Episodes</h2>
         
       </div>
       <div id="episode-list" class="episode-list">
-        <p class="hint">暂无内容</p>
+        <p class="hint" data-i18n="nothingYet">Nothing yet</p>
       </div>
     </section>
 
     <section class="side-block history-block hidden" id="history-block">
       <div class="side-head">
-        <h2>历史记录</h2>
-        <button class="btn ghost small" id="btn-history">刷新</button>
+        <h2 data-i18n="history">History</h2>
+        <button class="btn ghost small" id="btn-history" data-i18n="refresh">Refresh</button>
       </div>
-      <div id="history-list" class="history-list"><p class="hint">暂无记录</p></div>
+      <div id="history-list" class="history-list"><p class="hint" data-i18n="noRecords">No records yet</p></div>
     </section>
 
     <footer class="side-foot">
-      <button class="linklike" id="btn-history-toggle">历史记录</button>
+      <button class="linklike" id="btn-history-toggle" data-i18n="history">History</button>
     </footer>
   </aside>
 
@@ -90,59 +105,59 @@
     <div class="mid-scroll">
       <div class="mid-head">
         <div class="min0">
-                    <h1 class="cur-name" id="cur-name">未选择</h1>
+                    <h1 class="cur-name" id="cur-name">Not selected</h1>
           <div class="cur-path" id="cur-path"></div>
         </div>
-        <button class="btn outline small" id="btn-validate">文件检查</button>
+        <button class="btn outline small" id="btn-validate" data-i18n="fileCheck">File check</button>
       </div>
       <div id="assets-strip" class="assets-strip"></div>
 
       <div class="section-head">
-        <h2>平台</h2>
+        <h2 data-i18n="platforms">Platforms</h2>
         <span class="selected-count" id="selected-count"></span>
         <span class="spacer"></span>
-        <button class="linklike" id="btn-select-all">全选</button>
+        <button class="linklike" id="btn-select-all" data-i18n="selectAll">All</button>
         <span class="sep">·</span>
-        <button class="linklike" id="btn-select-none">清空</button>
+        <button class="linklike" id="btn-select-none" data-i18n="clear">Clear</button>
       </div>
             <div id="platform-groups"></div>
     </div>
 
     <div class="mid-footer">
       <div class="options-row">
-        <div class="segmented" id="seg-parallel" role="group" aria-label="填写方式">
-          <button type="button" data-value="parallel" class="active">并行</button>
-          <button type="button" data-value="serial">串行</button>
+        <div class="segmented" id="seg-parallel" role="group" aria-label="Fill mode" data-i18n-aria="fillMode">
+          <button type="button" data-value="parallel" class="active" data-i18n="parallel">Parallel</button>
+          <button type="button" data-value="serial" data-i18n="serial">Serial</button>
         </div>
-        <label class="switch-wrap" title="日志">
-          <span class="option-label">日志</span>
+        <label class="switch-wrap" title="Log" data-i18n-title="log">
+          <span class="option-label" data-i18n="log">Log</span>
           <span class="switch"><input type="checkbox" id="opt-debug" checked><span class="track"></span></span>
         </label>
       </div>
-      <div class="schedule-note" id="schedule-note">未设定时</div>
+      <div class="schedule-note" id="schedule-note">Not scheduled</div>
       <p class="hint" id="playwright-note"></p>
       <div class="actions">
-        <button class="btn primary big" id="btn-fill">填写</button>
-        <button class="btn outline" id="btn-login">登录状态</button>
-        <button class="btn outline" id="btn-links">发布链接</button>
+        <button class="btn primary big" id="btn-fill" data-i18n="fill">Fill</button>
+        <button class="btn outline" id="btn-login" data-i18n="loginStatus">Sign-in</button>
+        <button class="btn outline" id="btn-links" data-i18n="publishLinks">Published links</button>
       </div>
     </div>
   </section>
 
   <!-- ===== right column: selected platform detail form (always present) ===== -->
-  <section class="rightcol" id="detail-panel" aria-label="平台详情">
+  <section class="rightcol" id="detail-panel" aria-label="Platform detail" data-i18n-aria="platformDetail">
     <div id="detail-content">
       <div class="detail-empty">
-        <p>未选择平台</p>
+        <p data-i18n="noPlatformSelected">No platform selected</p>
       </div>
     </div>
   </section>
 
   <!-- ===== overlay panels: fill progress / published links / file check / log ===== -->
-  <section class="sheet hidden" id="sheet" aria-label="结果面板">
+  <section class="sheet hidden" id="sheet" aria-label="Results" data-i18n-aria="results">
     <div class="sheet-head">
-      <button class="btn outline small" id="btn-sheet-back">← 返回</button>
-      <h2 class="sheet-title" id="sheet-title">填写</h2>
+      <button class="btn outline small" id="btn-sheet-back" data-i18n="back">← Back</button>
+      <h2 class="sheet-title" id="sheet-title">Fill</h2>
       <span class="spacer"></span>
       <span class="pill pill-muted hidden" id="progress-state"></span>
     </div>
@@ -155,10 +170,10 @@
       <section class="card hidden" id="links-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">发布链接</h2>
-            <p class="hint">保存到 <code>links.json</code></p>
+            <h2 class="card-title" data-i18n="publishLinks">Published links</h2>
+            <p class="hint"><span data-i18n="savedTo">Saved to</span> <code>links.json</code></p>
           </div>
-          <button class="btn primary" id="btn-links-save">保存</button>
+          <button class="btn primary" id="btn-links-save" data-i18n="save">Save</button>
         </div>
         <div id="links-form" class="links-grid"></div>
         <div id="links-saved" class="links-saved"></div>
@@ -167,8 +182,8 @@
       <section class="card hidden" id="validate-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">文件检查</h2>
-            <p class="hint">文件、封面、标题与定时</p>
+            <h2 class="card-title" data-i18n="fileCheck">File check</h2>
+            <p class="hint" data-i18n="fileCheckHint">Files, covers, title and schedule</p>
           </div>
         </div>
         <div id="validate-result"></div>
@@ -177,12 +192,12 @@
       <section class="card hidden" id="log-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">日志</h2>
+            <h2 class="card-title" data-i18n="log">Log</h2>
             <p class="hint" id="log-summary"></p>
           </div>
           <div class="btns">
-            <button class="btn ghost small" id="btn-toggle-log">展开</button>
-            <button class="btn outline small" id="btn-copy-log">复制日志</button>
+            <button class="btn ghost small" id="btn-toggle-log" data-i18n="expand">Expand</button>
+            <button class="btn outline small" id="btn-copy-log" data-i18n="copyLog">Copy log</button>
           </div>
         </div>
         <pre id="log-body" class="log-body hidden"></pre>
@@ -193,61 +208,73 @@
 
 <!-- settings -->
 <div id="settings-backdrop" class="drawer-backdrop hidden"></div>
-<div id="settings-modal" class="settings-modal hidden" role="dialog" aria-label="设置">
+<div id="settings-modal" class="settings-modal hidden" role="dialog" aria-label="Settings" data-i18n-aria="settings">
   <div class="settings-head">
-    <h2>设置</h2>
-    <button class="drawer-close" id="settings-close" aria-label="关闭设置">×</button>
+    <h2 data-i18n="settings">Settings</h2>
+    <button class="drawer-close" id="settings-close" aria-label="Close settings" data-i18n-aria="closeSettings">×</button>
   </div>
   <div class="settings-body">
     <section class="settings-section">
-      <h3>外观</h3>
+      <h3 data-i18n="language">Language</h3>
+      <div class="settings-group">
+        <div class="settings-row">
+          <span class="settings-label" data-i18n="language">Language</span>
+          <div class="segmented" id="set-language" role="group" aria-label="Language">
+            <button type="button" data-value="en">English</button>
+            <button type="button" data-value="zh">简体中文</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h3 data-i18n="appearance">Appearance</h3>
             <div class="theme-cards" id="theme-cards">
         <button type="button" class="theme-card" data-theme-value="system">
           <span class="theme-preview preview-system"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
-          <span class="theme-card-name">跟随系统</span>
-          <span class="theme-card-note">系统</span>
+          <span class="theme-card-name" data-i18n="followSystem">System</span>
+          <span class="theme-card-note" data-i18n="followSystem">System</span>
         </button>
         <button type="button" class="theme-card" data-theme-value="light">
           <span class="theme-preview preview-light"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
-          <span class="theme-card-name">浅色</span>
-          <span class="theme-card-note">浅色</span>
+          <span class="theme-card-name" data-i18n="light">Light</span>
+          <span class="theme-card-note" data-i18n="light">Light</span>
         </button>
         <button type="button" class="theme-card" data-theme-value="dark">
           <span class="theme-preview preview-dark"><span class="pv-side"></span><span class="pv-bar"></span><span class="pv-line"></span><span class="pv-line short"></span></span>
-          <span class="theme-card-name">深色</span>
-          <span class="theme-card-note">深色</span>
+          <span class="theme-card-name" data-i18n="dark">Dark</span>
+          <span class="theme-card-note" data-i18n="dark">Dark</span>
         </button>
       </div>
       <div class="settings-group" style="margin-top:12px">
         <div class="settings-row">
           <div>
-            <div class="settings-label">玻璃透明度</div>
-            <div class="settings-sub"><span id="glass-value">标准</span></div>
+            <div class="settings-label" data-i18n="glassTransparency">Glass transparency</div>
+            <div class="settings-sub"><span id="glass-value">Standard</span></div>
           </div>
           <input type="range" class="glass-slider" id="set-glass" min="45" max="130" step="1" value="100"
-                 aria-label="玻璃透明度">
+                 aria-label="Glass transparency" data-i18n-aria="glassTransparency">
         </div>
       </div>
     </section>
     <section class="settings-section">
-      <h3>填写</h3>
+      <h3 data-i18n="fillSection">Filling</h3>
             <div class="settings-group">
       <div class="settings-row">
-        <span class="settings-label">填写方式</span>
+        <span class="settings-label" data-i18n="fillMode">Fill mode</span>
         <div class="segmented" id="set-parallel">
-          <button type="button" data-value="parallel">并行</button>
-          <button type="button" data-value="serial">串行</button>
+          <button type="button" data-value="parallel" data-i18n="parallel">Parallel</button>
+          <button type="button" data-value="serial" data-i18n="serial">Serial</button>
         </div>
       </div>
       <div class="settings-row">
-        <span class="settings-label">日志</span>
+        <span class="settings-label" data-i18n="log">Log</span>
         <span class="switch"><input type="checkbox" id="set-debug"><span class="track"></span></span>
       </div>
       </div>
     </section>
     <section class="settings-section">
-      <h3>关于</h3>
-      <p class="settings-note">多平台发布助手<br>填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与 Cookie。</p>
+      <h3 data-i18n="about">About</h3>
+      <p class="settings-note" data-i18n-html="aboutText">Multi-Platform Publisher<br>Fills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.</p>
     </section>
   </div>
 </div>
