@@ -142,7 +142,7 @@ begin
 
   Form := CreateCustomForm;
   try
-    Form.Caption := ExpandConstant('{cm:KeepUserDataCaption}');
+    Form.Caption := CustomMessage('KeepUserDataCaption');
     Form.ClientWidth := ScaleX(420);
     Form.ClientHeight := ScaleY(196);
     Form.Position := poScreenCenter;
@@ -155,14 +155,14 @@ begin
     LabelText.AutoSize := False;
     LabelText.Height := ScaleY(100);
     LabelText.WordWrap := True;
-    LabelText.Caption := ExpandConstant('{cm:KeepUserDataText}');
+    LabelText.Caption := CustomMessage('KeepUserDataText');
 
     CheckBox := TNewCheckBox.Create(Form);
     CheckBox.Parent := Form;
     CheckBox.Left := ScaleX(16);
     CheckBox.Top := ScaleY(128);
     CheckBox.Width := Form.ClientWidth - ScaleX(32);
-    CheckBox.Caption := ExpandConstant('{cm:KeepUserDataCheck}');
+    CheckBox.Caption := CustomMessage('KeepUserDataCheck');
     CheckBox.Checked := True;
 
     OKButton := TNewButton.Create(Form);

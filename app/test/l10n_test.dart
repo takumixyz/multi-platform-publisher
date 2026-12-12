@@ -8,8 +8,24 @@ void main() {
     test('default locale is English', () {
       final store = AppStore();
       expect(store.localeCode, 'en');
-      expect(store.s.t('appName'), 'Multi-Platform Publisher');
+      expect(store.s.t('appName'), 'Fama');
       expect(store.s.t('fill'), 'Fill');
+    });
+
+    test('per-language mythology app names', () {
+      expect(const S('en').t('appName'), 'Fama');
+      expect(const S('zh').t('appName'), '朱雀');
+      expect(const S('zh-Hant').t('appName'), '朱雀');
+      expect(const S('ja').t('appName'), '八咫烏');
+      expect(const S('ko').t('appName'), '삼족오');
+      expect(const S('es').t('appName'), 'Iris');
+      for (final (code, _) in S.locales) {
+        expect(
+          S(code).t('aboutText'),
+          startsWith(S(code).t('appName')),
+          reason: code,
+        );
+      }
     });
 
     test('unknown locale falls back to English', () {

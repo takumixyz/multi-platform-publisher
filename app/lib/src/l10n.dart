@@ -61,7 +61,7 @@ class S {
 }
 
 const _en = <String, String>{
-  'appName': 'Multi-Platform Publisher',
+  'appName': 'Fama',
   'platform.douyin': 'Douyin',
   'platform.xiaohongshu': 'Xiaohongshu',
   'platform.shipinhao': 'WeChat Channels',
@@ -181,7 +181,7 @@ const _en = <String, String>{
   'glassStandard': 'Standard',
   'fillMode': 'Fill mode',
   'about': 'About',
-  'aboutText': 'Multi-Platform Publisher\nFills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.',
+  'aboutText': 'Fama\nFills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.',
   'fillTitle': 'Fill · {title}',
   'progressHint': 'Open the upload page and paste the copy.',
   'copyLog': 'Copy log',
@@ -565,7 +565,7 @@ const _en = <String, String>{
 };
 
 const _zh = <String, String>{
-  'appName': '多平台发布助手',
+  'appName': '朱雀',
   'platform.douyin': '抖音',
   'platform.xiaohongshu': '小红书',
   'platform.shipinhao': '视频号',
@@ -685,7 +685,7 @@ const _zh = <String, String>{
   'glassStandard': '标准',
   'fillMode': '填写方式',
   'about': '关于',
-  'aboutText': '多平台发布助手\n填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与登录凭据。',
+  'aboutText': '朱雀\n填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与登录凭据。',
   'fillTitle': '填写 · {title}',
   'progressHint': '打开上传页，粘贴文案。',
   'copyLog': '复制日志',
@@ -1058,7 +1058,7 @@ const _zh = <String, String>{
 };
 
 const _zhHant = <String, String>{
-  'appName': '多平台發布助手',
+  'appName': '朱雀',
   'platform.douyin': '抖音',
   'platform.xiaohongshu': '小紅書',
   'platform.shipinhao': '視頻號',
@@ -1178,7 +1178,7 @@ const _zhHant = <String, String>{
   'glassStandard': '標準',
   'fillMode': '填寫方式',
   'about': '關於',
-  'aboutText': '多平台發布助手\n填寫各平台上傳表單，不點擊發布。登入在瀏覽器中完成，工具不儲存密碼與登入憑證。',
+  'aboutText': '朱雀\n填寫各平台上傳表單，不點擊發布。登入在瀏覽器中完成，工具不儲存密碼與登入憑證。',
   'fillTitle': '填寫 · {title}',
   'progressHint': '開啟上傳頁，貼上文案。',
   'copyLog': '複製日誌',
@@ -1551,7 +1551,7 @@ const _zhHant = <String, String>{
 };
 
 const _ja = <String, String>{
-  'appName': 'マルチプラットフォーム投稿',
+  'appName': '八咫烏',
   'platform.douyin': '抖音',
   'platform.xiaohongshu': '小紅書',
   'platform.shipinhao': 'WeChatチャンネル',
@@ -1671,7 +1671,7 @@ const _ja = <String, String>{
   'glassStandard': '標準',
   'fillMode': '入力方法',
   'about': '情報',
-  'aboutText': 'マルチプラットフォーム投稿\n各プラットフォームの投稿フォームに入力します。投稿ボタンは押しません。ログインはブラウザで行い、パスワードやCookieは保存しません。',
+  'aboutText': '八咫烏\n各プラットフォームの投稿フォームに入力します。投稿ボタンは押しません。ログインはブラウザで行い、パスワードやCookieは保存しません。',
   'fillTitle': '入力 · {title}',
   'progressHint': 'アップロードページを開いてテキストを貼り付けてください。',
   'copyLog': 'ログをコピー',
@@ -2044,7 +2044,7 @@ const _ja = <String, String>{
 };
 
 const _ko = <String, String>{
-  'appName': '멀티 플랫폼 퍼블리셔',
+  'appName': '삼족오',
   'platform.douyin': '더우인',
   'platform.xiaohongshu': '샤오홍슈',
   'platform.shipinhao': '위챗 채널',
@@ -2164,7 +2164,7 @@ const _ko = <String, String>{
   'glassStandard': '표준',
   'fillMode': '채우기 방식',
   'about': '정보',
-  'aboutText': '멀티 플랫폼 퍼블리셔\n각 플랫폼의 업로드 양식을 채우며, 게시 버튼은 누르지 않습니다. 로그인은 브라우저에서 이루어지고 비밀번호와 쿠키는 저장하지 않습니다.',
+  'aboutText': '삼족오\n각 플랫폼의 업로드 양식을 채우며, 게시 버튼은 누르지 않습니다. 로그인은 브라우저에서 이루어지고 비밀번호와 쿠키는 저장하지 않습니다.',
   'fillTitle': '채우기 · {title}',
   'progressHint': '업로드 페이지를 열고 텍스트를 붙여넣으세요.',
   'copyLog': '로그 복사',
@@ -2537,7 +2537,7 @@ const _ko = <String, String>{
 };
 
 const _es = <String, String>{
-  'appName': 'Publicador multiplataforma',
+  'appName': 'Iris',
   'platform.douyin': 'Douyin',
   'platform.xiaohongshu': 'Xiaohongshu',
   'platform.shipinhao': 'Canales de WeChat',
@@ -2656,7 +2656,7 @@ const _es = <String, String>{
   'glassStandard': 'Estándar',
   'fillMode': 'Modo de relleno',
   'about': 'Acerca de',
-  'aboutText': 'Publicador multiplataforma\nRellena los formularios de subida de cada plataforma; nunca pulsa Publicar. El inicio de sesión se hace en el navegador. No se guardan contraseñas ni cookies.',
+  'aboutText': 'Iris\nRellena los formularios de subida de cada plataforma; nunca pulsa Publicar. El inicio de sesión se hace en el navegador. No se guardan contraseñas ni cookies.',
   'fillTitle': 'Rellenar · {title}',
   'progressHint': 'Abre la página de subida y pega el texto.',
   'copyLog': 'Copiar registro',

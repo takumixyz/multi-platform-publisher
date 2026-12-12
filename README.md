@@ -1,8 +1,8 @@
-# Multi-Platform Publisher
+# Fama — Multi-Platform Publisher
 
 Fills the upload forms of 13 platforms from a local folder of video, covers, and copy. It never clicks Publish; you confirm on each platform page.
 
-![Multi-Platform Publisher](docs/images/main.png)
+![Fama](docs/images/main.png)
 
 The interface language defaults to English and can be changed in Settings: English / 简体中文 / 繁體中文 / 日本語 / 한국어 / Español. [中文说明](README.zh-CN.md)
 

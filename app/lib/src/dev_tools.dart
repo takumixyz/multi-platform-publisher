@@ -65,7 +65,7 @@ String buildDiagnosticsReport(
   DateTime? now,
 }) {
   final b = StringBuffer()
-    ..writeln('Multi-Platform Publisher diagnostics')
+    ..writeln('Fama diagnostics')
     ..writeln('generated: ${(now ?? DateTime.now()).toIso8601String()}')
     ..writeln('excluded: credentials and session data')
     ..writeln()

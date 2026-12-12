@@ -15,7 +15,7 @@ const state = {
 /* ------------------------------------------------------------ i18n (en default, zh toggle, persisted) */
 const I18N = {
   en: {
-    appName: "Multi-Platform Publisher", pwChecking: "Checking Playwright…",
+    appName: "Fama", pwChecking: "Checking Playwright…",
     settings: "Settings", openSettings: "Open settings", closeSettings: "Close settings",
     root: "Root", refresh: "Refresh", rescanRoot: "Rescan root folder",
     workspaceTitle: "Workspace folder", workspaceCurrent: "Current folder",
@@ -45,7 +45,7 @@ const I18N = {
     glassStandard: "Standard", glassClearer: "More transparent",
     glassOpaque: "More opaque", fillSection: "Filling", about: "About",
     language: "Language",
-    aboutText: "Multi-Platform Publisher<br>Fills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.",
+    aboutText: "Fama<br>Fills upload forms on each platform; never clicks Publish. Sign-in happens in the browser. No passwords or cookies are stored.",
     pwAvailable: "Playwright available", pwMissing: "Playwright not installed",
     pwNote: "Filling opens the browser.",
     noEpisodes: "No episodes found.", episodesHint: "Choose a root folder to list episodes.",
@@ -85,7 +85,7 @@ const I18N = {
     statusRunning: "Filling", statusPending: "Ready to publish", statusFailed: "Failed",
   },
   zh: {
-    appName: "多平台发布助手", pwChecking: "Playwright 检测中…",
+    appName: "朱雀", pwChecking: "Playwright 检测中…",
     settings: "设置", openSettings: "打开设置", closeSettings: "关闭设置",
     root: "根目录", refresh: "刷新", rescanRoot: "重新扫描根目录",
     workspaceTitle: "工作资料夹", workspaceCurrent: "当前资料夹",
@@ -115,7 +115,7 @@ const I18N = {
     glassStandard: "标准", glassClearer: "更透明",
     glassOpaque: "更不透明", fillSection: "填写", about: "关于",
     language: "语言",
-    aboutText: "多平台发布助手<br>填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与登录凭据。",
+    aboutText: "朱雀<br>填写各平台上传表单，不点击发布。登录在浏览器中完成，工具不保存密码与登录凭据。",
     pwAvailable: "Playwright 可用", pwMissing: "Playwright 未安装",
     pwNote: "填写时打开浏览器。",
     noEpisodes: "没有找到期。", episodesHint: "选择根目录后显示各期。",

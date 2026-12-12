@@ -2,6 +2,9 @@
 
 ## 1.2.0 — 2026-12-12
 
+- Per-language app names from mythology: Fama (English), 朱雀
+  (简体中文/繁體中文）, 八咫烏 (日本語), 삼족오 (한국어), Iris
+  (Español). Repository, package and bundle identifiers unchanged.
 - Uninstall flows on every path: Settings → Uninstall / Remove data
   in-app, Windows uninstaller, macOS uninstall script and Homebrew
   zap. "Keep user data" is checked by default everywhere; episode
