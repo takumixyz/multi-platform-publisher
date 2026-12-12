@@ -17,6 +17,7 @@
 
 - Windows：`Multi-Platform-Publisher-<版本>-windows-setup.exe`（安装包）或 `-windows-portable.zip`（解压即用）。安装包未签名，SmartScreen 首次可能警告，选「更多信息」→「仍要运行」。
 - macOS：`Multi-Platform-Publisher-<版本>-macos.dmg`，打开后把应用拖到「应用程序」（另有 `.zip`）。应用为 ad-hoc 签名、未公证；首次打开请右键应用 →「打开」。
+- macOS（Homebrew）：`brew install --cask takumixyz/tap/multi-platform-publisher`——cask 安装后会去掉 quarantine 标记，不会出现首次打开警告。
 
 首次启动有配置引导：语言、根目录、默认平台、登录检查。选择未确认登录的平台时会提醒并提供检查入口；登录状态保存在本地，7 天后重新检查。
 
