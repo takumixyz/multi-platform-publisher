@@ -1,12 +1,13 @@
-"""生成两期数据。
+"""Generate two sample episodes.
 
-第 1 期（publish.json）：视频（faststart）+ 三种比例封面，字段齐全，
-未设定时、未写 B站类型。
-第 2 期（发布素材.md）：缺 3:4 封面、未写分区、视频非 faststart、
-设了定时。
+Episode 1 (publish.json): faststart video + covers in all three ratios,
+complete fields, no schedule, no Bilibili type.
+Episode 2 (legacy 发布素材.md): missing the 3:4 cover, no category,
+non-faststart video, schedule set.
 
-视频用 ffmpeg 生成（没有 ffmpeg 时写最小 mp4 box 结构占位，faststart
-检查仍可工作，但不可播放）；封面用 Pillow 生成（没有时写 1x1 JPEG）。
+Videos are made with ffmpeg (without it, a minimal mp4 box structure is
+written as a placeholder: the faststart check still works, but it does not
+play); covers are made with Pillow (without it, a 1x1 JPEG).
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-# 1x1 白色 JPEG（Pillow 缺失时的兜底）
+# 1x1 white JPEG (fallback when Pillow is missing)
 _TINY_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////"
     "2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAAQABADAREAAhEBAxEB"
@@ -39,7 +40,8 @@ def _make_cover(path: Path, size, color, text):
 
 
 def _minimal_mp4(path: Path, faststart: bool):
-    """无 ffmpeg 时的占位：只有 ftyp/mdat/moov box 头，够 faststart 检查用。"""
+    """Placeholder without ffmpeg: ftyp/mdat/moov box headers only,
+    enough for the faststart check."""
     def box(kind: bytes, payload: bytes) -> bytes:
         return struct.pack(">I4s", 8 + len(payload), kind) + payload
     ftyp = box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2")
@@ -69,12 +71,13 @@ def _make_video(path: Path, faststart: bool, label: str):
 
 
 def make_sample(root) -> dict:
-    """在 root 下生成成品根目录，返回 {root, episodes, notes}。"""
+    """Generate the sample episodes root under root;
+    return {root, episodes, notes}."""
     root = Path(root).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     notes = []
 
-    # ---- 第 1 期（publish.json） ----
+    # ---- episode 1 (publish.json) ----
     ep1 = root / "第01期-洱海骑行"
     ep1.mkdir(exist_ok=True)
     notes.append("第01期视频：" + _make_video(ep1 / "正片.mp4", faststart=True, label="ep1"))
@@ -98,13 +101,13 @@ def make_sample(root) -> dict:
         },
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # ---- 第 2 期（发布素材.md，缺 3:4 封面） ----
+    # ---- episode 2 (legacy 发布素材.md, missing the 3:4 cover) ----
     ep2 = root / "第02期-手工面馆"
     ep2.mkdir(exist_ok=True)
     notes.append("第02期视频：" + _make_video(ep2 / "正片.mp4", faststart=False, label="ep2"))
     _make_cover(ep2 / "封面-4x3.jpg", (800, 600), (200, 90, 40), "4:3")
     _make_cover(ep2 / "封面-16x9.jpg", (1280, 720), (60, 60, 60), "16:9")
-    # 不放 封面-3x4.jpg
+    # deliberately no cover-3x4.jpg (legacy name)
     schedule = (datetime.now().astimezone() + timedelta(days=2)).replace(
         hour=20, minute=0, second=0, microsecond=0)
     (ep2 / "发布素材.md").write_text(

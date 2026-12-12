@@ -2,7 +2,7 @@
 
 桌面版，Windows / macOS。扫描本地成品文件夹，编辑各平台文案，检查封面与字数，打开上传页并复制文案。不点击发布。
 
-数据格式与 Python 版相同：`publish.json` / `发布素材.md`、平台覆盖写回 `platforms.<id>`、发布链接存 `links.json`。格式说明见仓库根目录 README。
+数据格式与 Python 版相同：`publish.json` / `metadata.md`（旧名 `发布素材.md` 仍可读）、平台覆盖写回 `platforms.<id>`、发布链接存 `links.json`。格式说明见仓库根目录 README。
 
 ## 运行
 

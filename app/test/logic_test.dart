@@ -61,7 +61,7 @@ void main() {
       final r = derivePlatformResult('xiaohongshu', ep, ep.meta);
       final cover = r.steps.firstWhere((s) => s.step.kind == 'cover');
       expect(cover.status, 'fail');
-      expect(cover.note, contains('封面-3x4.jpg'));
+      expect(cover.note, contains('cover-3x4.jpg'));
       final douyin = derivePlatformResult('douyin', ep, ep.meta);
       final dcover = douyin.steps.firstWhere((s) => s.step.kind == 'cover');
       expect(dcover.status, 'done'); // partial: has 4x3
@@ -88,7 +88,17 @@ void main() {
       expect(readiness['douyin']!.ready, true);
     });
 
+    test('parsePublishMd source name', () {
+      // metadata.md is primary; the legacy filename is still accepted.
+      expect(parsePublishMd('# t\n')['_meta_source'], 'metadata.md');
+      expect(
+        parsePublishMd('# t\n', '发布素材.md')['_meta_source'],
+        '发布素材.md',
+      );
+    });
+
     test('classifyCover', () {
+      expect(classifyCover('cover-4x3.jpg'), '4x3');
       expect(classifyCover('封面-4x3.jpg'), '4x3');
       expect(classifyCover('cover_16x9.png'), '16x9');
       expect(classifyCover('封面.jpg'), 'any');

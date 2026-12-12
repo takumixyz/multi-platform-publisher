@@ -1,8 +1,10 @@
-"""运行引擎：运行注册表、历史记录、发布链接、本地配置。
+"""Run engine: run registry, history, published links, local config.
 
-历史存在成品根目录的 .onefish/history.json（跟着成品走，扫描时自动忽略
-点开头目录）；发布链接存在每期文件夹的 links.json；工具配置（根目录、
-浏览器 profile 路径）存在 ~/.onefish/config.json（可用 ONEFISH_HOME 覆盖）。
+History lives in .onefish/history.json under the episodes root (it travels
+with the episodes; dot-directories are skipped when scanning); published
+links live in each episode folder's links.json; tool config (root folder,
+browser profile path) lives in ~/.onefish/config.json (override with
+ONEFISH_HOME).
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from pathlib import Path
 from .metadata import load_meta
 from .platforms import PLATFORMS
 
-# ---------------------------------------------------------------- 配置
+# ---------------------------------------------------------------- config
 
 def app_home() -> Path:
     return Path(os.environ.get("ONEFISH_HOME") or Path.home() / ".onefish")
@@ -40,13 +42,14 @@ def save_config(cfg: dict) -> None:
 
 
 def profile_dir() -> Path:
-    """Playwright 持久浏览器 profile：登录态只存在这里，工具不存密码/Cookie。"""
+    """Playwright persistent browser profile: login state lives only here;
+    the tool stores no passwords or cookies."""
     d = app_home() / "browser-profile"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-# ---------------------------------------------------------------- 历史
+# ---------------------------------------------------------------- history
 
 def _history_file(root) -> Path:
     return Path(root) / ".onefish" / "history.json"
@@ -71,7 +74,7 @@ def append_history(root, record: dict) -> None:
     f.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-# ---------------------------------------------------------------- 发布链接
+# ---------------------------------------------------------------- published links
 
 def load_links(episode_path) -> dict:
     f = Path(episode_path) / "links.json"
@@ -85,7 +88,8 @@ def load_links(episode_path) -> dict:
 
 
 def save_links(episode_path, links: dict) -> dict:
-    """把 {platform_id: url} 合并进该期 links.json，返回合并后的全部链接。"""
+    """Merge {platform_id: url} into the episode's links.json;
+    return all links after the merge."""
     current = load_links(episode_path)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     for pid, url in (links or {}).items():
@@ -97,10 +101,10 @@ def save_links(episode_path, links: dict) -> dict:
     return current
 
 
-# ---------------------------------------------------------------- 运行注册表
+# ---------------------------------------------------------------- run registry
 
 class RunRegistry:
-    """内存中的运行状态，UI 轮询；完成后落历史。"""
+    """In-memory run state, polled by the UI; written to history on completion."""
 
     def __init__(self):
         self._runs = {}
@@ -137,7 +141,7 @@ def new_run(kind: str, mode: str, episode: dict, platform_ids, parallel=True,
     return {
         "id": uuid.uuid4().hex[:12],
         "kind": kind,               # fill / login
-        "mode": mode,               # 填写（旧历史记录可能为 dry）
+        "mode": mode,               # fill (old history records may say dry)
         "episode_id": episode.get("id") if episode else None,
         "episode_name": episode.get("name") if episode else "",
         "episode_path": episode.get("path") if episode else "",

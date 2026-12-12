@@ -1,21 +1,21 @@
-"""本地 Web UI 服务：stdlib http.server，只绑 127.0.0.1。
+"""Local Web UI server: stdlib http.server, bound to 127.0.0.1 only.
 
 API:
-  GET  /api/state                     根目录/各期/平台清单/Playwright 状态
-  POST /api/root        {path}        设置成品根目录
-  POST /api/make-sample {path?}       生成数据并设为根目录
+  GET  /api/state                     root / episodes / platforms / Playwright state
+  POST /api/root        {path}        set the episodes root folder
+  POST /api/make-sample {path?}       generate sample data and set it as root
   POST /api/validate    {episode_id, platforms}
   POST /api/fill        {episode_id, platforms, parallel, debug} -> {run_id}
-  GET  /api/run?id=                   运行状态（轮询）
+  GET  /api/run?id=                   run state (polled)
   POST /api/retry       {run_id, platform}
   POST /api/check-login {platforms}   -> {run_id}
-  POST /api/view        {platform}    查看（切到该平台标签页）
+  POST /api/view        {platform}    view (bring that platform tab to front)
   GET  /api/links?episode_id=
   POST /api/links       {episode_id, links:{platform:url}}
   GET  /api/history
-  GET  /api/episode?episode_id=        单期详情：素材/各平台已解析文案/就绪度
-  GET  /api/cover?episode_id=&ratio=   这一期的封面图（只认比例槽位，防穿越）
-  POST /api/platform-config {episode_id, platform, values}  保存平台字段覆盖
+  GET  /api/episode?episode_id=        episode detail: assets / resolved copy / readiness
+  GET  /api/cover?episode_id=&ratio=   cover image (ratio slots only, no traversal)
+  POST /api/platform-config {episode_id, platform, values}  save platform overrides
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _fmt_size(n) -> str:
 
 
 def probe_duration(path):
-    """用 ffprobe 探视频时长（秒）；没有 ffprobe 或失败返回 None。"""
+    """Probe video duration (seconds) with ffprobe; None if unavailable/failed."""
     exe = shutil.which("ffprobe")
     if not exe or not path:
         return None
@@ -64,7 +64,7 @@ def probe_duration(path):
 
 
 def episode_detail(ep: dict) -> dict:
-    """单期详情：真实素材 + 每平台将填的已解析文案 + 就绪度。"""
+    """Episode detail: real assets + resolved copy per platform + readiness."""
     meta = load_meta(ep["path"])
     video = ep.get("video")
     assets = {"video": None, "covers": []}
@@ -128,7 +128,7 @@ class App:
 
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):  # 安静一点
+        def log_message(self, *args):  # keep it quiet
             pass
 
         def _send_json(self, obj, status=200):
@@ -195,7 +195,7 @@ def make_handler(app: App):
                 if not ep:
                     return
                 ratio = (query.get("ratio") or [""])[0]
-                # 只认扫描出的比例槽位，绝不接受任意路径
+                # Only scanned ratio slots are served; never accept arbitrary paths
                 cover = (ep.get("covers") or {}).get(ratio)
                 if not cover:
                     return self._send_json(
@@ -303,7 +303,7 @@ def make_handler(app: App):
                 values = data.get("values") or {}
                 if not isinstance(values, dict):
                     return self._send_json({"ok": False, "message": "values 必须是对象"}, 400)
-                # 只接受该平台 schema 里声明的字段，防写进任意键
+                # Only fields declared in the platform schema; no arbitrary keys
                 allowed = {f.key for f in PLATFORMS[platform_id].fields}
                 clean = {k: v for k, v in values.items() if k in allowed}
                 result = save_platform_override(ep["path"], platform_id, clean)

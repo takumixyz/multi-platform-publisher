@@ -1,15 +1,20 @@
-"""填写引擎（Playwright，可选依赖）。
+"""Fill engine (Playwright, optional dependency).
 
-诚实说明：这一层是 best-effort。各平台上传页的 DOM 经常改版，选择器
-需要在你自己的机器上、登录你自己的账号后做首次校准；填不上的步骤会
-如实报「跳过/失败 + 原因」，并在调试日志里留下页面快照路径（截图 +
-HTML 片段），照着快照改 platforms.py 里的 selectors 即可。
+Honest note: this layer is best-effort. Platform upload pages change
+their DOM often, so selectors need a first calibration on your own
+machine, signed in to your own account. Steps that cannot be filled are
+reported as skipped/failed with a reason, and the debug log keeps a page
+snapshot path (screenshot + HTML excerpt) so you can fix the selectors
+in platforms.py from the snapshot.
 
-铁律：
-- 只填写，永远不点最终发布按钮（click_text 有发布类文案黑名单）。
-- 登录由你在打开的浏览器里自己扫码/OAuth；工具不存密码、不存 Cookie，
-  登录态只在 Playwright 持久 profile 目录里。
-- 单步失败不拖垮整个平台；找不到元素就报跳过/失败，绝不假报成功。
+Hard rules:
+- Fill only; never click the final publish button (click_text has a
+  publish-wording blacklist).
+- You sign in yourself in the opened browser (QR/OAuth); the tool stores
+  no passwords or cookies, login state lives only in the Playwright
+  persistent profile directory.
+- One step failing does not sink the whole platform; a missing element
+  is reported as skipped/failed, never as a fake success.
 """
 from __future__ import annotations
 
@@ -24,13 +29,13 @@ from .engine import app_home, make_log, profile_dir
 from .metadata import load_meta, resolve_for_platform
 from .platforms import CRITICAL_KINDS, PLATFORMS, derive_step
 
-# 绝不点击的文案（精确匹配；「定时发布」是开关不在此列）
+# Wording that is never clicked (exact match; the schedule toggle is exempt)
 NEVER_CLICK = {"发布", "立即发布", "立即投稿", "投稿", "提交", "确认发布",
                "Post", "Publish", "Tweet", "Share", "分享"}
 
 
 def playwright_status():
-    """(可用?, 说明)。"""
+    """(available?, note)."""
     try:
         import playwright  # noqa: F401
     except ImportError:
@@ -40,7 +45,8 @@ def playwright_status():
 
 
 class _BrowserSession:
-    """常驻浏览器会话：填完不关页面，留给你检查并自己点发布。"""
+    """Resident browser session: pages stay open after filling so you can
+    review and click publish yourself."""
 
     def __init__(self):
         self._loop = None
@@ -64,7 +70,7 @@ class _BrowserSession:
         asyncio.set_event_loop(self._loop)
         try:
             self._loop.run_until_complete(self._launch())
-        except Exception as exc:  # 启动失败也要让调用方知道
+        except Exception as exc:  # launch failures must reach the caller too
             self._error = f"浏览器启动失败：{exc}"
         self._ready.set()
         if not self._error:
@@ -78,7 +84,8 @@ class _BrowserSession:
             viewport={"width": 1280, "height": 900})
 
     def submit(self, coro_factory):
-        """在浏览器线程里跑一个协程，阻塞等结果（供 server 线程调用）。"""
+        """Run a coroutine on the browser thread and block for its result
+    (called from the server thread)."""
         err = self.ensure_started()
         if err:
             raise RuntimeError(err)
@@ -89,10 +96,11 @@ class _BrowserSession:
 SESSION = _BrowserSession()
 
 
-# ---------------------------------------------------------------- 页面小工具
+# ---------------------------------------------------------------- page helpers
 
 async def _snapshot(page, platform_id: str, step_key: str) -> str:
-    """失败时留页面快照（截图 + HTML），返回说明文字给日志。"""
+    """On failure, save a page snapshot (screenshot + HTML) and return a
+    note for the log."""
     try:
         snap_dir = app_home() / "snapshots"
         snap_dir.mkdir(parents=True, exist_ok=True)
@@ -138,7 +146,8 @@ async def _fill_first(page, selectors, text, timeout=4000) -> bool:
 
 
 async def _set_file(page, path: str, accept_hint: str = "") -> bool:
-    """给匹配的 input[type=file] 塞文件；accept_hint 如 'video'/'image'。"""
+    """Set files on the matching input[type=file]; accept_hint is
+    'video'/'image'."""
     inputs = page.locator("input[type='file']")
     count = await inputs.count()
     fallback = None
@@ -167,11 +176,14 @@ STRONG_LOGIN_MARKERS = ("扫码登录", "请登录", "登录后", "Sign in to co
 
 
 def classify_login(url: str, text: str, markers) -> bool | None:
-    """True=疑似未登录，False=看起来已登录，None=页面没加载出来、判断不了。
+    """True = probably signed out, False = looks signed in, None = page
+    did not load, cannot tell.
 
-    强登录标记（扫码登录/Sign in to continue 等）出现即判未登录——
-    不能被页面上顺带出现的「上传/Create account」字样抵消（实测 YouTube
-    登录页就带 Create account）。正文几乎为空说明页面没渲染出来，如实报未知。
+    A strong sign-in marker (QR sign-in / "Sign in to continue" etc.)
+    means signed out, and incidental "Upload / Create account" text on
+    the page must not cancel it out (the YouTube sign-in page really
+    does carry "Create account"). A near-empty body means the page did
+    not render; report unknown honestly.
     """
     if any(k in url.lower() for k in ("login", "passport", "signin", "sign_in")):
         return True
@@ -194,10 +206,10 @@ async def _looks_logged_out(page, platform) -> bool:
     return classify_login(page.url, text, platform.login_markers) is True
 
 
-# ---------------------------------------------------------------- 单平台填写
+# ---------------------------------------------------------------- fill one platform
 
 async def _fill_platform(page, platform, episode, meta, log, debug):
-    """在一个页面里填一个平台，返回步骤结果列表。绝不点发布。"""
+    """Fill one platform in one page; return step results. Never publishes."""
     resolved = resolve_for_platform(meta, platform.id)
     results = []
 
@@ -223,7 +235,8 @@ async def _fill_platform(page, platform, episode, meta, log, debug):
         return results
 
     for step in platform.steps:
-        # 数据层面前置判断与就绪推导共用：缺字段/缺文件直接 skip/fail，不碰页面
+        # Data-level pre-checks shared with readiness derivation: missing
+        # fields/files skip/fail directly, without touching the page
         pre_status, pre_note = derive_step(platform, step, episode, resolved)
         if pre_status in ("skip", "fail"):
             record(step, pre_status, pre_note)
@@ -233,8 +246,9 @@ async def _fill_platform(page, platform, episode, meta, log, debug):
         except Exception as exc:
             ok, note = False, f"填写出错：{exc}"
         if ok is None:
-            # 通用可选步骤没找到控件/无选择器：如实跳过，提示手动完成，
-            # 不算失败、更不假报成功（见 _do_generic_step）
+            # Generic optional step with no control/selector: report skipped
+            # and ask for manual completion; not a failure, never a fake
+            # success (see _do_generic_step)
             record(step, "skip", note or "需在平台页面手动完成")
         elif ok:
             record(step, "done", note or pre_note)
@@ -259,11 +273,13 @@ async def _click_first(page, selectors, timeout=3000) -> bool:
 
 
 async def _do_generic_step(page, platform, step, meta):
-    """通用可选步骤的 best-effort 填写 -> (True/None, 说明)。
+    """Best-effort fill for a generic optional step -> (True/None, note).
 
-    只认 platform.selectors[step.key] 里声明的选择器（占位，需真机校准）：
-    有选择器就试着填/点，成功才报 done；没有选择器或没找到控件，一律
-    返回 None（跳过）并提示需手动完成，绝不假报成功。只填写，不发布。
+    Only selectors declared in platform.selectors[step.key] are used
+    (placeholders, need on-device calibration): with a selector, try to
+    fill/click and report done only on success; without a selector or a
+    matching control, always return None (skipped) asking for manual
+    completion, never a fake success. Fill only, never publish.
     """
     kind, key = step.kind, step.key
     selectors = list((platform.selectors or {}).get(key) or [])
@@ -272,7 +288,8 @@ async def _do_generic_step(page, platform, step, meta):
     if kind == "reminder":
         return None, "需在平台页面手动完成"
     if kind == "yt_chapters":
-        # 章节时间戳已随说明一起填入，YouTube 会自动生成；是否生效需检查
+        # Chapter timestamps went in with the description; YouTube generates
+        # chapters from them, but whether they took effect needs a check
         return None, ("章节时间戳已在说明中，发布后检查章节是否生效；"
                       "未生效需在平台页面手动完成")
     if kind == "thread":
@@ -331,10 +348,11 @@ async def _do_generic_step(page, platform, step, meta):
 
 
 async def _do_step(page, platform, step, episode, meta):
-    """真正往页面里填一步 -> (成功?, 说明)。
+    """Actually fill one step on the page -> (success?, note).
 
-    True=已填，False=失败，None=跳过需手动完成（通用可选步骤）。
-    找不到控件返回 (False, 原因)，通用步骤返回 (None, 原因)。
+    True = filled, False = failed, None = skipped, needs manual
+    completion (generic optional steps). A missing control returns
+    (False, reason); generic steps return (None, reason).
     """
     kind = step.kind
     sel = platform.selectors or {}
@@ -346,7 +364,7 @@ async def _do_step(page, platform, step, episode, meta):
         if await _set_file(page, episode["video"], "video"):
             await page.wait_for_timeout(3000)
             return True, f"已选择 {os.path.basename(episode['video'])}，等待平台处理中"
-        # 有些平台要先点「上传视频」才出现 file input
+        # Some platforms only show the file input after an upload click
         await _click_text(page, ["上传视频", "选择视频", "Upload video", "Select video"])
         await page.wait_for_timeout(1500)
         if await _set_file(page, episode["video"], "video"):
@@ -374,7 +392,8 @@ async def _do_step(page, platform, step, episode, meta):
     if kind in ("tags", "topics"):
         tags = meta.get("tags") or []
         if kind == "topics":
-            # 话题通常直接打进正文/简介框：#话题 逐个输入并回车选第一个联想
+            # Topics usually go straight into the body/description box: type each
+        # #topic and press Enter to pick the first suggestion
             selectors = list(sel.get("body") or sel.get("description") or []) + \
                 ["div[contenteditable]", "textarea"]
             for selector in selectors:
@@ -412,7 +431,7 @@ async def _do_step(page, platform, step, episode, meta):
             if not path:
                 missing.append(ratio)
                 continue
-            # 封面入口常要先点「编辑封面/上传封面」
+            # The cover entry often needs an edit/upload-cover click first
             await _click_text(page, ["编辑封面", "上传封面", "更换封面", "自定义封面",
                                      "Upload thumbnail", "封面"], timeout=2000)
             await page.wait_for_timeout(800)
@@ -475,7 +494,8 @@ async def _do_step(page, platform, step, episode, meta):
     if kind == "schedule":
         if await _click_text(page, ["定时发布", "定时", "Schedule"]):
             await page.wait_for_timeout(800)
-            # 日期时间输入框各平台差异极大：能填就填，填不上如实报
+            # Datetime inputs vary wildly per platform: fill if possible,
+        # report honestly if not
             raw = str(meta.get("schedule") or "")
             m = re.search(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", raw)
             if m:
@@ -493,10 +513,11 @@ async def _do_step(page, platform, step, episode, meta):
     return False, f"未知步骤 {kind}"
 
 
-# ---------------------------------------------------------------- 对外入口（server 线程调用，阻塞）
+# ---------------------------------------------------------------- public entry points (server thread, blocking)
 
 def run_real_fill(run: dict, root, episode: dict) -> None:
-    """填写：并行=多标签页同时填，串行=逐个填。填完页面保持打开。"""
+    """Fill: parallel = many tabs at once, serial = one by one. Pages stay
+    open afterwards."""
     from .engine import _finish_run
     log = make_log(run)
     ok, message = playwright_status()
@@ -552,7 +573,7 @@ def retry_platform_real(run: dict, root, episode: dict, platform_id: str) -> Non
 
 
 def check_login(run: dict, platform_ids) -> None:
-    """逐个打开上传页，启发式判断是否已登录。"""
+    """Open each upload page and heuristically judge sign-in state."""
     log = make_log(run)
     ok, message = playwright_status()
     if not ok:
@@ -602,7 +623,7 @@ def check_login(run: dict, platform_ids) -> None:
 
 
 def bring_to_front(platform_id: str) -> dict:
-    """「查看」：把该平台标签页带到前面。"""
+    """View: bring that platform's tab to the front."""
     page = SESSION.pages.get(platform_id)
     if page is None:
         return {"ok": False, "message": "页面未打开"}

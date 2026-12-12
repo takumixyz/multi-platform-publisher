@@ -242,7 +242,7 @@ const _platformSections = {
   'Xigua Video': 'xigua',
 };
 
-Meta parsePublishMd(String text) {
+Meta parsePublishMd(String text, [String source = 'metadata.md']) {
   final raw = <String, dynamic>{};
   final plats = <String, Map<String, dynamic>>{};
   String? section; // null | description | platform id
@@ -306,7 +306,7 @@ Meta parsePublishMd(String text) {
     if (body.isNotEmpty) plats.putIfAbsent(pid, () => {})['description'] = body;
   });
   raw['platforms'] = plats;
-  return normalizeMeta(raw, '发布素材.md');
+  return normalizeMeta(raw, source);
 }
 
 Meta resolveForPlatform(Meta meta, String platformId) {
@@ -418,7 +418,7 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       }),
     );
   }
-  final names = missing.map((r) => '封面-$r.jpg').join(' / ');
+  final names = missing.map((r) => 'cover-$r.jpg').join(' / ');
   return ('fail', loc.t('note.coverMissing', {'names': names}));
 }
 

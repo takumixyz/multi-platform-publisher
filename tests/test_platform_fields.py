@@ -62,7 +62,7 @@ class TestFieldSchema(unittest.TestCase):
         def decl_opts(pid):
             return [o[0] if isinstance(o, tuple) else o
                     for o in fields(pid)["declaration"].options]
-        # 抖音
+        # Douyin
         self.assertEqual(fields("douyin")["description"].limit, 1000)
         self.assertEqual(fields("douyin")["tags"].max_items, 5)
         self.assertEqual(steps("douyin")["topics"].max_items, 5)
@@ -71,20 +71,20 @@ class TestFieldSchema(unittest.TestCase):
             self.assertIn(key, steps("douyin"))
         self.assertEqual(fields("douyin")["declaration"].label, "自主声明")
         self.assertEqual(decl_opts("douyin"), decl_values)
-        # 小红书
+        # Xiaohongshu
         self.assertEqual(fields("xiaohongshu")["description"].limit, 1000)
         self.assertEqual(fields("xiaohongshu")["tags"].max_items, 10)
         for key in ("collection", "location", "mentions", "declaration"):
             self.assertIn(key, fields("xiaohongshu"))
         self.assertEqual(fields("xiaohongshu")["mentions"].type, "chips")
         self.assertEqual(decl_opts("xiaohongshu"), decl_values)
-        # 视频号
+        # WeChat Channels
         for key in ("collection", "location", "linked_article",
                     "declaration"):
             self.assertIn(key, fields("shipinhao"))
         self.assertIn("粘贴已发布文章链接",
                       fields("shipinhao")["linked_article"].help)
-        # B站
+        # Bilibili
         self.assertEqual(fields("bilibili")["description"].limit, 2000)
         for key in ("collection", "topic", "source", "subtitles",
                     "audience_subtitles", "declaration"):
@@ -95,13 +95,13 @@ class TestFieldSchema(unittest.TestCase):
         self.assertIn("SRT/ASS", fields("bilibili")["subtitles"].help)
         self.assertEqual(fields("bilibili")["audience_subtitles"].type,
                          "toggle")
-        # 快手
+        # Kuaishou
         self.assertEqual(fields("kuaishou")["tags"].max_items, 4)
         self.assertEqual(steps("kuaishou")["topics"].max_items, 4)
         for key in ("collection", "location", "declaration"):
             self.assertIn(key, fields("kuaishou"))
         self.assertEqual(fields("kuaishou")["declaration"].label, "作者声明")
-        # 微博
+        # Weibo
         self.assertEqual(fields("weibo")["title"].limit, 30)
         self.assertEqual(steps("weibo")["title"].kind, "opt_text")
         self.assertEqual(steps("weibo")["title"].limit, 30)
@@ -114,14 +114,14 @@ class TestFieldSchema(unittest.TestCase):
         self.assertEqual(steps("weibo")["poll_options"].max_items, 8)
         self.assertEqual(steps("weibo")["decl_original"].kind,
                          "decl_original")
-        # 知乎
+        # Zhihu
         self.assertEqual(fields("zhihu")["description"].limit, 300)
         for key in ("domain", "originality", "declaration"):
             self.assertIn(key, fields("zhihu"))
         orig = [o[0] if isinstance(o, tuple) else o
                 for o in fields("zhihu")["originality"].options]
         self.assertEqual(orig, ["", "原创", "转载"])
-        # 西瓜
+        # Xigua
         self.assertEqual(fields("xigua")["tags"].max_items, 5)
         for key in ("collection", "declarations.original", "sync_douyin"):
             self.assertIn(key, fields("xigua"), key)

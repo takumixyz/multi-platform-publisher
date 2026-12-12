@@ -64,7 +64,15 @@ class IoBridge implements FsBridge {
     // metadata
     Meta meta;
     final pj = File('${d.path}/publish.json');
-    final md = File('${d.path}/发布素材.md');
+    // metadata.md is the primary name; the legacy name is still read.
+    File? md;
+    for (final name in const ['metadata.md', '发布素材.md']) {
+      final f = File('${d.path}/$name');
+      if (f.existsSync()) {
+        md = f;
+        break;
+      }
+    }
     if (pj.existsSync()) {
       try {
         meta = parsePublishJson(pj.readAsStringSync());
@@ -72,11 +80,12 @@ class IoBridge implements FsBridge {
         meta = emptyMeta('publish.json');
         meta['error'] = 'err.publishParse|$e';
       }
-    } else if (md.existsSync()) {
+    } else if (md != null) {
+      final mdName = md.uri.pathSegments.last;
       try {
-        meta = parsePublishMd(md.readAsStringSync());
+        meta = parsePublishMd(md.readAsStringSync(), mdName);
       } catch (e) {
-        meta = emptyMeta('发布素材.md');
+        meta = emptyMeta(mdName);
         meta['error'] = 'err.mdRead|$e';
       }
     } else {

@@ -3,7 +3,7 @@ chcp 65001 >nul
 title 多平台发布助手
 cd /d "%~dp0"
 
-rem 优先用 py 启动器（python.org 安装包自带），其次 python
+rem Prefer the py launcher (bundled with the python.org installer), then python
 set "PY="
 where py >nul 2>nul && set "PY=py -3"
 if not defined PY (

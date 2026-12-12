@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>多平台发布助手</title>
 <script>
-  /* 主题：默认跟随系统；用户手动选过则记住（localStorage） */
+  /* Theme: follows the system by default; a manual choice is remembered (localStorage) */
   (function () {
     var saved = null;
     try { saved = localStorage.getItem("onefish-theme"); } catch (e) {}
@@ -35,10 +35,10 @@
   </div>
 </header>
 
-<!-- ================= 三栏工作台 ================= -->
+<!-- ================= three-column workbench ================= -->
 <div class="shell">
 
-  <!-- ===== 左栏：成品根目录 + 各期 + 历史 ===== -->
+  <!-- ===== left column: episodes root + episodes + history ===== -->
   <aside class="sidebar">
     <section class="side-block">
       <div class="side-head">
@@ -85,7 +85,7 @@
     </footer>
   </aside>
 
-  <!-- ===== 中栏：当前期 + 平台列表 + 操作条 ===== -->
+  <!-- ===== middle column: current episode + platform list + action bar ===== -->
   <section class="midcol">
     <div class="mid-scroll">
       <div class="mid-head">
@@ -129,7 +129,7 @@
     </div>
   </section>
 
-  <!-- ===== 右栏：选中平台的详情表单（常驻） ===== -->
+  <!-- ===== right column: selected platform detail form (always present) ===== -->
   <section class="rightcol" id="detail-panel" aria-label="平台详情">
     <div id="detail-content">
       <div class="detail-empty">
@@ -138,7 +138,7 @@
     </div>
   </section>
 
-  <!-- ===== 覆盖面板：填写进度 / 发布链接 / 文件检查 / 日志 ===== -->
+  <!-- ===== overlay panels: fill progress / published links / file check / log ===== -->
   <section class="sheet hidden" id="sheet" aria-label="结果面板">
     <div class="sheet-head">
       <button class="btn outline small" id="btn-sheet-back">← 返回</button>
@@ -191,7 +191,7 @@
   </section>
 </div>
 
-<!-- 设置 -->
+<!-- settings -->
 <div id="settings-backdrop" class="drawer-backdrop hidden"></div>
 <div id="settings-modal" class="settings-modal hidden" role="dialog" aria-label="设置">
   <div class="settings-head">

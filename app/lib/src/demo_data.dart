@@ -67,7 +67,7 @@ AI生成：否
         'any': null,
       },
       coverColors: const {'4x3': Color(0xFFA85F38), '16x9': Color(0xFF3B4048)},
-      metaSource: '发布素材.md',
+      metaSource: 'metadata.md',
       meta: ep2Meta,
     ),
   ];

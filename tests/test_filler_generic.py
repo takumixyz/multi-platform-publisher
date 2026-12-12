@@ -1,4 +1,5 @@
-"""通用可选步骤的 filler 行为：找不到控件如实跳过手动完成，绝不假报成功。"""
+"""Filler behavior for generic optional steps: a missing control is
+reported as skipped/manual, never as a fake success."""
 import asyncio
 import unittest
 
@@ -20,7 +21,7 @@ class _FailingLocator:
 
 
 class _FakePage:
-    """所有选择器都找不到的页面。"""
+    """A page where no selector matches anything."""
     def locator(self, selector):
         return _FailingLocator()
 
@@ -45,7 +46,7 @@ class TestGenericFiller(unittest.TestCase):
     def test_selector_not_found_skips_manual_not_success(self):
         meta = empty_meta()
         meta["collection"] = "骑行合集"
-        # douyin.collection 有占位选择器，但页面上找不到
+        # douyin.collection has a placeholder selector, but nothing matches
         ok, note = run_step("douyin", "collection", meta)
         self.assertIsNone(ok)
         self.assertIn("手动完成", note)

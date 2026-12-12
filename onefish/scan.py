@@ -1,10 +1,11 @@
-"""成品根目录扫描：每个子文件夹 = 一期，根目录散文件也算一期。"""
+"""Scan the episodes root: each subfolder is one episode, and loose
+files in the root itself also count as one episode."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from .metadata import META_JSON, META_MD, load_meta
+from .metadata import META_JSON, META_MD_NAMES, load_meta
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 COVER_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -15,7 +16,8 @@ _COVER_RE = re.compile(
 
 
 def classify_cover(filename: str):
-    """封面-4x3.jpg / cover_16x9.png -> '4x3'/'16x9'；封面.jpg -> 'any'；否则 None。"""
+    """cover-4x3.jpg / cover_16x9.png (legacy 封面-*.jpg too) -> '4x3'/'16x9';
+    cover.jpg -> 'any'; otherwise None."""
     p = Path(filename)
     if p.suffix.lower() not in COVER_EXTS:
         return None
@@ -42,9 +44,9 @@ def _episode_files(d: Path):
             if ratio and ratio not in covers:
                 covers[ratio] = child
                 mtimes.append(child.stat().st_mtime)
-        elif child.name in (META_JSON, META_MD):
+        elif child.name == META_JSON or child.name in META_MD_NAMES:
             mtimes.append(child.stat().st_mtime)
-    # 主视频：体积最大的那个（多半是正片，预告/片段通常更小）
+    # Main video: the largest file (usually the feature; trailers/clips are smaller)
     videos.sort(key=lambda p: p.stat().st_size, reverse=True)
     return videos, covers, mtimes
 
@@ -75,12 +77,13 @@ def describe_episode(d: Path, root: Path, is_root=False) -> dict:
 
 
 def scan_root(root) -> list:
-    """扫描成品根目录，返回各期列表（按修改时间倒序）。"""
+    """Scan the episodes root; return the episode list, newest first."""
     root = Path(root).expanduser()
     if not root.is_dir():
         return []
     episodes = []
-    # 根目录散文件 = 一期（有视频或元数据才算，避免空根目录也冒出一期）
+    # Loose files in the root count as one episode (only with a video or
+    # metadata, so an empty root does not sprout a phantom episode)
     root_ep = describe_episode(root, root, is_root=True)
     if root_ep["video"] or root_ep["meta_source"]:
         episodes.append(root_ep)
@@ -93,7 +96,8 @@ def scan_root(root) -> list:
 
 
 def resolve_episode(root, episode_id: str):
-    """按 id 在根目录内定位一期；防路径穿越，找不到返回 None。"""
+    """Locate one episode by id inside the root; guards against path
+    traversal and returns None when not found."""
     root = Path(root).expanduser().resolve()
     if episode_id in (".", "", None):
         target = root

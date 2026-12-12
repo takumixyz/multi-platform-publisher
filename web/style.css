@@ -100,7 +100,7 @@ code { font-family: var(--mono); font-size: 11.5px; }
 .hint { font-size: 12px; color: var(--label-2); line-height: 1.55; }
 :focus-visible { outline: none; box-shadow: 0 0 0 3.5px rgba(0,122,255,.38); border-radius: 8px; }
 
-/* 玻璃材质 */
+/* glass material */
 .topbar, .sidebar, .midcol, .rightcol, .sheet, .settings-modal, .toast, .mid-footer, .drawer-footer {
   background: var(--glass-fallback);
   border: 1px solid var(--glass-border);
@@ -115,7 +115,7 @@ code { font-family: var(--mono); font-size: 11.5px; }
   .topbar, .settings-modal, .toast, .mid-footer, .drawer-footer { background: var(--glass-bg-strong); }
 }
 
-/* ---------- 悬浮工具栏 ---------- */
+/* ---------- floating toolbar ---------- */
 .topbar {
   flex: none; height: 56px; z-index: 30;
   margin: 10px 12px 0; padding: 0 14px 0 16px; border-radius: 20px;
@@ -158,7 +158,7 @@ html[data-theme="dark"] .pill.is-real { color: #4ade80; }
 .icon-btn:hover { color: var(--label); }
 .icon-btn:active { transform: scale(.93); }
 
-/* ---------- 三栏悬浮面板 ---------- */
+/* ---------- three-column floating panels ---------- */
 .shell {
   flex: 1; min-height: 0; position: relative;
   display: flex; gap: 10px; padding: 10px 12px 12px;
@@ -175,7 +175,7 @@ html[data-theme="dark"] .pill.is-real { color: #4ade80; }
 }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* ---------- 按钮（胶囊） ---------- */
+/* ---------- buttons (capsule) ---------- */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   font-size: 13px; font-weight: 600; line-height: 1;
@@ -211,7 +211,7 @@ html[data-theme="dark"] .pill.is-real { color: #4ade80; }
 }
 .linklike:hover { text-decoration: underline; }
 
-/* ---------- 左栏 source list ---------- */
+/* ---------- left column source list ---------- */
 .side-block { padding: 16px 14px 6px; }
 .side-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .side-head h2, .section-head h2, .group-name {
@@ -277,7 +277,7 @@ html[data-theme="dark"] .chip.bad { color: #ff6961; }
 .side-foot .linklike { padding-left: 0; font-weight: 600; }
 .side-safety { font-size: 11px; color: var(--label-3); line-height: 1.55; margin-top: 4px; }
 
-/* ---------- 中栏 ---------- */
+/* ---------- middle column ---------- */
 .mid-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 14px; }
 .mid-head { display: flex; align-items: flex-start; gap: 12px; }
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--label-2); }
@@ -329,7 +329,7 @@ html[data-theme="dark"] .chip.bad { color: #ff6961; }
   font-family: var(--mono); font-size: 10px; color: var(--label-3); margin-top: 4px;
 }
 
-/* 平台列表（Mail 式） */
+/* platform list (Mail-style) */
 .section-head {
   display: flex; align-items: center; gap: 8px; margin: 20px 2px 4px;
 }
@@ -428,7 +428,7 @@ html[data-theme="dark"] .ready-badge.bad { color: #ff6961; }
 .prow.selected .include-toggle { border-color: rgba(255,255,255,.65); }
 .prow.selected .include-toggle.on { background: #fff; color: var(--accent); box-shadow: 0 3px 8px rgba(0,40,110,.3); }
 
-/* 中栏悬浮操作胶囊 */
+/* middle-column floating action capsule */
 .mid-footer {
   flex: none; margin: 4px 12px 12px; padding: 13px 14px;
   border-radius: 22px;
@@ -485,7 +485,7 @@ html[data-theme="dark"] .segmented button.active {
 .actions { display: flex; gap: 9px; }
 .actions .btn.primary { flex: 1; }
 
-/* ---------- 右栏：内容层 inset grouped 表单 ---------- */
+/* ---------- right column: content-layer inset grouped form ---------- */
 .detail-empty {
   flex: 1; display: grid; place-items: center; text-align: center;
   color: var(--label-3); font-size: 14px; line-height: 1.7; padding: 30px;
@@ -576,7 +576,7 @@ html[data-theme="dark"] .drawer-issues { color: #ff6961; }
   box-shadow: 0 0 0 3.5px rgba(0,122,255,.30);
 }
 .field input::placeholder, .field textarea::placeholder { color: var(--label-3); }
-/* label 左 / control 右的行（popup、开关、定时） */
+/* label-left / control-right rows (popup, toggle, schedule) */
 .field-row {
   display: flex; align-items: center; gap: 16px;
 }
@@ -655,7 +655,7 @@ html[data-theme="dark"] .drawer-issues { color: #ff6961; }
   display: flex; align-items: center; gap: 10px;
 }
 
-/* ---------- 覆盖面板（进度/链接/检查/日志） ---------- */
+/* ---------- overlay panels (progress/links/check/log) ---------- */
 .sheet {
   position: absolute; top: 0; right: 0; bottom: 0; z-index: 40;
   left: calc(278px + 432px + 20px);
@@ -775,7 +775,7 @@ html[data-theme="dark"] .status.填写中 { color: #ffb340; }
   max-height: 380px; overflow: auto; white-space: pre-wrap; word-break: break-word;
 }
 
-/* ---------- 设置弹窗（玻璃浮层） ---------- */
+/* ---------- settings dialog (glass overlay) ---------- */
 .drawer-backdrop {
   position: fixed; inset: 0; z-index: 60;
   background: rgba(20, 24, 38, .28);
@@ -821,7 +821,7 @@ html[data-theme="dark"] .status.填写中 { color: #ffb340; }
 }
 .settings-label { font-size: 13px; font-weight: 550; }
 .settings-sub { font-size: 11.5px; color: var(--label-2); margin-top: 2px; }
-/* 外观预览：液态玻璃小窗口 */
+/* appearance preview: small liquid-glass window */
 .theme-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .theme-card {
   border: 2px solid transparent; border-radius: 18px; padding: 9px 9px 11px;
@@ -882,7 +882,7 @@ html[data-theme="dark"] .status.填写中 { color: #ffb340; }
 .preview-system .pv-line { background: rgba(120,120,135,.45); }
 .theme-card-name { display: block; font-size: 13px; font-weight: 650; color: var(--label); }
 .theme-card-note { display: block; font-size: 11px; color: var(--label-2); margin-top: 2px; line-height: 1.4; }
-/* 玻璃透明度滑杆（macOS 27 用户设置） */
+/* glass opacity slider (macOS 27 user setting) */
 input[type="range"].glass-slider {
   -webkit-appearance: none; appearance: none;
   width: 190px; height: 28px; background: transparent; cursor: pointer;
@@ -909,7 +909,7 @@ input[type="range"].glass-slider::-moz-range-thumb {
   border: 1px solid rgba(0,0,0,.08); box-shadow: 0 3px 9px rgba(28,36,64,.28);
 }
 
-/* ---------- Toast（玻璃胶囊） ---------- */
+/* ---------- toast (glass capsule) ---------- */
 .toasts {
   position: fixed; right: 18px; bottom: 18px; z-index: 100;
   display: flex; flex-direction: column; gap: 9px; max-width: min(430px, 92vw);
@@ -944,7 +944,7 @@ html[data-theme="dark"] { --content-bg: #1c1c1e; }
 @media (prefers-color-scheme: dark) {
   html[data-theme="system"] { --content-bg: #1c1c1e; }
 }
-/* 玻璃透明度滑杆驱动（--glass-a 0.45–1.3） */
+/* glass opacity slider driver (--glass-a 0.45-1.3) */
 @supports (backdrop-filter: blur(1px)) {
   .topbar, .sidebar, .settings-modal, .toast, .mid-footer, .drawer-footer, .sheet {
     background: linear-gradient(135deg,
@@ -975,7 +975,7 @@ html[data-theme="dark"] { --content-bg: #1c1c1e; }
     }
   }
 }
-/* 顶栏：统一工具栏，贴边，hard scroll-edge backing */
+/* top bar: unified toolbar, edge-to-edge, hard scroll-edge backing */
 .topbar {
   margin: 0; border-radius: 0; border: none;
   border-bottom: 1px solid var(--separator);
@@ -986,7 +986,7 @@ html[data-theme="dark"] .topbar { box-shadow: inset 0 1px 0 rgba(255,255,255,.16
 @media (prefers-color-scheme: dark) {
   html[data-theme="system"] .topbar { box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
 }
-/* 状态文字不在玻璃胶囊上；齿轮 outline 单色无圆圈 */
+/* status text is not on a glass capsule; gear is a monochrome outline, no circle */
 .pill, .pill-muted { background: transparent; box-shadow: none; padding: 4px 2px; }
 .pill .dot { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); }
 .icon-btn {
@@ -994,7 +994,7 @@ html[data-theme="dark"] .topbar { box-shadow: inset 0 1px 0 rgba(255,255,255,.16
   width: 32px; height: 32px; border-radius: 9px;
 }
 .icon-btn:hover { background: var(--fill); color: var(--label); }
-/* 三栏贴边；中/右内容层实色 standard material */
+/* three columns edge-to-edge; middle/right content layers solid standard material */
 .shell { padding: 0; gap: 0; }
 .sidebar {
   border-radius: 0; border: none;
@@ -1015,7 +1015,7 @@ html[data-theme="dark"] .sidebar {
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .midcol { border-right: 1px solid var(--separator); }
-/* 内容层分组：实色（不玻璃），group-bg 收实 */
+/* content-layer groups: solid (not glass), group-bg firmed up */
 :root { --group-bg: #ffffff; --field-bg: #ffffff; }
 html[data-theme="dark"] { --group-bg: #2c2c2e; --field-bg: #1c1c1e; }
 @media (prefers-color-scheme: dark) {
@@ -1025,15 +1025,15 @@ html[data-theme="dark"] { --group-bg: #2c2c2e; --field-bg: #1c1c1e; }
   border-color: var(--separator);
   box-shadow: 0 1px 2.5px rgba(28,36,64,.05);
 }
-/* 侧栏选中：semibold + accent 胶囊（27 source list） */
+/* sidebar selection: semibold + accent capsule (27 source list) */
 .episode.selected .name { font-weight: 700; }
 .episode { border-radius: 10px; }
-/* 覆盖面板：functional overlay 玻璃，贴右栏区域浮起 */
+/* overlay panels: functional-overlay glass, floating over the right column */
 .sheet {
   left: calc(278px + 432px); margin: 10px 12px 12px 10px;
   border-radius: 24px;
 }
-/* 无障碍兜底 */
+/* accessibility fallback */
 @media (prefers-reduced-transparency: reduce) {
   .topbar, .sidebar, .settings-modal, .toast, .mid-footer, .drawer-footer, .sheet {
     background: var(--glass-fallback) !important;
@@ -1052,7 +1052,7 @@ html[data-theme="dark"] { --group-bg: #2c2c2e; --field-bg: #1c1c1e; }
     transition-duration: .01ms !important;
   }
 }
-/* 窄窗口堆叠 */
+/* narrow-window stacking */
 @media (max-width: 1180px) {
   .shell { flex-direction: column; overflow-y: auto; }
   .sidebar, .midcol, .rightcol { width: auto; min-width: 0; flex: none; }
@@ -1063,7 +1063,7 @@ html[data-theme="dark"] { --group-bg: #2c2c2e; --field-bg: #1c1c1e; }
   .theme-cards { grid-template-columns: 1fr; }
 }
 
-/* 大面积玻璃（设置弹窗/覆盖面板）更不透明，保可读性 */
+/* large glass areas (settings dialog / overlay panels) more opaque, for readability */
 @supports (backdrop-filter: blur(1px)) {
   .settings-modal {
     background: linear-gradient(150deg,

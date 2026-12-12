@@ -95,7 +95,7 @@ class TestScanAndValidate(unittest.TestCase):
                                   ["douyin", "xiaohongshu", "bilibili"])
         labels = {(c["label"], c["level"]) for c in checks}
         self.assertIn(("封面 3:4", "warn"), labels)
-        # 第02期视频故意非 faststart
+        # episode 2 video is deliberately not faststart
         self.assertIn(("faststart", "warn"), labels)
 
     def test_validate_duplicate_warning(self):

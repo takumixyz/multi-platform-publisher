@@ -4,7 +4,7 @@ __pycache__/
 .onefish/
 browser-profile/
 snapshots/
-# 生成的媒体不入库
+# generated media is not committed
 examples/sample-episode/*.mp4
 examples/sample-episode/*.jpg
 examples/sample-episode/links.json

@@ -4,14 +4,14 @@ const state = {
   root: "", episodes: [], platforms: [], selectedId: null,
   runId: null, pollTimer: null, parallel: true,
   loginToastShownFor: null,
-  included: null,          // Set<platformId>：参与填写的平台（与选中编辑相互独立）
-  detail: null,            // /api/episode 返回的单期详情
+  included: null,          // Set<platformId>: platforms taking part in filling (independent of the edit selection)
+  detail: null,            // episode detail returned by /api/episode
   detailPid: null, detailValues: null, detailInitial: null,
-  drafts: {},              // pid -> {values, initial} 未保存草稿（切平台不丢）
+  drafts: {},              // pid -> {values, initial} unsaved drafts (kept across platform switches)
   fillToastShownFor: null,
 };
 
-/* 平台字母头像配色（纯色块 + 首字，无外部图片/Logo） */
+/* Platform letter-avatar colors (solid block + initial, no external images/logos) */
 const PLATFORM_STYLE = {
   douyin:      ["抖", "#161823"], xiaohongshu: ["红", "#ff2442"],
   shipinhao:   ["视", "#07c160"], bilibili:    ["B",  "#00a1d6"],
@@ -43,7 +43,7 @@ const selectedPlatforms = () =>
   state.platforms.filter((p) => state.included && state.included.has(p.id)).map((p) => p.id);
 const currentEpisode = () => state.episodes.find((e) => e.id === state.selectedId);
 
-/* 偏好持久化（localStorage）：主题 / 填写方式 / 模式 / 调试日志 */
+/* Persisted preferences (localStorage): theme / fill mode / mode / debug log */
 const PREF_PREFIX = "onefish-";
 function loadPref(key, fallback) {
   try { return localStorage.getItem(PREF_PREFIX + key) ?? fallback; }
@@ -66,7 +66,7 @@ function toast(message, kind = "", ms = 4200) {
 }
 const toastError = (m) => toast(m, "error", 6000);
 
-/* ------------------------------------------------------------ 渲染 */
+/* ------------------------------------------------------------ rendering */
 function renderState(data) {
   state.root = data.root || "";
   state.episodes = data.episodes || [];
@@ -230,7 +230,7 @@ function renderAssets() {
   const v = d.assets.video;
   const coverTiles = d.assets.covers.filter((c) => c.ratio !== "any").map((c) => `
     <figure class="asset-cover ratio-${c.ratio} ${c.url ? "" : "missing"}"
-            title="${c.url ? esc(c.name) : "缺 封面-" + c.ratio + ".jpg"}">
+            title="${c.url ? esc(c.name) : "缺 cover-" + c.ratio + ".jpg"}">
       ${c.url ? `<img src="${esc(c.url)}" alt="封面 ${c.ratio.replace("x", ":")}">`
               : `<span class="asset-missing">缺封面<br>${c.ratio.replace("x", ":")}</span>`}
       <figcaption>${c.ratio.replace("x", ":")}</figcaption>
@@ -266,7 +266,7 @@ function renderCurrent() {
   $("cur-name").textContent = ep ? (ep.title || ep.name)
     : state.root ? "没有找到期" : "未选择根目录";
   $("cur-path").textContent = ep ? ep.path
-    : "每期一个文件夹：视频、封面、publish.json 或 发布素材.md。";
+    : "每期一个文件夹：视频、封面、publish.json 或 metadata.md（旧名 发布素材.md 也可）。";
   $("schedule-note").textContent = ep && ep.schedule
     ? `定时 ${ep.schedule}`
     : "未设定时";
@@ -277,7 +277,7 @@ async function loadDetail() {
   if (state.selectedId === null) { state.detail = null; renderAssets(); return; }
   const forId = state.selectedId;
   const data = await api(`/api/episode?episode_id=${encodeURIComponent(forId)}`);
-  if (state.selectedId !== forId) return;   // 已切期，丢弃过期结果
+  if (state.selectedId !== forId) return;   // episode switched meanwhile; drop the stale result
   if (!data.ok) { toastError(data.message); return; }
   state.detail = data;
   renderAssets();
@@ -291,7 +291,7 @@ async function loadDetail() {
   renderDetail();
 }
 
-/* 分段控件（填写方式） */
+/* Segmented control (fill mode) */
 function bindSegmented(id, onChange) {
   const box = $(id);
   box.querySelectorAll("button").forEach((btn) =>
@@ -305,7 +305,7 @@ bindSegmented("seg-parallel", (v) => {
   savePref("parallel", v);
 });
 
-/* ------------------------------------------------------------ 动作 */
+/* ------------------------------------------------------------ actions */
 async function refresh() { renderState(await api("/api/state")); }
 
 $("btn-refresh").addEventListener("click", async () => {
@@ -496,7 +496,7 @@ $("btn-login").addEventListener("click", async () => {
   pollRun(data.run_id);
 });
 
-/* ------------------------------------------------------------ 回传链接 */
+/* ------------------------------------------------------------ report links */
 $("btn-links").addEventListener("click", async () => {
   if (state.selectedId === null) return toastError("未选择内容");
   const data = await api(`/api/links?episode_id=${encodeURIComponent(state.selectedId)}`);
@@ -537,7 +537,7 @@ $("btn-links-save").addEventListener("click", async () => {
   toast("已保存", "success");
 });
 
-/* ------------------------------------------------------------ 日志/历史 */
+/* ------------------------------------------------------------ log/history */
 $("btn-copy-log").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("log-body").textContent);
@@ -578,7 +578,7 @@ $("btn-history-toggle").addEventListener("click", () => {
   if (!block.classList.contains("hidden")) loadHistory();
 });
 
-/* ------------------------------------------------------------ 平台详情抽屉 */
+/* ------------------------------------------------------------ platform detail drawer */
 const getPath = (obj, key) => key.split(".").reduce((o, k) => (o == null ? o : o[k]), obj);
 
 function fieldValue(pid, field) {
@@ -645,7 +645,7 @@ function coverSlotHtml(ratio) {
   }
   return `<figure class="cover-slot ratio-${ratio} missing">
     <span class="cover-missing-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4.5 3 3L16 12l3 3"/></svg></span>
-    <span class="cover-missing-text">缺封面-${ratio}.jpg</span>
+    <span class="cover-missing-text">缺 cover-${ratio}.jpg</span>
     <figcaption><span>${pretty}</span><span class="cover-name">缺失</span></figcaption>
   </figure>`;
 }
@@ -702,7 +702,7 @@ function fieldHtml(p, f) {
 }
 
 
-/* 字段按 macOS Settings 式 inset grouped 分节 */
+/* Fields grouped macOS Settings-style, inset grouped */
 function groupedFieldsHtml(p) {
   const bucket = (f) =>
     f.type === "cover" ? "封面"
@@ -863,11 +863,11 @@ async function saveDetail() {
 }
 
 
-/* ------------------------------------------------------------ 设置（外观/填写默认值） */
+/* ------------------------------------------------------------ settings (appearance / fill defaults) */
 (function initSettings() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
 
-  /* ---- 主题：默认跟随系统，手动选择后记住 ---- */
+  /* ---- Theme: follows the system by default; a manual choice is remembered ---- */
   const applyTheme = (mode) => {
     document.documentElement.dataset.theme = mode;
     $("theme-cards").querySelectorAll(".theme-card").forEach((c) =>
@@ -884,12 +884,12 @@ async function saveDetail() {
         ? "跟随系统"
         : mode === "dark" ? "深色" : "浅色");
     }));
-  /* 系统深浅切换：跟随系统模式下 CSS 媒体查询自动生效 */
+  /* System light/dark switch: in follow-system mode the CSS media query applies automatically */
   mq.addEventListener("change", () => {
     if (document.documentElement.dataset.theme === "system") applyTheme("system");
   });
 
-  /* ---- 填写默认值：启动时应用，主界面改动也会记住 ---- */
+  /* ---- Fill defaults: applied at startup; main-view changes are remembered too ---- */
   const setSegmented = (id, value) =>
     $(id).querySelectorAll("button").forEach((b) =>
       b.classList.toggle("active", b.dataset.value === value));
@@ -913,7 +913,7 @@ async function saveDetail() {
     savePref("debug", e.target.checked ? "1" : "0");
   });
 
-  /* ---- 玻璃透明度（macOS 27）：控制 --glass-a，持久化 ---- */
+  /* ---- Glass opacity (macOS 27): controls --glass-a, persisted ---- */
   const glassSlider = $("set-glass");
   const applyGlass = (v) => {
     document.documentElement.style.setProperty("--glass-a", String(v / 100));
@@ -927,7 +927,7 @@ async function saveDetail() {
     savePref("glass", e.target.value);
   });
 
-  /* ---- 设置弹窗开合 ---- */
+  /* ---- Settings dialog open/close ---- */
   const open = () => {
     $("settings-modal").classList.remove("hidden");
     $("settings-backdrop").classList.remove("hidden");

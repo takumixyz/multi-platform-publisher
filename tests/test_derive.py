@@ -49,12 +49,12 @@ class TestDerivation(unittest.TestCase):
         self.assertEqual(result["status"], "待发布")
         self.assertEqual(steps["upload"]["status"], "done")
         self.assertEqual(steps["title"]["status"], "done")
-        self.assertEqual(steps["category"]["status"], "done")      # 写了分区：科技
-        self.assertEqual(steps["type"]["status"], "skip")          # 没写类型
-        self.assertEqual(steps["schedule"]["status"], "skip")      # 没设定时
+        self.assertEqual(steps["category"]["status"], "done")      # category written: tech
+        self.assertEqual(steps["type"]["status"], "skip")          # no type written
+        self.assertEqual(steps["schedule"]["status"], "skip")      # no schedule set
         self.assertIn("未设定时", steps["schedule"]["note"])
         self.assertEqual(steps["cover"]["status"], "done")
-        self.assertEqual(steps["decl_ai"]["status"], "skip")  # AI 披露可选，未设置不阻塞
+        self.assertEqual(steps["decl_ai"]["status"], "skip")  # AI disclosure optional; unset does not block
         self.assertIn("可选", steps["decl_ai"]["note"])
 
     def test_ep1_all_thirteen_platforms(self):
@@ -68,15 +68,15 @@ class TestDerivation(unittest.TestCase):
 
     def test_ep2_missing_cover_and_category(self):
         _, xhs = self._steps("第02期-手工面馆", "xiaohongshu")
-        self.assertEqual(xhs["cover"]["status"], "fail")           # 缺 3:4 且严格
-        self.assertIn("封面-3x4", xhs["cover"]["note"])
+        self.assertEqual(xhs["cover"]["status"], "fail")           # missing 3:4 and strict
+        self.assertIn("cover-3x4", xhs["cover"]["note"])
         _, douyin = self._steps("第02期-手工面馆", "douyin")
-        self.assertEqual(douyin["cover"]["status"], "done")        # 有横版，部分完成
+        self.assertEqual(douyin["cover"]["status"], "done")        # has landscape, partially done
         self.assertIn("缺 3:4", douyin["cover"]["note"])
         _, bili = self._steps("第02期-手工面馆", "bilibili")
         self.assertEqual(bili["category"]["status"], "skip")
         self.assertIn("未设置", bili["category"]["note"])
-        self.assertEqual(bili["schedule"]["status"], "done")       # 设了将来定时
+        self.assertEqual(bili["schedule"]["status"], "done")       # future schedule set
 
     def test_removing_cover_changes_result(self):
         ep = self.episodes["第01期-洱海骑行"]
@@ -161,7 +161,7 @@ class TestGenericKinds(unittest.TestCase):
         status, note = self.derive("weibo", "title", meta)
         self.assertEqual(status, "fail")
         self.assertIn("30", note)
-        meta["title"] = ""          # 微博标题可选，空着不 fail
+        meta["title"] = ""          # Weibo title optional; empty does not fail
         self.assertEqual(self.derive("weibo", "title", meta)[0], "skip")
 
     def test_opt_select(self):
@@ -289,7 +289,7 @@ class TestPollAndThread(unittest.TestCase):
         status, note = self.derive("x", "poll_options", meta)
         self.assertEqual(status, "fail")
         self.assertIn("超过上限", note)
-        # 微博上限 8，同样的 5 个选项合法
+        # Weibo cap is 8; the same 5 options are legal
         self.assertEqual(
             self.derive("weibo", "poll_options", meta)[0], "done")
 
@@ -310,7 +310,7 @@ class TestPollAndThread(unittest.TestCase):
         status, note = self.derive("x", "thread", meta)
         self.assertEqual(status, "done")
         self.assertIn("拆为 3 条", note)
-        # 正文步骤超限但开拆串 -> 不 fail
+        # body step over limit but threading on -> no fail
         status, note = self.derive("x", "body", meta)
         self.assertEqual(status, "done")
         self.assertIn("拆为 3 条", note)
@@ -329,8 +329,9 @@ class TestPollAndThread(unittest.TestCase):
         self.assertEqual(self.derive("x", "body", meta)[0], "done")
 
     def test_ai_disclosure_unset_never_blocks(self):
-        # AI/内容声明为可选项：全部未设置时，相关步骤只能 skip，不能 fail，
-        # 平台状态也不受影响（使用者自己决定要不要勾选）。
+        # AI/content declarations are optional: with all unset, those steps
+        # may only skip, never fail, and platform status is unaffected
+        # (the user decides whether to tick them).
         meta = empty_meta()
         meta["title"] = "标题"
         meta["description"] = "简介"

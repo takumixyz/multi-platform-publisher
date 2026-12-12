@@ -1,5 +1,5 @@
 #!/bin/bash
-# 多平台发布助手 — macOS 双击启动
+# Multi-platform publisher - double-click launcher for macOS
 cd "$(dirname "$0")" || exit 1
 
 if ! command -v python3 >/dev/null 2>&1; then

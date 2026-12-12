@@ -1,8 +1,9 @@
-"""「文件检查」：填之前先把一期的问题列清楚。
+"""File check: list an episode's problems before filling anything.
 
-检查项：视频存在/大小、mp4 faststart（moov 在 mdat 之前）、各平台封面
-比例、标题/正文字数、元数据完整性、定时是否在将来、是否已回传过链接
-（防重复发布提醒）。
+Checks: video presence/size, mp4 faststart (moov before mdat), cover
+ratios per platform, title/body lengths, metadata completeness, whether
+the schedule is in the future, and whether links were already reported
+(duplicate-publish warning).
 """
 from __future__ import annotations
 
@@ -17,10 +18,11 @@ from .platforms import PLATFORMS, parse_schedule
 
 
 def check_faststart(path) -> str:
-    """mp4/mov 的 moov 是否在 mdat 之前：'faststart' / 'slow' / 'unknown'。
+    """Whether moov precedes mdat in an mp4/mov: 'faststart' / 'slow' / 'unknown'.
 
-    moov 在前（faststart）时平台能边传边处理、网页也能秒开；
-    在后则要等整个文件传完。只读顶层 box 头，不解析内容。
+    With moov first (faststart) platforms can process while uploading and
+    web playback starts instantly; with moov last the whole file must
+    arrive first. Only top-level box headers are read, never contents.
     """
     try:
         with open(path, "rb") as f:
@@ -34,9 +36,9 @@ def check_faststart(path) -> str:
                     break
                 size, box_type = struct.unpack(">I4s", header)
                 box_type = box_type.decode("latin-1")
-                if size == 1:  # 64 位 largesize
+                if size == 1:  # 64-bit largesize
                     size = struct.unpack(">Q", f.read(8))[0]
-                elif size == 0:  # box 一直延伸到文件尾
+                elif size == 0:  # box extends to end of file
                     size = file_size - offset
                 if size < 8:
                     break
@@ -56,7 +58,7 @@ def _check(level, label, detail=""):
 
 
 def validate_episode(episode: dict, platform_ids, now=None) -> list:
-    """返回检查清单 [{level: ok|warn|error, label, detail}]。"""
+    """Return the checklist [{level: ok|warn|error, label, detail}]."""
     now = now or datetime.now().astimezone()
     checks = []
     meta = load_meta(episode["path"])
@@ -65,7 +67,7 @@ def validate_episode(episode: dict, platform_ids, now=None) -> list:
         checks.append(_check("error", "元数据", meta["error"]))
     elif not meta.get("source"):
         checks.append(_check("warn", "元数据",
-                             "无 publish.json / 发布素材.md，"
+                             "无 publish.json / metadata.md，"
                              "文案为空"))
     else:
         checks.append(_check("ok", "元数据", f"来自 {meta['source']}"))
@@ -93,7 +95,7 @@ def validate_episode(episode: dict, platform_ids, now=None) -> list:
             else:
                 checks.append(_check("warn", "faststart", "无法解析"))
 
-    # 封面：按所选平台需要的比例汇总
+    # Covers: summarize by the ratios the selected platforms need
     covers = episode.get("covers") or {}
     needed = {}
     for pid in platform_ids:
@@ -107,9 +109,9 @@ def validate_episode(episode: dict, platform_ids, now=None) -> list:
                                  f"{os.path.basename(covers[ratio])}（{'、'.join(names)} 用）"))
         else:
             checks.append(_check("warn", f"封面 {ratio.replace('x', ':')}",
-                                 f"缺 封面-{ratio}.jpg，{'、'.join(names)} 封面缺失"))
+                                 f"缺 cover-{ratio}.jpg，{'、'.join(names)} 封面缺失"))
 
-    # 标题/正文字数（按平台）
+    # Title/body lengths (per platform)
     for pid in platform_ids:
         p = PLATFORMS.get(pid)
         if not p:
@@ -145,7 +147,7 @@ def validate_episode(episode: dict, platform_ids, now=None) -> list:
         else:
             checks.append(_check("ok", "定时", f"{dt:%Y-%m-%d %H:%M}"))
 
-    # 防重复发布：links.json 里已有链接的平台提醒
+    # Duplicate-publish guard: warn for platforms already in links.json
     links_file = Path(episode["path"]) / "links.json"
     if links_file.is_file():
         try:

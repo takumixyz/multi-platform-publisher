@@ -74,7 +74,7 @@ AI生成：否
         self.assertFalse(meta["declarations"]["ai_generated"])
         self.assertEqual(meta["save_permission"], "允许保存")
         self.assertIn("第一行简介", meta["description"])
-        self.assertEqual(meta["source"], "发布素材.md")
+        self.assertEqual(meta["source"], "metadata.md")
 
     def test_platform_sections(self):
         meta = parse_publish_md(self.MD)
@@ -89,6 +89,20 @@ AI生成：否
 
 
 class TestLoadMeta(unittest.TestCase):
+    def test_metadata_md_primary_and_legacy_fallback(self):
+        # metadata.md is the primary name; the legacy name still loads,
+        # and metadata.md wins when both exist.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "发布素材.md").write_text("# 旧名标题\n", encoding="utf-8")
+            meta = load_meta(d)
+            self.assertEqual(meta["title"], "旧名标题")
+            self.assertEqual(meta["source"], "发布素材.md")
+            (d / "metadata.md").write_text("# 新名标题\n", encoding="utf-8")
+            meta = load_meta(d)
+            self.assertEqual(meta["title"], "新名标题")
+            self.assertEqual(meta["source"], "metadata.md")
+
     def test_missing_dir(self):
         meta = load_meta("/nonexistent-dir-xyz")
         self.assertIsNone(meta["source"])
@@ -128,7 +142,7 @@ class TestExpandedKeys(unittest.TestCase):
         self.assertEqual(meta["collection"], "合集A")
         self.assertEqual(meta["declaration"], "含有AI生成内容")
         self.assertEqual(meta["yt_category"], "Travel & Events")
-        self.assertEqual(meta["mentions"], ["alice", "bob"])   # @ 去掉
+        self.assertEqual(meta["mentions"], ["alice", "bob"])   # @ stripped
         self.assertEqual(meta["collab"], ["carol", "dave"])
         self.assertEqual(meta["poll_options"], ["去 大理", "不去"])
         self.assertTrue(meta["ai_label"])
@@ -136,7 +150,7 @@ class TestExpandedKeys(unittest.TestCase):
         self.assertFalse(meta["sync_douyin"])
         self.assertTrue(meta["crosspost"])
         self.assertTrue(meta["audience_subtitles"])
-        # source 是来源标记，不被转载来源覆盖
+        # source is the source marker; the repost source must not overwrite it
         self.assertEqual(meta["source"], "publish.json")
 
     def test_resolve_override_preserves_types(self):

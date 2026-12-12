@@ -1,6 +1,6 @@
-"""多平台发布助手。
+"""Multi-platform publisher.
 
-填写各平台上传表单，不点击发布。
+Fills each platform's upload form; never clicks publish.
 """
 
 __version__ = "1.1.0"

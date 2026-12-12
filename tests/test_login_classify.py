@@ -5,7 +5,8 @@ MARKERS = ("扫码登录", "请登录", "登录后", "Sign in", "Log in")
 
 class TestClassifyLogin(unittest.TestCase):
     def test_youtube_signin_page_with_create_account(self):
-        # 实测：YouTube 登录页正文含 "Create account"，不能因此误判已登录
+        # Measured: the YouTube sign-in page body contains "Create account";
+        # that must not make it look signed in
         text = "Sign in to continue to YouTube Email or phone Create account"
         self.assertIs(classify_login("https://studio.youtube.com/", text, MARKERS), True)
 

@@ -1,15 +1,16 @@
-"""平台注册表（可插拔）：每个平台一个 PlatformDef 定义。
+"""Platform registry (pluggable): one PlatformDef per platform.
 
-新增平台 = 在 PLATFORMS 里加一条定义（名称/分组/上传页 URL/封面比例/
-标题字数上限/步骤清单/登录检测标记/选择器提示），步骤推导、校验、
-UI 勾选、填写引擎都会自动覆盖它，不用改别处代码。
+Adding a platform = one more entry in PLATFORMS (name / group / upload
+URL / cover ratios / title limit / step list / sign-in markers /
+selector hints); step derivation, validation, UI checkboxes and the
+fill engine then cover it automatically, with no other code changes.
 
-步骤 kind 决定如何根据一期数据推导就绪状态、以及填写时
-用哪种选择器策略：
+A step's kind decides how readiness is derived from episode data and
+which selector strategy filling uses:
   upload / title / short_title / description / body / tags / topics /
   cover / type / category / decl_ai / decl_original / save_permission /
   chapters / privacy / schedule
-  以及通用可选步骤（key 即元数据键，见 derive_step）：
+  plus generic optional steps (key = metadata key, see derive_step):
   opt_text / opt_select / opt_toggle / opt_chips / reminder /
   yt_chapters / poll / thread
 """
@@ -31,46 +32,47 @@ class StepDef:
     key: str
     label: str
     kind: str
-    ratios: tuple = ()          # kind=cover 时需要的封面比例
-    note_done: str = ""         # 完成时附带的人话说明（可选）
-    max_items: int = 0          # chips/poll/tags 个数上限，0 = 不校验
-    limit: int = 0              # 字数上限（opt_text / poll 单项 / 简介），0 = 不校验
+    ratios: tuple = ()          # cover ratio needed when kind=cover
+    note_done: str = ""         # human-readable note when done (optional)
+    max_items: int = 0          # chips/poll/tags count cap, 0 = unchecked
+    limit: int = 0              # character cap (opt_text / single poll item / description), 0 = unchecked
 
 
 @dataclass
 class FieldDef:
-    """平台详情面板里的一个真实可填字段。
+    """One real fillable field in the platform detail panel.
 
-    key 对应元数据键（可带点，如 declarations.original），与
-    metadata.resolve_for_platform / filler._do_step 消费的键保持一致。
-    type: text / textarea / chips / select / toggle / datetime / cover
+    key is the metadata key (may be dotted, e.g. declarations.original),
+    matching what metadata.resolve_for_platform / filler._do_step
+    consume. type: text / textarea / chips / select / toggle / datetime
+    / cover
     """
     key: str
     label: str
     type: str
-    limit: int = 0              # 字数上限，0 = 不校验
+    limit: int = 0              # character cap, 0 = unchecked
     help: str = ""
     placeholder: str = ""
-    options: tuple = ()         # select 的选项（(value, label) 或纯字符串）
-    ratios: tuple = ()          # cover 的比例槽位
-    max_items: int = 0          # chips 个数上限
+    options: tuple = ()         # select options ((value, label) or plain strings)
+    ratios: tuple = ()          # cover ratio slot
+    max_items: int = 0          # chips count cap
 
 
 @dataclass
 class PlatformDef:
     id: str
     name: str
-    group: str                  # 国内 / 海外
+    group: str                  # domestic / overseas
     upload_url: str
-    url_note: str = ""          # 入口不确定/需校准时写明，不编造深链
-    title_limit: int = 0        # 0 = 不校验
-    body_limit: int = 0         # 正文/文案上限，0 = 不校验
-    covers: tuple = ()          # 需要的封面比例
-    cover_strict: bool = True   # True: 缺指定比例即失败；False: 可用其它比例代替并注明
+    url_note: str = ""          # state it when the entry point is uncertain/needs calibration; no invented deep links
+    title_limit: int = 0        # 0 = unchecked
+    body_limit: int = 0         # body/copy cap, 0 = unchecked
+    covers: tuple = ()          # cover ratios needed
+    cover_strict: bool = True   # True: a missing ratio fails; False: another ratio may substitute, noted
     steps: list = field(default_factory=list)
-    fields: list = field(default_factory=list)   # 详情面板字段 schema（见 PLATFORM_FIELDS）
+    fields: list = field(default_factory=list)   # detail-panel field schema (see PLATFORM_FIELDS)
     login_markers: tuple = ("扫码登录", "请登录", "登录后", "Sign in", "Log in")
-    selectors: dict = field(default_factory=dict)  # 填写的选择器提示（best-effort）
+    selectors: dict = field(default_factory=dict)  # selector hints for filling (best-effort)
 
 
 def _s(key, label, kind=None, ratios=(), note_done="", max_items=0, limit=0):
@@ -78,8 +80,9 @@ def _s(key, label, kind=None, ratios=(), note_done="", max_items=0, limit=0):
                    max_items, limit)
 
 
-# 通用可选步骤的占位选择器（best-effort，首次使用需在真机页面校准；
-# 找不到控件时 filler 如实报跳过手动完成，绝不假报成功）
+# Placeholder selectors for generic optional steps (best-effort; calibrate
+# on the real page at first use; when no control is found the filler
+# honestly reports skipped/manual, never a fake success)
 _SEL_COLLECTION = ["input[placeholder*='合集']", "input[placeholder*='选择合集']"]
 _SEL_LOCATION = ["input[placeholder*='位置']", "input[placeholder*='地点']",
                  "input[placeholder*='添加地点']"]
@@ -88,7 +91,7 @@ _SEL_PLAYLIST = ["input[placeholder*='播放列表']", "input[placeholder*='Play
 
 
 PLATFORMS = {p.id: p for p in [
-    # ---------------- 国内 ----------------
+    # ---------------- domestic ----------------
     PlatformDef(
         id="douyin", name="抖音", group="国内",
         upload_url="https://creator.douyin.com/creator-micro/content/upload",
@@ -259,7 +262,7 @@ PLATFORMS = {p.id: p for p in [
                    "description": ["textarea[placeholder*='简介']", "div[contenteditable]"],
                    "collection": _SEL_COLLECTION},
     ),
-    # ---------------- 海外 ----------------
+    # ---------------- overseas ----------------
     PlatformDef(
         id="youtube", name="YouTube", group="海外",
         upload_url="https://studio.youtube.com",
@@ -367,7 +370,7 @@ PLATFORM_ORDER = list(PLATFORMS.keys())
 CRITICAL_KINDS = {"upload", "title", "short_title", "body"}
 
 
-# ---------------- 平台品牌色 / 头像字（UI 用，无外部 Logo） ----------------
+# ---------------- brand colors / avatar letters (UI only, no external logos) ----------------
 PLATFORM_BRAND = {
     "douyin": ("抖", "#161823"), "xiaohongshu": ("红", "#ff2442"),
     "shipinhao": ("视", "#07c160"), "bilibili": ("B", "#00a1d6"),
@@ -378,7 +381,7 @@ PLATFORM_BRAND = {
     "facebook": ("f", "#1877f2"),
 }
 
-# ---------------- 每平台真实字段 schema（详情面板据此渲染表单） ----------------
+# ---------------- per-platform field schemas (detail panel renders from these) ----------------
 _BILI_CATEGORIES = ("科技", "知识", "生活", "游戏", "影视", "动画", "音乐",
                     "美食", "运动", "汽车", "时尚", "资讯", "舞蹈", "娱乐", "动物圈")
 _XIGUA_CATEGORIES = ("科技", "生活", "游戏", "影视", "音乐", "美食", "三农",
@@ -410,7 +413,7 @@ def _cover(ratios, label="封面", help=""):
                     help=help or "")
 
 
-# 各国内平台的内容声明选项（'' = 保留平台默认）
+# Content-declaration options per domestic platform ('' = keep platform default)
 _DECL_OPTIONS = [("", "保留平台默认"), "含有虚构演绎内容", "含有AI生成内容",
                  "含有营销信息", "内容为转载", "内容为个人观点", "无需标注"]
 _YT_CATEGORIES = ("Film & Animation", "Autos & Vehicles", "Music",
@@ -625,7 +628,8 @@ def _field_public(f: FieldDef) -> dict:
 
 
 def public_platforms() -> list:
-    """给 UI 的平台清单（含字段 schema 与品牌色，不含选择器细节）。"""
+    """Platform list for the UI (field schemas and brand colors,
+    no selector details)."""
     out = []
     for p in PLATFORMS.values():
         letter, color = PLATFORM_BRAND.get(p.id, (p.name[:1], "#6f6c63"))
@@ -643,10 +647,11 @@ def public_platforms() -> list:
 
 
 def platform_readiness(episode: dict, meta: dict, now=None) -> dict:
-    """每平台就绪度：用同一套推导算出待处理项 + 将填标题预览。
+    """Readiness per platform: pending items from the same derivation,
+    plus a preview of the title that will be filled.
 
-    返回 {platform_id: {ready, issues:[{label,note,kind}], preview}}。
-    ready = 没有 fail 步骤（skip 不算问题，如没设定时）。
+    Returns {platform_id: {ready, issues:[{label,note,kind}], preview}}.
+    ready = no fail steps (skips are not problems, e.g. no schedule set).
     """
     out = {}
     for pid, p in PLATFORMS.items():
@@ -664,7 +669,7 @@ def platform_readiness(episode: dict, meta: dict, now=None) -> dict:
 
 
 def parse_schedule(raw):
-    """把定时字符串解析成 aware datetime；解析不了返回 None。"""
+    """Parse a schedule string into an aware datetime; None if unparsable."""
     if not raw:
         return None
     s = str(raw).strip().replace(" ", "T", 1) if "T" not in str(raw) else str(raw).strip()
@@ -697,15 +702,15 @@ def _cover_step(p: PlatformDef, step: StepDef, episode: dict):
         if len(want) > 1:
             return "done", f"已传 {'、'.join(pretty(r) for r in want)}（检查裁剪）"
         return "done", "已上传，检查裁剪"
-    if have:  # 部分比例齐全（如抖音只有横版）
+    if have:  # some ratios present (e.g. Douyin with only landscape)
         return "done", (f"已传 {'、'.join(pretty(r) for r in have)}；"
                         f"缺 {'、'.join(pretty(r) for r in missing)}，请手动补一张")
-    # 指定比例全缺
+    # all specified ratios missing
     fallback = next((r for r in ("4x3", "3x4", "16x9", "any") if covers.get(r)), None)
     if fallback and not p.cover_strict:
         return "done", (f"没有 {pretty(want[0])} 封面，已用 {os.path.basename(covers[fallback])} "
                         f"代替，检查裁剪")
-    names = " / ".join(f"封面-{r}.jpg" for r in missing)
+    names = " / ".join(f"cover-{r}.jpg" for r in missing)
     return "fail", f"缺 {names}"
 
 
@@ -716,7 +721,8 @@ def _truthy(val) -> bool:
 
 
 def _as_items(val) -> list:
-    """meta 里的 chips 值归一成字符串列表（容忍手写 publish.json 的字符串写法）。"""
+    """Normalize a chips value in meta to a string list (tolerates the
+    string form in hand-written publish.json)."""
     if val is None:
         return []
     if isinstance(val, (list, tuple)):
@@ -724,13 +730,15 @@ def _as_items(val) -> list:
     return [x for x in re.split(r"[,，、\s]+", str(val)) if x]
 
 
-# 说明里的一行章节时间戳：00:00 / 0:00 / 1:02:03（行首，可带项目符号）
+# A chapter timestamp line in the description: 00:00 / 0:00 / 1:02:03
+# (line start, optional bullet)
 _CHAPTER_RE = re.compile(
     r"^\s*[-*•]?\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?=\s|$|[-–—:：])")
 
 
 def _derive_yt_chapters(meta: dict):
-    """YouTube 章节：说明里的时间戳须 00:00 开头、≥3 个、递增、间隔≥10 秒。"""
+    """YouTube chapters: timestamps in the description must start at
+    00:00, number at least 3, increase, and be >=10s apart."""
     stamps = []
     for line in str(meta.get("description") or "").splitlines():
         m = _CHAPTER_RE.match(line)
@@ -768,11 +776,13 @@ def _x_body(meta: dict):
 
 
 def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=None):
-    """根据一期真实数据推导单步就绪状态 -> (status, note)。
+    """Derive one step's readiness from real episode data -> (status, note).
 
-    status: done / skip / fail。绝不无条件报成功：缺文件、缺字段、超字数
-    都会如实落到 skip/fail 并写明原因。填写引擎复用同一套前置判断
-    （数据层面的 skip 原因与就绪推导一致，页面层面的失败另行报告）。
+    status: done / skip / fail. Never an unconditional success: missing
+    files, missing fields and over-limit text all land in skip/fail with
+    a reason. The fill engine reuses the same pre-checks (data-level
+    skip reasons match readiness derivation; page-level failures are
+    reported separately).
     """
     now = now or datetime.now().astimezone()
     kind = step.kind
@@ -861,7 +871,8 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
         return "skip", f"未设置，保留平台推荐"
 
     if kind == "decl_ai":
-        # AI 披露为可选项：未设置不阻塞、不提醒，保留平台默认
+        # AI disclosure is optional: unset neither blocks nor warns;
+            # the platform default stands
         if decl.get("ai_generated"):
             return "done", "已标注 AI 生成"
         return "skip", "未设置（可选），保留平台默认"
@@ -956,7 +967,7 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict, now=No
 
 
 def derive_platform_result(platform_id: str, episode: dict, meta: dict, now=None) -> dict:
-    """一个平台的完整结果卡（步骤清单 + 平台状态）。"""
+    """One platform's full result card (step list + platform status)."""
     p = PLATFORMS[platform_id]
     resolved = resolve_for_platform(meta, platform_id)
     steps = []

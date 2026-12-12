@@ -41,7 +41,7 @@ GitHub Actions (`.github/workflows/build.yml`) builds Windows and macOS artifact
 
 ### Python version
 
-Requires Python 3.10+. On Windows double-click `启动-Windows.bat`, on macOS `启动-macOS.command`; the browser opens <http://127.0.0.1:8765>.
+Requires Python 3.10+. On Windows double-click `start-windows.bat`, on macOS `start-macos.command`; the browser opens <http://127.0.0.1:8765>.
 
 ```bash
 python -m onefish serve            # --no-open, --port to change port
@@ -69,7 +69,7 @@ videos/
     cover-4x3.jpg       # 封面-4x3.jpg also works
     cover-3x4.jpg
     cover-16x9.jpg
-    publish.json        # or 发布素材.md
+    publish.json        # or metadata.md (legacy name 发布素材.md also works)
     links.json          # published links, written by the tool
 ```
 
@@ -97,7 +97,7 @@ videos/
 - Omit `schedule` for no schedule. Omit `category` to keep the platform recommendation. `short_title` is the WeChat Channels short title (6–16 characters). `x_char_limit` sets the X text limit, default 280.
 - Option values (`category`, `type`, `privacy`, …) are stored as the platforms' own values, as shown above.
 - `platforms.<id>` overrides any field for that platform. Edits saved in the UI are written there.
-- `发布素材.md` is also accepted; see `examples/sample-episode/` for the format.
+- `metadata.md` is also accepted (the legacy name `发布素材.md` still works); see `examples/sample-episode/` for the format.
 
 ## Platforms
 

@@ -41,7 +41,7 @@ flutter build macos --release
 
 ### Python 版
 
-需要 Python 3.10+。Windows 双击 `启动-Windows.bat`，macOS 双击 `启动-macOS.command`，浏览器打开 <http://127.0.0.1:8765>。
+需要 Python 3.10+。Windows 双击 `start-windows.bat`，macOS 双击 `start-macos.command`，浏览器打开 <http://127.0.0.1:8765>。
 
 ```bash
 python -m onefish serve            # --no-open 不自动开浏览器，--port 换端口
@@ -69,7 +69,7 @@ playwright install chromium
     封面-4x3.jpg        # 也认 cover-4x3.jpg
     封面-3x4.jpg
     封面-16x9.jpg
-    publish.json        # 或 发布素材.md
+    publish.json        # 或 metadata.md（旧名 发布素材.md 也可）
     links.json          # 发布链接，工具写入
 ```
 
@@ -96,7 +96,7 @@ playwright install chromium
 
 - `schedule` 不写为不定时。`category` 不写为平台推荐。`short_title` 为视频号短标题（6–16 字）。`x_char_limit` 为 X 正文上限，默认 280。
 - `platforms.<id>` 覆盖该平台的任意字段。界面里保存的修改也写到这里。
-- 也可以用 `发布素材.md`，格式见 `examples/sample-episode/`（格式参考）。
+- 也可以用 `metadata.md`（旧名 `发布素材.md` 仍可读），格式见 `examples/sample-episode/`（格式参考）。
 
 ## 平台
 

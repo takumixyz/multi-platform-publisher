@@ -1,9 +1,9 @@
-"""命令行入口：
+"""Command-line entry point:
 
-  python -m onefish serve [--port 8765] [--root 成品目录] [--no-open]
-  python -m onefish make-sample [目录]     生成数据（默认 ~/onefish-sample）
-  python -m onefish check <一期目录>       命令行检查一期（JSON 输出）
-  python -m onefish check-login <平台id...>  检查登录状态（JSON 输出）
+  python -m onefish serve [--port 8765] [--root EPISODES_DIR] [--no-open]
+  python -m onefish make-sample [DIR]      generate sample data (default ~/onefish-sample)
+  python -m onefish check <EPISODE_DIR>    check one episode from the CLI (JSON out)
+  python -m onefish check-login <platform-id...>  check login state (JSON out)
 """
 from __future__ import annotations
 

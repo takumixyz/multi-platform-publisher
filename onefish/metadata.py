@@ -1,28 +1,30 @@
-"""每期元数据解析：publish.json（优先）或 发布素材.md。
+"""Per-episode metadata parsing: publish.json (preferred), metadata.md,
+or the legacy 发布素材.md.
 
-两种格式最终都归一成同一个 dict（EpisodeMeta 只是普通 dict，方便 JSON 往返）：
+Both formats normalize to the same dict (EpisodeMeta is a plain dict, for
+easy JSON round-trips):
 
     {
       "title": str, "short_title": str, "description": str,
       "tags": [str, ...],
       "schedule": "2026-12-13T20:00:00+08:00" | None,
       "declarations": {"ai_generated": bool, "original": bool},
-      "category": str,          # 分区（B站/西瓜等）
-      "type": str,              # 类型：自制/转载（B站）
-      "save_permission": str,   # 保存权限（抖音）
-      "chapters": str,          # 视频章节（抖音）
-      "privacy": str,           # 隐私（TikTok）
+      "category": str,          # category (Bilibili/Xigua etc.)
+      "type": str,              # type: original/repost (Bilibili)
+      "save_permission": str,   # save permission (Douyin)
+      "chapters": str,          # video chapters (Douyin)
+      "privacy": str,           # privacy (TikTok)
       "collection"/"location"/"declaration"/"linked_article"/"topic"/
       "source"/"subtitles"/"super_topic"/"domain"/"originality"/
       "playlist"/"yt_category"/"made_for_kids"/"license"/
       "allow_comments"/"allow_duet"/"allow_stitch"/"branded_content"/
-      "alt_text"/"poll_duration": str,   # 各平台可选字段（见 platforms.PLATFORM_FIELDS）
+      "alt_text"/"poll_duration": str,   # optional per-platform fields (see platforms.PLATFORM_FIELDS)
       "mentions"/"collab"/"poll_options": [str, ...],
       "audience_subtitles"/"sync_douyin"/"ai_label"/"crosspost"/
       "thread": bool,
-      "x_char_limit": int,      # X 正文上限（Premium 可调大）
-      "platforms": {platform_id: {字段覆盖...}},
-      "source": "publish.json" | "发布素材.md" | None,
+      "x_char_limit": int,      # X body limit (Premium can raise it)
+      "platforms": {platform_id: {field overrides...}},
+      "source": "publish.json" | "metadata.md" | "发布素材.md" | None,
     }
 """
 from __future__ import annotations
@@ -32,9 +34,11 @@ import re
 from pathlib import Path
 
 META_JSON = "publish.json"
-META_MD = "发布素材.md"
+META_MD = "metadata.md"
+META_MD_LEGACY = "发布素材.md"  # legacy name, still read
+META_MD_NAMES = (META_MD, META_MD_LEGACY)
 
-# 发布素材.md 里认的键名（中文/英文都可）
+# Keys recognized in metadata.md / legacy 发布素材.md (Chinese or English)
 _KEY_ALIASES = {
     "标题": "title", "title": "title",
     "短标题": "short_title", "short_title": "short_title",
@@ -51,7 +55,7 @@ _KEY_ALIASES = {
     "ai生成": "ai_generated", "AI生成": "ai_generated", "ai_generated": "ai_generated",
 }
 
-# 发布素材.md 里认的平台小节标题 -> platform id
+# Platform section headings recognized in the md file -> platform id
 _PLATFORM_SECTIONS = {
     "抖音": "douyin", "小红书": "xiaohongshu", "视频号": "shipinhao",
     "b站": "bilibili", "B站": "bilibili", "哔哩哔哩": "bilibili",
@@ -68,8 +72,9 @@ _TRUE_WORDS = {"是", "true", "yes", "y", "1", "有", "声明", "原创"}
 _FALSE_WORDS = {"否", "false", "no", "n", "0", "无", "不声明", "非原创", ""}
 
 
-# 各平台可选字段的键分类：normalize / resolve / save 共用同一套口径，
-# 新增平台字段时把键加进对应元组即可，不用改三处逻辑。
+# Key classes for optional per-platform fields: normalize / resolve / save
+# share one definition; add a new field's key to the right tuple instead
+# of touching three places.
 STRING_KEYS = ("title", "short_title", "description", "category", "type",
                "save_permission", "chapters", "privacy",
                "collection", "location", "declaration", "linked_article",
@@ -78,7 +83,7 @@ STRING_KEYS = ("title", "short_title", "description", "category", "type",
                "license", "allow_comments", "allow_duet", "allow_stitch",
                "branded_content", "alt_text", "poll_duration")
 LIST_KEYS = ("tags", "mentions", "collab", "poll_options")
-# mentions / collab 存不带 @ 的用户名（填写时再加 @）
+# mentions / collab store usernames without @ (added back when filling)
 _AT_KEYS = ("mentions", "collab")
 BOOL_KEYS = ("audience_subtitles", "sync_douyin", "ai_label",
              "crosspost", "thread")
@@ -98,7 +103,8 @@ def empty_meta(source=None) -> dict:
 
 
 def _clean_tags(raw) -> list:
-    """把 'a, b #c、d' 或 list 归一成去重保序的标签列表（不带 #）。"""
+    """Normalize 'a, b #c' or a list into a deduped, order-preserving
+    tag list (without #)."""
     if raw is None:
         return []
     if isinstance(raw, (list, tuple)):
@@ -114,9 +120,11 @@ def _clean_tags(raw) -> list:
 
 
 def _clean_list(raw, strip_at=False, split_ws=True) -> list:
-    """chips 类列表归一：去重保序、去空白；mentions/collab 再去掉开头的 @。
+    """Normalize a chips-style list: dedupe, keep order, trim blanks;
+    mentions/collab also lose their leading @.
 
-    poll_options 不按空白切分（选项本身可以带空格），只按逗号/顿号/换行切。
+    poll_options is not split on whitespace (options may contain spaces),
+    only on commas and newlines.
     """
     if raw is None:
         return []
@@ -157,7 +165,7 @@ def _as_bool(raw, default=False) -> bool:
 
 
 def _normalize(raw: dict, source) -> dict:
-    """把任意来源的原始 dict 归一成标准 meta。"""
+    """Normalize a raw dict from any source into standard meta."""
     meta = empty_meta(source)
     if not isinstance(raw, dict):
         return meta
@@ -169,8 +177,9 @@ def _normalize(raw: dict, source) -> dict:
     for key in BOOL_KEYS:
         if key in raw:
             meta[key] = _as_bool(raw[key])
-    # "source" 与来源标记同名：全局层不让转载来源覆盖它，
-    # B站的转载来源写在 platforms.bilibili.source 覆盖段里。
+    # "source" collides with the source marker: at the global level the
+    # repost source must not overwrite it; Bilibili's repost source goes
+    # in the platforms.bilibili.source override instead.
     meta["source"] = source
     sched = raw.get("schedule")
     meta["schedule"] = str(sched).strip() if sched else None
@@ -183,12 +192,12 @@ def _normalize(raw: dict, source) -> dict:
     if isinstance(decl, dict):
         meta["declarations"]["ai_generated"] = _as_bool(decl.get("ai_generated"))
         meta["declarations"]["original"] = _as_bool(decl.get("original"))
-    # 顶层也允许直接写 original / ai_generated
+    # original / ai_generated may also be written at the top level
     if "original" in raw:
         meta["declarations"]["original"] = _as_bool(raw["original"])
     if "ai_generated" in raw:
         meta["declarations"]["ai_generated"] = _as_bool(raw["ai_generated"])
-    # 平台专属段：bilibili/douyin/... 或 platforms: {...}
+    # Per-platform sections: bilibili/douyin/... or platforms: {...}
     platforms = {}
     if isinstance(raw.get("platforms"), dict):
         platforms.update(raw["platforms"])
@@ -207,15 +216,19 @@ def parse_publish_json(text: str) -> dict:
 _KV_RE = re.compile(r"^\s*[-*]?\s*([^:：]{1,12})\s*[:：]\s*(.*)$")
 
 
-def parse_publish_md(text: str) -> dict:
-    """解析 发布素材.md。
+def parse_publish_md(text: str, source: str = META_MD) -> dict:
+    """Parse metadata.md (or the legacy 发布素材.md).
 
-    认的写法（宽松）：
-      # 标题行                 -> 若没写「标题：」，第一个 # 标题当标题
-      标题：xxx / 短标题：xxx / 标签：a, b #c / 定时：2026-12-13 20:00
-      分区：科技 / 原创：是 / AI生成：否 / 保存权限：允许 / 视频章节：智能生成
-      ## 简介                  -> 该小节正文（多行）作简介；也认 ## 正文/说明/文案
-      ## B站                   -> 平台覆盖小节，里面同样写 标题：/分区：等
+    Accepted syntax (lenient; keys may be Chinese or English):
+      # Title line             -> first # heading is the title unless a
+                                  title key is given
+      key: value lines         -> title/short_title/tags/schedule/category/
+                                  original/ai_generated/save_permission/
+                                  chapters, in Chinese or English
+      ## Description           -> section body (multi-line) is the
+                                  description; Chinese headings work too
+      ## Bilibili              -> per-platform override section, same
+                                  key: value lines inside
     """
     raw: dict = {}
     platforms: dict = {}
@@ -261,7 +274,7 @@ def parse_publish_md(text: str) -> dict:
             else:
                 target[key] = value
             continue
-        # 平台小节里的自由文本行当该平台简介
+        # Free-text lines in a platform section become that platform's description
         if section and stripped:
             plat_desc[section] = (plat_desc.get(section, "") + "\n" + stripped).strip()
 
@@ -273,11 +286,12 @@ def parse_publish_md(text: str) -> dict:
         if body:
             platforms.setdefault(pid, {})["description"] = body
     raw["platforms"] = platforms
-    return _normalize(raw, META_MD)
+    return _normalize(raw, source)
 
 
 def load_meta(episode_dir) -> dict:
-    """从一期文件夹读元数据；publish.json 优先，其次 发布素材.md，都没有返回空 meta。"""
+    """Read metadata from an episode folder: publish.json first, then
+    metadata.md, then the legacy 发布素材.md; empty meta if none."""
     d = Path(episode_dir)
     pj = d / META_JSON
     if pj.is_file():
@@ -287,28 +301,30 @@ def load_meta(episode_dir) -> dict:
             meta = empty_meta(META_JSON)
             meta["error"] = f"publish.json 解析失败：{exc}"
             return meta
-    md = d / META_MD
-    if md.is_file():
-        try:
-            return parse_publish_md(md.read_text(encoding="utf-8"))
-        except OSError as exc:
-            meta = empty_meta(META_MD)
-            meta["error"] = f"发布素材.md 读取失败：{exc}"
-            return meta
+    for name in META_MD_NAMES:
+        md = d / name
+        if md.is_file():
+            try:
+                return parse_publish_md(md.read_text(encoding="utf-8"), name)
+            except OSError as exc:
+                meta = empty_meta(name)
+                meta["error"] = f"{name} 读取失败：{exc}"
+                return meta
     return empty_meta(None)
 
 
 def resolve_for_platform(meta: dict, platform_id: str) -> dict:
-    """把全局 meta 与该平台的覆盖段合并，得到填写时实际用的字段。"""
+    """Merge global meta with the platform override: the fields actually
+    used when filling."""
     out = {}
     for k, v in meta.items():
         if k in ("platforms", "source"):
             continue
-        # 列表/字典拷贝一份，免得调用方改 resolved 时污染原始 meta
+        # Copy lists/dicts so callers mutating resolved cannot pollute meta
         out[k] = list(v) if isinstance(v, list) else \
             dict(v) if isinstance(v, dict) else v
     out["declarations"] = dict(meta.get("declarations") or {})
-    out.setdefault("source", "")   # 转载来源（平台覆盖段填充，见上）
+    out.setdefault("source", "")   # repost source (filled from the platform override, see above)
     override = (meta.get("platforms") or {}).get(platform_id) or {}
     for key, val in override.items():
         if key in LIST_KEYS:
@@ -340,14 +356,17 @@ def resolve_for_platform(meta: dict, platform_id: str) -> dict:
 
 
 def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
-    """把某平台的字段覆盖写回这一期的 publish.json 的 platforms.<id>。
+    """Write a platform's field overrides back to platforms.<id> in this
+    episode's publish.json.
 
-    - 已有 publish.json：读原始 JSON，只动 platforms.<id> 段，其余原样保留。
-    - 只有 发布素材.md：以解析出的 meta 为底新建 publish.json（md 不动），
-      并在返回值里注明 created=True，UI 会提示用户此后以 publish.json 为准。
-    - 都没有：新建 publish.json。
-    values 的键可带点（declarations.original），chapters 接受 bool。
-    返回 {"created": bool, "note": str}。
+    - publish.json exists: read the raw JSON, touch only platforms.<id>,
+      keep everything else as-is.
+    - Only an md file (metadata.md / legacy 发布素材.md): create
+      publish.json from the parsed meta (md untouched) and return
+      created=True so the UI can tell the user publish.json now wins.
+    - Neither: create publish.json.
+    Keys in values may be dotted (declarations.original); chapters
+    accepts bool. Returns {"created": bool, "note": str}.
     """
     d = Path(episode_dir)
     pj = d / META_JSON
@@ -363,7 +382,7 @@ def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
     else:
         meta = load_meta(d)
         raw = {k: v for k, v in meta.items() if k not in ("source", "error")}
-        if meta.get("source") == META_MD:
+        if meta.get("source") in META_MD_NAMES:
             note = "已新建 publish.json"
         else:
             note = "已新建 publish.json"
@@ -377,7 +396,7 @@ def save_platform_override(episode_dir, platform_id: str, values: dict) -> dict:
         platforms[platform_id] = override
     for key, val in (values or {}).items():
         if key == "cover":
-            continue  # 封面是文件，不是元数据
+            continue  # the cover is a file, not metadata
         if key == "chapters" and isinstance(val, bool):
             val = "智能生成" if val else ""
         if "." in key:

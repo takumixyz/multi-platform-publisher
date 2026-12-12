@@ -4,7 +4,7 @@ Desktop app for Windows / macOS. Scans a local folder of finished episodes, edit
 
 Interface language defaults to English; change it in Settings (English / 简体中文 / 繁體中文 / 日本語 / 한국어 / Español). [中文说明](README.zh-CN.md)
 
-Data format matches the Python version: `publish.json` / `发布素材.md`, per-platform overrides written back to `platforms.<id>`, published links in `links.json`. See the repository root README for the format.
+Data format matches the Python version: `publish.json` / `metadata.md` (legacy `发布素材.md` still read), per-platform overrides written back to `platforms.<id>`, published links in `links.json`. See the repository root README for the format.
 
 ## Run
 
