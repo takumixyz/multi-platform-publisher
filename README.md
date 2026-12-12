@@ -1,0 +1,143 @@
+# Multi-Platform Publisher
+
+Fills the upload forms of 13 platforms from a local folder of video, covers, and copy. It never clicks Publish; you confirm on each platform page.
+
+![Multi-Platform Publisher](docs/images/main.png)
+
+The interface language defaults to English and can be changed in Settings: English / 简体中文 / 繁體中文 / 日本語 / 한국어 / Español. [中文说明](README.zh-CN.md)
+
+Two versions share one folder convention:
+
+- `app/`: Flutter desktop app (Windows / macOS). Scan, edit, check; filling opens the upload page and copies the text.
+- Python version: local web UI. With Playwright installed it can fill upload pages automatically.
+
+## Download
+
+Packaged builds are on the GitHub Releases page:
+
+- Windows: `Multi-Platform-Publisher-<version>-windows-setup.exe` (installer) or `-windows-portable.zip` (unzip and run). The installer is unsigned; SmartScreen may warn on first run — choose "More info" → "Run anyway".
+- macOS: `Multi-Platform-Publisher-<version>-macos.dmg` — open it and drag the app to Applications (a `.zip` is also provided). The app is ad-hoc signed, not notarized; on first open, right-click the app → Open.
+
+On first launch a short setup wizard asks for language, root folder, default platforms, and sign-in checks. Selecting a platform whose sign-in is not confirmed shows a warning with a check action; sign-in state is kept locally and re-checked after 7 days.
+
+Releases are built by `.github/workflows/release.yml` on `v*` tags (Windows installer via Inno Setup, macOS DMG via `packaging/macos/make-dmg.sh`).
+
+## Run from source
+
+### Flutter app
+
+Requires the Flutter SDK (stable).
+
+```bash
+cd app
+flutter pub get
+flutter run -d windows    # or macos
+flutter build windows --release
+flutter build macos --release
+```
+
+GitHub Actions (`.github/workflows/build.yml`) builds Windows and macOS artifacts.
+
+### Python version
+
+Requires Python 3.10+. On Windows double-click `启动-Windows.bat`, on macOS `启动-macOS.command`; the browser opens <http://127.0.0.1:8765>.
+
+```bash
+python -m onefish serve            # --no-open, --port to change port
+python -m onefish check <episode>  # check one episode, JSON output
+python -m unittest discover -s tests
+```
+
+Automatic filling needs Playwright:
+
+```bash
+pip install -r requirements-optional.txt
+playwright install chromium
+```
+
+On first launch, choose the root folder of finished episodes (remembered for next time). After clicking Fill, sign in to each platform in the browser pages that open.
+
+## Folder convention
+
+Each subfolder of the root is one episode:
+
+```
+videos/
+  ep01-ride/
+    video.mp4           # .mp4/.mov/.mkv/.webm; largest wins
+    cover-4x3.jpg       # 封面-4x3.jpg also works
+    cover-3x4.jpg
+    cover-16x9.jpg
+    publish.json        # or 发布素材.md
+    links.json          # published links, written by the tool
+```
+
+`publish.json`:
+
+```json
+{
+  "title": "Weekend in Dali: 40 km around Erhai",
+  "short_title": "Erhai ride 40km",
+  "description": "From Caicun pier along the lakeside path to Xizhou.",
+  "tags": ["travel", "Dali", "Erhai"],
+  "schedule": "2026-12-13T20:00:00+08:00",
+  "declarations": {"ai_generated": false, "original": true},
+  "category": "生活",
+  "type": "自制",
+  "save_permission": "允许保存",
+  "chapters": "智能生成",
+  "privacy": "公开",
+  "platforms": {
+    "xiaohongshu": {"title": "Erhai ride 40km"}
+  }
+}
+```
+
+- Omit `schedule` for no schedule. Omit `category` to keep the platform recommendation. `short_title` is the WeChat Channels short title (6–16 characters). `x_char_limit` sets the X text limit, default 280.
+- Option values (`category`, `type`, `privacy`, …) are stored as the platforms' own values, as shown above.
+- `platforms.<id>` overrides any field for that platform. Edits saved in the UI are written there.
+- `发布素材.md` is also accepted; see `examples/sample-episode/` for the format.
+
+## Platforms
+
+| Platform | id | Upload entry | Cover | Limit |
+|---|---|---|---|---|
+| Douyin | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | Title ≤55 |
+| Xiaohongshu | xiaohongshu | creator.xiaohongshu.com/publish/publish | 3:4 | Title ≤20 |
+| WeChat Channels | shipinhao | channels.weixin.qq.com/platform/post/create | 3:4 | Short title ≤16 |
+| Bilibili | bilibili | member.bilibili.com/platform/upload/video/frame | 4:3 | Title ≤80 |
+| Kuaishou | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | Title ≤50 |
+| Weibo | weibo | studio.weibo.com | 16:9 | Text ≤2000 |
+| Zhihu | zhihu | zhihu.com/creator | 16:9 | Title ≤50 |
+| Xigua Video | xigua | studio.ixigua.com | 16:9 | Title ≤30 |
+| YouTube | youtube | studio.youtube.com | 16:9 | Title ≤100 |
+| TikTok | tiktok | tiktok.com/tiktokstudio/upload | 3:4 | Caption ≤2200 |
+| X | x | x.com/compose/post | — | Text ≤280 |
+| Instagram | instagram | instagram.com | 3:4 | Caption ≤2200 |
+| Facebook | facebook | business.facebook.com | 3:4 | — |
+
+## Limitations
+
+Automating uploads may violate some platforms' terms of service. Use at your own risk; you are responsible for your accounts and content.
+
+- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.onefish/snapshots/`); adjust `selectors` in `onefish/platforms.py` from the snapshot.
+- The upload entries for Weibo, Zhihu, Xigua, Instagram, and Facebook need checking on first use.
+- The Flutter app does no browser automation: open the upload page and paste the copied text. Use the Python version for automatic filling.
+- Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in a local browser profile (`~/.onefish/browser-profile/`).
+- Runs locally; the UI binds to `127.0.0.1` only.
+
+## Layout
+
+```
+app/        Flutter desktop app
+onefish/    Python core (scan, parse, validate, fill)
+web/        Python version UI
+examples/   Format reference
+tests/      Tests
+```
+
+Platform icons from [Simple Icons](https://simpleicons.org) (CC0); trademarks belong to their owners. The Xigua Video icon is hand-drawn.
+
+Inspired by @jinchenma_ai's post and Maidang's publishing assistant; this is an independent implementation.
+
+MIT License
