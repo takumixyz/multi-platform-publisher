@@ -17,6 +17,7 @@ Packaged builds are on the GitHub Releases page:
 
 - Windows: `Multi-Platform-Publisher-<version>-windows-setup.exe` (installer) or `-windows-portable.zip` (unzip and run). The installer is unsigned; SmartScreen may warn on first run — choose "More info" → "Run anyway".
 - macOS: `Multi-Platform-Publisher-<version>-macos.dmg` — open it and drag the app to Applications (a `.zip` is also provided). The app is ad-hoc signed, not notarized; on first open, right-click the app → Open.
+- macOS (Homebrew): `brew install --cask takumixyz/tap/multi-platform-publisher` — the cask removes the quarantine attribute after install, so the first-open warning does not appear.
 
 On first launch a short setup wizard asks for language, root folder, default platforms, and sign-in checks. Selecting a platform whose sign-in is not confirmed shows a warning with a check action; sign-in state is kept locally and re-checked after 7 days.
 
