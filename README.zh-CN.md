@@ -54,7 +54,7 @@ python -m publisher serve            # --no-open 不自动开浏览器，--port 
 python -m unittest discover -s tests
 ```
 
-### 对 agent 友好：Skill、CLI、MCP
+## 给 Agent 的使用指南
 
 本项目自带 agent skill，你的 AI agent 可以直接调用朱雀。三种接入方式，
 按你的 agent 支持哪种选：
@@ -81,15 +81,31 @@ AI 披露可选、登录归用户），`skills/fama/references/` 下有各平台
 下不弹任何提示：
 
 ```bash
-fama platforms --json
-fama scan ~/videos --json
-fama plan ep01 --root ~/videos --all --json
-fama fill ep01 --platforms bilibili,youtube --dry-run --json
-fama copy ep01 --all --json
-fama doctor --json
+cd multi-platform-publisher && pip install .
+pip install playwright && playwright install chromium   # 真实填写才需要
 ```
 
-完整约定（命令、schema、退出码、agent 工作流）：[docs/cli.md](docs/cli.md)。
+推荐的 agent 工作流（始终带 `--json`，解析 stdout 上唯一的 JSON 信封，
+并检查退出码）：
+
+```bash
+fama doctor --json                                   # 环境检查
+fama workspace switch ~/videos --json                # 设置成品根目录
+fama scan --json                                     # 选一期
+fama plan ep01 --all --json                          # 各平台就绪情况
+fama fill ep01 --platforms bilibili,youtube --dry-run --json
+# 把计划给用户看，用户确认平台后再真实填写：
+fama fill ep01 --platforms bilibili,youtube --hold --json
+# 页面保持打开，用户自己检查并点击发布；之后记录发布链接：
+echo '{"bilibili":"https://www.bilibili.com/video/BV..."}' \
+  | fama links ep01 set --stdin --json
+fama links ep01 get --json
+```
+
+其他常用命令：`fama platforms [--fields] --json`、
+`fama validate|show|copy ep01 --json`、`fama check-login --all --json`、
+`fama init <目录> --json`、`fama schema [命令] --json`。
+完整约定见 [docs/cli.md](docs/cli.md)。
 
 **3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（12 个工具，
 fill 默认 dry-run，永不点击发布）：
@@ -100,6 +116,38 @@ fill 默认 dry-run，永不点击发布）：
 
 agent 进仓库先读 [AGENTS.md](AGENTS.md)。Python API 与 schema 见
 [docs/agent-api.md](docs/agent-api.md)。
+
+**4. 单集约定（agent 读写的数据）。** 工作根目录下每个子文件夹为一期：
+视频文件（`.mp4/.mov/.mkv/.webm`，多个取最大）、封面
+`cover-4x3.jpg` / `cover-3x4.jpg` / `cover-16x9.jpg`（旧名
+`封面-*.jpg` 也认）、`publish.json`（或 `metadata.md`，旧名
+`发布素材.md` 也认），含 `title`、`description`、`tags`，可选
+`schedule`、`declarations`，各平台覆盖写在 `platforms.<id>` 下；
+`links.json` 存发布链接，由工具写入。完整示例见下方「文件夹约定」；
+schema 见 `skills/fama/references/schema.md` 与
+`docs/schemas/publish.schema.json`。新建一期：
+`fama init <目录> --title "..." --json`。
+
+**5. Agent 硬规则。**
+
+- 只填不发：永不点击发布或定时确认，永不声称已发布。
+- AI/内容披露是可选项：`declarations.ai_generated` 与各平台声明字段
+  默认关/未设置，只有用户明确要求才设置，永不因此阻塞就绪。
+- 登录归用户：用户在朱雀打开的浏览器 profile 里自己扫码/OAuth 登录；
+  永不索要或输入密码、验证码。`check-login` 是启发式判断，
+  `logged_in: null` 表示未知，不等于已登录。
+- 真实填写前先 dry-run、把计划给用户看、用户确认平台后再填。
+  自动化上传可能违反平台使用条款，后果由用户自负。
+
+**6. 退出码与错误处理。** `0` 成功（plan 表示全部就绪）· `1` 通用错误
+· `2` 用法错误（平台 id 写错、stdin JSON 不合法）· `3` 未找到
+（单集/根目录/配置键）· `4` 校验问题（plan 未就绪、未登录/登录未知），
+按报告的问题修复后重试 · `5` 环境问题（缺 Playwright、doctor 不健康）
+· `6` fill 完成但有平台失败。`--json` 模式下错误也是单个信封：
+`{"ok":false,"schema":"fama.error/v1","error":{"code":...,
+"message":...,"hint":...}}`，按 `code`/`hint` 行动，不要解析人类文本。
+机器模式不弹提示；真实 `fill --hold` 等 stdin EOF，应放后台会话运行，
+用户发布完再结束 stdin。
 
 自动填写需要 Playwright：
 

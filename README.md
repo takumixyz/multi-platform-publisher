@@ -54,7 +54,7 @@ python -m publisher serve            # --no-open, --port to change port
 python -m unittest discover -s tests
 ```
 
-### For agents: skill, CLI, MCP
+## For agents
 
 This project ships an agent skill so your AI agent can drive Fama
 directly. Three ways in, pick what your agent supports:
@@ -83,16 +83,32 @@ command supports `--json` (one stable envelope on stdout), meaningful
 exit codes, and no prompts in machine mode:
 
 ```bash
-fama platforms --json
-fama scan ~/videos --json
-fama plan ep01 --root ~/videos --all --json
-fama fill ep01 --platforms bilibili,youtube --dry-run --json
-fama copy ep01 --all --json
-fama doctor --json
+cd multi-platform-publisher && pip install .
+pip install playwright && playwright install chromium   # real fill only
 ```
 
-Full contract (commands, schemas, exit codes, agent workflow):
-[docs/cli.md](docs/cli.md).
+Recommended agent workflow (always `--json`; parse the single envelope
+on stdout, check the exit code):
+
+```bash
+fama doctor --json                                   # environment check
+fama workspace switch ~/videos --json                # set episode root
+fama scan --json                                     # pick an episode id
+fama plan ep01 --all --json                          # readiness per platform
+fama fill ep01 --platforms bilibili,youtube --dry-run --json
+# show the plan to the user; only after they confirm:
+fama fill ep01 --platforms bilibili,youtube --hold --json
+# pages stay open; the user reviews and clicks Publish themselves.
+# then record the published links:
+echo '{"bilibili":"https://www.bilibili.com/video/BV..."}' \
+  | fama links ep01 set --stdin --json
+fama links ep01 get --json
+```
+
+Other useful commands: `fama platforms [--fields] --json`,
+`fama validate|show|copy ep01 --json`, `fama check-login --all --json`,
+`fama init <dir> --json`, `fama schema [command] --json`.
+Full contract: [docs/cli.md](docs/cli.md).
 
 **3. MCP.** MCP-capable agents can drive the same operations as tools
 (12 tools, fill is dry-run by default, never publishes):
@@ -103,6 +119,45 @@ Full contract (commands, schemas, exit codes, agent workflow):
 
 Agents landing in this repo: start with [AGENTS.md](AGENTS.md).
 Python API and schemas: [docs/agent-api.md](docs/agent-api.md).
+
+**4. Episode convention (what agents read/write).** One subfolder per
+episode under the workspace root: the video file
+(`.mp4/.mov/.mkv/.webm`, largest wins), covers `cover-4x3.jpg` /
+`cover-3x4.jpg` / `cover-16x9.jpg`, and `publish.json` (or
+`metadata.md`) with `title`, `description`, `tags`, optional
+`schedule`, `declarations`, and per-platform overrides under
+`platforms.<id>`; `links.json` holds published links, written by the
+tool. Full example below under Folder convention; schema:
+`skills/fama/references/schema.md`, `docs/schemas/publish.schema.json`.
+Create one with `fama init <dir> --title "..." --json`.
+
+**5. Hard rules for agents.**
+
+- Fill only, never publish: never click Publish or schedule-confirm,
+  never claim something was published.
+- AI/content disclosure is opt-in: `declarations.ai_generated` and
+  per-platform declaration fields default off/unset; set them only
+  when the user explicitly asks, never block readiness on them.
+- Login belongs to the user: they sign in themselves (QR/OAuth) in
+  the browser profile Fama opens; never ask for or type passwords or
+  verification codes. `check-login` is heuristic — `logged_in: null`
+  means unknown, not signed in.
+- Dry-run before real fill, show the user the plan, real-fill only
+  after they confirm platforms. Automating uploads may violate some
+  platforms' terms of service; the user is responsible for their
+  accounts and content.
+
+**6. Exit codes and errors.** `0` success (plan: all ready) · `1`
+generic error · `2` usage error (bad platform id, invalid stdin JSON)
+· `3` not found (episode/root/config key) · `4` validation (plan not
+ready, signed-out/unknown login) — fix the reported issues and retry ·
+`5` environment (Playwright missing, doctor unhealthy) · `6` fill
+finished with failed platforms. Errors in `--json` mode are one
+envelope: `{"ok":false,"schema":"fama.error/v1","error":{"code":...,
+"message":...,"hint":...}}` — act on `code`/`hint`, do not scrape
+human text. No prompts in machine mode; real `fill --hold` waits for
+stdin EOF, so run it in a background session and end stdin after the
+user has published.
 
 Automatic filling needs Playwright:
 
