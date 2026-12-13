@@ -5,14 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "multi-platform-publisher"
 version = "1.2.0"
-description = "多平台视频发布填写工具"
+description = "Fama / 朱雀 — fill upload forms on 13 platforms; never clicks Publish"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = []
 
 [project.scripts]
-multi-platform-publisher = "publisher.__main__:main"
+fama = "publisher.cli:main"
+multi-platform-publisher = "publisher.cli:main"
 
 [project.optional-dependencies]
 real-fill = ["playwright>=1.40"]

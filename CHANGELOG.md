@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Agent-friendly surfaces over the same engine, fill-only as always:
+  - CLI: `pip install .` provides `fama` (alias
+    `multi-platform-publisher`; `python -m publisher` identical).
+    Every command supports `--json` (one stable envelope on stdout),
+    meaningful exit codes, no prompts in machine mode. Commands:
+    platforms/scan/show/validate/plan/copy/fill/links/check-login/
+    workspace/config/doctor/schema/init, plus legacy serve/make-sample.
+    See `docs/cli.md`.
+  - MCP server: `fama mcp` (stdio, JSON-RPC 2.0, stdlib only) exposes
+    12 tools; fill is dry-run by default and never clicks Publish.
+  - Python API `publisher.agent_api` with versioned envelope, stable
+    error codes, fill idempotency keys, and JSON Schemas under
+    `docs/schemas/`. See `docs/agent-api.md`.
+  - Agent skill shipped in-repo at `skills/fama/` for external agents:
+    copy it into your agent's skills directory or point the agent at
+    `skills/fama/SKILL.md` (cookbook over the CLI, safety rules
+    included; bundled wrapper script as fallback when the CLI cannot
+    be installed). Repo-root `AGENTS.md` is the agent entry point.
+
 ## 1.2.0 — 2026-12-12
 
 - Per-language app names from mythology: Fama (English), 朱雀

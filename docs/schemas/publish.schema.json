@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "publish.schema.json",
+  "title": "publish.json episode metadata",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "short_title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string"
+    },
+    "save_permission": {
+      "type": "string"
+    },
+    "chapters": {
+      "type": "string"
+    },
+    "privacy": {
+      "type": "string"
+    },
+    "collection": {
+      "type": "string"
+    },
+    "location": {
+      "type": "string"
+    },
+    "declaration": {
+      "type": "string"
+    },
+    "linked_article": {
+      "type": "string"
+    },
+    "topic": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "subtitles": {
+      "type": "string"
+    },
+    "super_topic": {
+      "type": "string"
+    },
+    "domain": {
+      "type": "string"
+    },
+    "originality": {
+      "type": "string"
+    },
+    "playlist": {
+      "type": "string"
+    },
+    "yt_category": {
+      "type": "string"
+    },
+    "made_for_kids": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "allow_comments": {
+      "type": "string"
+    },
+    "allow_duet": {
+      "type": "string"
+    },
+    "allow_stitch": {
+      "type": "string"
+    },
+    "branded_content": {
+      "type": "string"
+    },
+    "alt_text": {
+      "type": "string"
+    },
+    "poll_duration": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mentions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "collab": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "poll_options": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "audience_subtitles": {
+      "type": "boolean"
+    },
+    "sync_douyin": {
+      "type": "boolean"
+    },
+    "ai_label": {
+      "type": "boolean"
+    },
+    "crosspost": {
+      "type": "boolean"
+    },
+    "thread": {
+      "type": "boolean"
+    },
+    "schedule": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "ISO datetime, e.g. 2026-12-13T20:00:00+08:00"
+    },
+    "x_char_limit": {
+      "type": "integer",
+      "default": 280
+    },
+    "declarations": {
+      "type": "object",
+      "properties": {
+        "ai_generated": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional AI disclosure; only set when the user decides"
+        },
+        "original": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "platforms": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "douyin",
+          "xiaohongshu",
+          "shipinhao",
+          "bilibili",
+          "kuaishou",
+          "weibo",
+          "zhihu",
+          "xigua",
+          "youtube",
+          "tiktok",
+          "x",
+          "instagram",
+          "facebook"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "short_title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "save_permission": {
+            "type": "string"
+          },
+          "chapters": {
+            "type": "string"
+          },
+          "privacy": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "declaration": {
+            "type": "string"
+          },
+          "linked_article": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "subtitles": {
+            "type": "string"
+          },
+          "super_topic": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "originality": {
+            "type": "string"
+          },
+          "playlist": {
+            "type": "string"
+          },
+          "yt_category": {
+            "type": "string"
+          },
+          "made_for_kids": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "allow_comments": {
+            "type": "string"
+          },
+          "allow_duet": {
+            "type": "string"
+          },
+          "allow_stitch": {
+            "type": "string"
+          },
+          "branded_content": {
+            "type": "string"
+          },
+          "alt_text": {
+            "type": "string"
+          },
+          "poll_duration": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "collab": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "poll_options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "audience_subtitles": {
+            "type": "boolean"
+          },
+          "sync_douyin": {
+            "type": "boolean"
+          },
+          "ai_label": {
+            "type": "boolean"
+          },
+          "crosspost": {
+            "type": "boolean"
+          },
+          "thread": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO datetime, e.g. 2026-12-13T20:00:00+08:00"
+          },
+          "x_char_limit": {
+            "type": "integer",
+            "default": 280
+          },
+          "declarations": {
+            "type": "object",
+            "properties": {
+              "ai_generated": {
+                "type": "boolean",
+                "default": false,
+                "description": "Optional AI disclosure; only set when the user decides"
+              },
+              "original": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

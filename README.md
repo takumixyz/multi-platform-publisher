@@ -51,9 +51,58 @@ Requires Python 3.10+. On Windows double-click `start-windows.bat`, on macOS `st
 
 ```bash
 python -m publisher serve            # --no-open, --port to change port
-python -m publisher check <episode>  # check one episode, JSON output
 python -m unittest discover -s tests
 ```
+
+### For agents: skill, CLI, MCP
+
+This project ships an agent skill so your AI agent can drive Fama
+directly. Three ways in, pick what your agent supports:
+
+**1. Skill (recommended).** Copy [`skills/fama/`](skills/fama/SKILL.md)
+into your agent's skills directory:
+
+```bash
+git clone https://github.com/takumixyz/multi-platform-publisher
+cp -r multi-platform-publisher/skills/fama ~/.claude/skills/   # Claude Code
+cp -r multi-platform-publisher/skills/fama ~/.codex/skills/    # Codex
+# other agents: copy into their skills directory (check their docs)
+```
+
+No skills directory? Point the agent at the file instead: "Read
+`skills/fama/SKILL.md` and follow it." The skill is a cookbook over the
+CLI with the safety rules built in (never publish, AI disclosure opt-in,
+login belongs to the user), plus platform field/limit tables and the
+`publish.json` schema under `skills/fama/references/`. If the CLI cannot
+be installed, the skill bundles a standalone fallback wrapper
+(`skills/fama/scripts/fama.py`, set `FAMA_HOME` to the repo root).
+
+**2. CLI.** `pip install .` provides `fama` (alias
+`multi-platform-publisher`); `python -m publisher` is identical. Every
+command supports `--json` (one stable envelope on stdout), meaningful
+exit codes, and no prompts in machine mode:
+
+```bash
+fama platforms --json
+fama scan ~/videos --json
+fama plan ep01 --root ~/videos --all --json
+fama fill ep01 --platforms bilibili,youtube --dry-run --json
+fama copy ep01 --all --json
+fama doctor --json
+```
+
+Full contract (commands, schemas, exit codes, agent workflow):
+[docs/cli.md](docs/cli.md).
+
+**3. MCP.** MCP-capable agents can drive the same operations as tools
+(12 tools, fill is dry-run by default, never publishes):
+
+```json
+{"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}
+```
+
+Agents landing in this repo: start with [AGENTS.md](AGENTS.md).
+Python API and schemas: [docs/agent-api.md](docs/agent-api.md).
 
 Automatic filling needs Playwright:
 

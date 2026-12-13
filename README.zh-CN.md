@@ -51,9 +51,55 @@ flutter build macos --release
 
 ```bash
 python -m publisher serve            # --no-open 不自动开浏览器，--port 换端口
-python -m publisher check <一期目录>  # 检查一期，JSON 输出
 python -m unittest discover -s tests
 ```
+
+### 对 agent 友好：Skill、CLI、MCP
+
+本项目自带 agent skill，你的 AI agent 可以直接调用朱雀。三种接入方式，
+按你的 agent 支持哪种选：
+
+**1. Skill（推荐）。** 把 [`skills/fama/`](skills/fama/SKILL.md) 复制到
+你的 agent 的 skills 目录：
+
+```bash
+git clone https://github.com/takumixyz/multi-platform-publisher
+cp -r multi-platform-publisher/skills/fama ~/.claude/skills/   # Claude Code
+cp -r multi-platform-publisher/skills/fama ~/.codex/skills/    # Codex
+# 其他 agent：复制到其 skills 目录（见该 agent 的文档）
+```
+
+没有 skills 目录就直接让 agent 读文件：「读 `skills/fama/SKILL.md`
+并照做」。Skill 是基于 CLI 的操作手册，安全规则写死在里面（永不发布、
+AI 披露可选、登录归用户），`skills/fama/references/` 下有各平台字段/上限
+表和 `publish.json` schema。CLI 装不了时，skill 内置独立兜底 wrapper
+（`skills/fama/scripts/fama.py`，设 `FAMA_HOME` 指向仓库根目录）。
+
+**2. CLI。** `pip install .` 提供 `fama` 命令（别名
+`multi-platform-publisher`），`python -m publisher` 等价。每个命令都支持
+`--json`（stdout 只输出一个稳定的 JSON 信封）、有意义的退出码，机器模式
+下不弹任何提示：
+
+```bash
+fama platforms --json
+fama scan ~/videos --json
+fama plan ep01 --root ~/videos --all --json
+fama fill ep01 --platforms bilibili,youtube --dry-run --json
+fama copy ep01 --all --json
+fama doctor --json
+```
+
+完整约定（命令、schema、退出码、agent 工作流）：[docs/cli.md](docs/cli.md)。
+
+**3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（12 个工具，
+fill 默认 dry-run，永不点击发布）：
+
+```json
+{"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}
+```
+
+agent 进仓库先读 [AGENTS.md](AGENTS.md)。Python API 与 schema 见
+[docs/agent-api.md](docs/agent-api.md)。
 
 自动填写需要 Playwright：
 

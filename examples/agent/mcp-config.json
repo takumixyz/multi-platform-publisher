@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "fama": {
+      "command": "fama",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}
