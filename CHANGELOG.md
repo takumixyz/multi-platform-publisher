@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2-rc — 2026-12-14
 
 - Agent-friendly surfaces over the same engine, fill-only as always:
   - CLI: `pip install .` provides `fama` (alias
@@ -11,7 +11,29 @@
     workspace/config/doctor/schema/init, plus legacy serve/make-sample.
     See `docs/cli.md`.
   - MCP server: `fama mcp` (stdio, JSON-RPC 2.0, stdlib only) exposes
-    12 tools; fill is dry-run by default and never clicks Publish.
+    22 tools (`fama_show`, `fama_copy`, `fama_init`, `fama_workspace_*`,
+    `fama_selectors_*` added alongside the initial 12); fill is dry-run
+    by default and never clicks Publish.
+  - CLI & Python API parity additions: `fama override`, `fama batch-plan`,
+    `fama history`, `fama selectors get|set`, `--idempotency-key` / `--force`
+    on `fama fill`, and JSON `fama.error/v1` envelopes even on argparse errors.
+  - Filler safety & calibration: stricter publish-button click guard
+    (`is_publish_action_text` inspecting button text/attributes), fixed
+    non-public privacy selection, browser context close recovery, retry
+    status propagation, and user selector overrides in
+    `~/.multi-platform-publisher/selectors.json`.
+  - Web UI, validation, metadata & Flutter bridge fixes: `GET /api/copy`,
+    link removal via `replace=true` / `clear`, right-drawer Copy button,
+    updated stacked-card SVG logo, `x_char_limit` allowed in `/api/platform-config`,
+    widen `metadata.md` key regex + case-insensitive English section headings,
+    X thread & per-platform validation checks, and Flutter `check-login --json`
+    envelope parsing + `poll_options` splitting parity.
+  - Desktop & engine integration:
+    - Flutter desktop app directly drives Python/Playwright auto-fill via managed sidecar (`fama serve --port 0 --no-open --parent-stdin`), streaming live step progress with per-platform Retry and View actions and automatic fallback to browser-open + copy-text when Python/Playwright is absent.
+    - Selector calibration tooling (`publisher/calibrate.py`, `fama selectors snapshots|inspect|test|apply`, `fama_selectors_snapshots|inspect|test`, `/api/selectors` + `/api/snapshots*` + Web UI calibration panel, and enriched fallback selectors across platforms) that strictly excludes Publish/Submit controls.
+    - Packaging & runtime polish: `web/` static assets bundled inside Python wheels (`publisher._web`), Linux desktop `.tar.gz` packager & uninstaller + CI jobs, MCP `2025-11-25`/`2026-07-28` negotiation + `ToolAnnotations` + `notifications/progress`, read-only `fama watch` directory watcher (`publisher/watch.py`), and macOS App Sandbox security-scoped bookmarks + entitlements.
+  - CI & tests: added cross-OS Python CI workflow (`.github/workflows/python-test.yml`),
+    PR builds, release test gate, and server/safety/parity test suites.
   - Python API `publisher.agent_api` with versioned envelope, stable
     error codes, fill idempotency keys, and JSON Schemas under
     `docs/schemas/`. See `docs/agent-api.md`.

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'demo_data.dart';
+import 'engine_fill.dart';
 import 'logic.dart';
 import 'fs_bridge.dart';
 import 'models.dart';
@@ -41,6 +42,32 @@ class _Stub implements FsBridge {
     String engineDir,
     List<String> platformIds,
   ) async => null;
+  @override
+  Future<EngineFillStart?> startEngineFill({
+    required String engineDir,
+    required String rootPath,
+    required String episodeId,
+    required List<String> platformIds,
+    required bool parallel,
+    required bool debug,
+    required String lang,
+    Map<String, dynamic>? meta,
+  }) async => null;
+  @override
+  Future<EngineRunSnapshot?> pollEngineRun(String runId) async => null;
+  @override
+  Future<bool> retryEnginePlatform(
+    String runId,
+    String platformId,
+    String lang,
+  ) async => false;
+  @override
+  Future<String?> viewEnginePlatform(String platformId, String lang) async =>
+      null;
+  @override
+  Future<void> disposeEngine() async {}
+  @override
+  Future<void> restoreFolderAccess(String path) async {}
 
   @override
   Future<void> clearSetting(String key) async {}

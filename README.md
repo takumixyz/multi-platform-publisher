@@ -8,8 +8,8 @@ The interface language defaults to English and can be changed in Settings: Engli
 
 Two versions share one folder convention:
 
-- `app/`: Flutter desktop app (Windows / macOS). Scan, edit, check; filling opens the upload page and copies the text.
-- Python version: local web UI. With Playwright installed it can fill upload pages automatically.
+- `app/`: Flutter desktop app (Windows / macOS / Linux). Scan, edit, check; when the Python engine folder + Playwright are configured, filling drives the Python/Playwright engine directly with live step progress, Retry, and View — otherwise it falls back to opening upload pages and copying text.
+- Python version: local web UI (`web/` bundled in the Python package so `pip install . && fama serve` works anywhere). With Playwright installed it fills upload pages automatically.
 
 ## Download
 
@@ -18,6 +18,7 @@ Packaged builds are on the GitHub Releases page:
 - Windows: `Multi-Platform-Publisher-<version>-windows-setup.exe` (installer) or `-windows-portable.zip` (unzip and run). The installer is unsigned; SmartScreen may warn on first run — choose "More info" → "Run anyway".
 - macOS: `Multi-Platform-Publisher-<version>-macos.dmg` — open it and drag the app to Applications (a `.zip` is also provided). The app is ad-hoc signed, not notarized; on first open, right-click the app → Open.
 - macOS (Homebrew): `brew install --cask takumixyz/tap/multi-platform-publisher` — the cask removes the quarantine attribute after install, so the first-open warning does not appear.
+- Linux: `Multi-Platform-Publisher-<version>-linux-x64.tar.gz` — extract and run `./install.sh` (installs to `~/.local/share/multi-platform-publisher` with a `~/.local/bin/multi-platform-publisher` launcher and desktop entry; `uninstall.sh` offers keep-user-data uninstall).
 
 On first launch a short setup wizard asks for language, root folder, default platforms, and sign-in checks. Selecting a platform whose sign-in is not confirmed shows a warning with a check action; sign-in state is kept locally and re-checked after 7 days.
 
@@ -43,7 +44,7 @@ flutter build windows --release
 flutter build macos --release
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds Windows and macOS artifacts.
+GitHub Actions (`.github/workflows/build.yml`) builds Windows, macOS, and Linux artifacts.
 
 ### Python version
 
@@ -106,12 +107,15 @@ fama links ep01 get --json
 ```
 
 Other useful commands: `fama platforms [--fields] --json`,
-`fama validate|show|copy ep01 --json`, `fama check-login --all --json`,
+`fama validate|show|copy ep01 --json`, `fama batch-plan --all --json`,
+`fama override ep01 bilibili title="..." --json`,
+`fama selectors get|set|snapshots|inspect|test|apply ... --json`, `fama watch --json`, `fama history --json`,
+`fama check-login --all --json`,
 `fama init <dir> --json`, `fama schema [command] --json`.
 Full contract: [docs/cli.md](docs/cli.md).
 
 **3. MCP.** MCP-capable agents can drive the same operations as tools
-(12 tools, fill is dry-run by default, never publishes):
+(22 tools with `ToolAnnotations` and `notifications/progress`, fill is dry-run by default, never publishes):
 
 ```json
 {"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}
@@ -233,7 +237,7 @@ Per-platform fields beyond title/description/cover: collection/playlist and loca
 
 Automating uploads may violate some platforms' terms of service. Use at your own risk; you are responsible for your accounts and content.
 
-- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.multi-platform-publisher/snapshots/`); adjust `selectors` in `publisher/platforms.py` from the snapshot.
+- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.multi-platform-publisher/snapshots/`); calibrate custom selectors in `~/.multi-platform-publisher/selectors.json` via `fama selectors set` (or adjust `selectors` in `publisher/platforms.py`) from the snapshot.
 - The upload entries for Weibo, Zhihu, Xigua, Instagram, and Facebook need checking on first use.
 - The Flutter app does no browser automation: open the upload page and paste the copied text. Use the Python version for automatic filling.
 - Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in a local browser profile (`~/.multi-platform-publisher/browser-profile/`).

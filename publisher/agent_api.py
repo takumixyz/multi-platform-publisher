@@ -35,9 +35,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import engine
-from .metadata import load_meta, resolve_for_platform, save_platform_override
+from . import calibrate, engine
+from .metadata import (clear_platform_override, load_meta,
+                       resolve_for_platform, save_platform_override)
 from .platforms import (DEFAULT_PLATFORMS, PLATFORM_ORDER, PLATFORMS,
+                        allowed_override_keys, copy_bundle,
                         derive_platform_result, platform_readiness,
                         public_platforms)
 from .scan import resolve_episode, scan_root
@@ -53,6 +55,7 @@ ERR_UNKNOWN_PLATFORM = "unknown_platform"
 ERR_INVALID_ARGUMENT = "invalid_argument"
 ERR_FILL_FAILED = "fill_failed"
 ERR_DUPLICATE = "already_filled"
+ERR_ALREADY_EXISTS = "already_exists"
 
 
 class AgentError(Exception):
@@ -335,7 +338,236 @@ def doctor(root=None, lang="en") -> dict:
     return _guard("doctor", run)
 
 
+def show(root=None, episode_id=".", lang="en") -> dict:
+    """Episode detail: assets, parsed metadata, and published links."""
+    lang = _lang(lang)
+
+    def run():
+        ep = _episode(_root(root), episode_id)
+        meta = load_meta(ep["path"], lang)
+        return _ok("show", {
+            "episode": _episode_summary(ep),
+            "meta": meta,
+            "links": engine.load_links(ep["path"]),
+        })
+    return _guard("show", run)
+
+
+def copy(root=None, episode_id=".", platform_ids=None, lang="en") -> dict:
+    """Resolved copy bundle per platform."""
+    lang = _lang(lang)
+
+    def run():
+        root_path = _root(root)
+        ids = _platform_ids(platform_ids)
+        ep = _episode(root_path, episode_id)
+        return _ok("copy", {
+            "episode_id": ep["id"],
+            "bundles": copy_bundle(ep, ids, lang),
+        })
+    return _guard("copy", run)
+
+
+def workspace_show(root=None) -> dict:
+    """Current workspace root and episode count."""
+    def run():
+        raw = root or engine.load_config().get("root") or ""
+        if not raw:
+            return _ok("workspace_show",
+                       {"root": None, "exists": False, "episode_count": 0})
+        p = Path(raw).expanduser().resolve()
+        return _ok("workspace_show", {
+            "root": str(p),
+            "exists": p.is_dir(),
+            "episode_count": len(scan_root(p)) if p.is_dir() else 0,
+        })
+    return _guard("workspace_show", run)
+
+
+def workspace_switch(path=None, migrate=True) -> dict:
+    """Switch workspace root, optionally migrating previous episodes/history."""
+    def run():
+        if not path or not str(path).strip():
+            raise AgentError(ERR_INVALID_ARGUMENT, "path must be a non-empty folder path")
+        target_p = Path(str(path)).expanduser()
+        if not target_p.is_dir():
+            raise AgentError(ERR_ROOT_MISSING,
+                             f"Folder does not exist: {path}",
+                             {"root": str(target_p)})
+        target = str(target_p.resolve())
+        cfg = engine.load_config()
+        current = cfg.get("root") or ""
+        migration = None
+        if migrate and current and target != str(Path(current).expanduser().resolve()):
+            try:
+                migration = engine.migrate_workspace(current, target)
+            except ValueError as exc:
+                raise AgentError(ERR_INVALID_ARGUMENT,
+                                 f"Migration rejected: {exc}",
+                                 {"reason": str(exc)})
+        cfg["root"] = target
+        engine.save_config(cfg)
+        return _ok("workspace_switch", {
+            "root": target,
+            "previous_root": current or None,
+            "migrated": migration is not None,
+            "migration": migration,
+            "episode_count": len(scan_root(target)),
+        })
+    return _guard("workspace_switch", run)
+
+
+def selectors_get(platform_id=None) -> dict:
+    """Return user selector overrides and built-in selectors."""
+    def run():
+        overrides = engine.load_selector_overrides()
+        if platform_id is not None:
+            pid = _platform_ids([platform_id])[0]
+            return _ok("selectors_get", {
+                "selectors_file": str(engine.selectors_file()),
+                "platform": pid,
+                "custom": overrides.get(pid, {}),
+                "builtin": dict(PLATFORMS[pid].selectors or {}),
+            })
+        return _ok("selectors_get", {
+            "selectors_file": str(engine.selectors_file()),
+            "custom": overrides,
+            "builtin": {pid: dict(PLATFORMS[pid].selectors or {})
+                        for pid in PLATFORM_ORDER},
+        })
+    return _guard("selectors_get", run)
+
+
+def selectors_set(platform_id=None, selectors=None, clear=None,
+                  reset=False) -> dict:
+    """Save, clear, or reset user selector overrides for one platform."""
+    def run():
+        pid = _platform_ids([platform_id] if platform_id else [])[0]
+        if selectors is not None and not isinstance(selectors, dict):
+            raise AgentError(ERR_INVALID_ARGUMENT, "selectors must be a dict")
+        if clear is None:
+            clear_keys = []
+        elif isinstance(clear, str):
+            clear_keys = [s.strip() for s in clear.split(",") if s.strip()]
+        elif isinstance(clear, (list, tuple)):
+            clear_keys = [str(s).strip() for s in clear if str(s).strip()]
+        else:
+            raise AgentError(ERR_INVALID_ARGUMENT, "clear must be a list or string")
+        if not reset and selectors is None and not clear_keys:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "Provide selectors, clear, or reset=True")
+        updated = engine.save_selector_overrides(
+            pid, selectors, clear=clear_keys, reset=bool(reset))
+        return _ok("selectors_set", {
+            "selectors_file": str(engine.selectors_file()),
+            "platform": pid,
+            "custom": updated,
+        })
+    return _guard("selectors_set", run)
+
+
+def selectors_snapshots(platform_id=None) -> dict:
+    """List saved Playwright failure snapshots available for inspection."""
+    def run():
+        pid = _platform_ids([platform_id])[0] if platform_id is not None else None
+        snaps = calibrate.list_snapshots(platform_id=pid)
+        return _ok("selectors_snapshots", {
+            "snapshots_dir": str(engine.app_home() / "snapshots"),
+            "platform": pid,
+            "snapshots": snaps,
+        })
+    return _guard("selectors_snapshots", run)
+
+
+def selectors_inspect(snapshot=None, html=None, platform_id=None,
+                      step_key=None) -> dict:
+    """Inspect snapshot HTML or raw HTML and suggest safe selector candidates."""
+    def run():
+        pid = _platform_ids([platform_id])[0] if platform_id is not None else None
+        if html is not None and str(html).strip():
+            report = calibrate.inspect_snapshot(
+                str(html), platform_id=pid,
+                step_key=str(step_key).strip() if step_key else None)
+            return _ok("selectors_inspect", report)
+        snap = str(snapshot or "").strip()
+        if not snap:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "Provide snapshot filename/path or html")
+        try:
+            report = calibrate.inspect_snapshot_file(
+                snap, platform_id=pid,
+                step_key=str(step_key).strip() if step_key else None)
+        except FileNotFoundError:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             f"Snapshot file not found: {snap}",
+                             {"snapshot": snap})
+        return _ok("selectors_inspect", report)
+    return _guard("selectors_inspect", run)
+
+
+def selectors_test(platform_id=None, step_keys=None, lang="en",
+                   _on_progress=None) -> dict:
+    """Live-test configured & built-in selectors on the platform upload page."""
+    lang = _lang(lang)
+
+    def run():
+        pid = _platform_ids([platform_id] if platform_id else [])[0]
+        if step_keys is None:
+            keys = None
+        elif isinstance(step_keys, str):
+            keys = [s.strip() for s in step_keys.split(",") if s.strip()]
+        elif isinstance(step_keys, (list, tuple)):
+            keys = [str(s).strip() for s in step_keys if str(s).strip()]
+        else:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "step_keys must be a list or comma-separated string")
+        if _on_progress is not None:
+            report = calibrate.calibrate_live(
+                pid, step_keys=keys, lang=lang, on_progress=_on_progress)
+        else:
+            report = calibrate.calibrate_live(pid, step_keys=keys, lang=lang)
+        if not report.get("ok"):
+            raise AgentError(
+                ERR_FILL_FAILED,
+                report.get("message") or "Selector test failed",
+                {"playwright": False, "platform": pid})
+        return _ok("selectors_test", report)
+    return _guard("selectors_test", run)
+
+
 # ------------------------------------------------------------------ write
+
+def init(path=None, title="", force=False) -> dict:
+    """Scaffold an episode folder with publish.json (never overwrites unless force=True)."""
+    def run():
+        if not path or not str(path).strip():
+            raise AgentError(ERR_INVALID_ARGUMENT, "path must be a non-empty folder path")
+        d = Path(str(path)).expanduser()
+        d.mkdir(parents=True, exist_ok=True)
+        target = d / "publish.json"
+        if target.exists() and not force:
+            raise AgentError(ERR_ALREADY_EXISTS,
+                             f"{target} already exists; not overwriting",
+                             {"path": str(target)})
+        skeleton = {
+            "title": title or "",
+            "short_title": "",
+            "description": "",
+            "tags": [],
+            "schedule": None,
+            "declarations": {"ai_generated": False, "original": False},
+            "platforms": {},
+        }
+        target.write_text(json.dumps(skeleton, ensure_ascii=False, indent=2),
+                          encoding="utf-8")
+        return _ok("init", {
+            "created": str(target),
+            "episode_dir": str(d.resolve()),
+            "next": "Add video + cover-4x3.jpg / cover-3x4.jpg / "
+                    "cover-16x9.jpg, fill publish.json, then validate",
+        })
+    return _guard("init", run)
+
 
 def links_get(root=None, episode_id=".") -> dict:
     def run():
@@ -345,39 +577,96 @@ def links_get(root=None, episode_id=".") -> dict:
     return _guard("links_get", run)
 
 
-def links_set(root=None, episode_id=".", links=None) -> dict:
-    """Merge published links into links.json. Idempotent: setting the
-    same URL again only refreshes saved_at."""
+def links_set(root=None, episode_id=".", links=None, clear=None) -> dict:
+    """Merge or clear published links in links.json."""
     def run():
-        if not isinstance(links, dict) or not links:
+        if links is not None and not isinstance(links, dict):
             raise AgentError(ERR_INVALID_ARGUMENT,
-                             "links must be a non-empty {platform_id: url} dict")
-        unknown = [p for p in links if p not in PLATFORMS]
+                             "links must be a {platform_id: url} dict")
+        if clear is None:
+            clear_ids = []
+        elif isinstance(clear, str):
+            clear_ids = [s.strip() for s in clear.split(",") if s.strip()]
+        elif isinstance(clear, (list, tuple)):
+            clear_ids = [str(s).strip() for s in clear if str(s).strip()]
+        else:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "clear must be a list or comma-separated string")
+        links_dict = links or {}
+        if not links_dict and not clear_ids:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "Provide a non-empty links dict or clear platform ids")
+        unknown = [p for p in (*links_dict.keys(), *clear_ids) if p not in PLATFORMS]
         if unknown:
+            unknown = list(dict.fromkeys(unknown))
             raise AgentError(ERR_UNKNOWN_PLATFORM,
                              f"Unknown platform id(s): {', '.join(unknown)}",
                              {"unknown": unknown,
                               "valid": list(PLATFORM_ORDER)})
         ep = _episode(_root(root), episode_id)
-        merged = engine.save_links(ep["path"], links)
+        merged = engine.save_links(ep["path"], links_dict, clear=clear_ids)
         return _ok("links_set", {"episode_id": ep["id"], "links": merged})
     return _guard("links_set", run)
 
 
 def set_override(root=None, episode_id=".", platform_id=None,
-                 values=None, lang="en") -> dict:
-    """Write per-platform field overrides to publish.json
-    (platforms.<id>). Idempotent for identical values."""
+                 values=None, clear=None, reset=False, lang="en") -> dict:
+    """Write, clear, or reset per-platform field overrides in publish.json."""
     lang = _lang(lang)
 
     def run():
         ids = _platform_ids([platform_id] if platform_id else [])
-        if not isinstance(values, dict):
-            raise AgentError(ERR_INVALID_ARGUMENT, "values must be a dict")
+        pid = ids[0]
+        allowed = allowed_override_keys(pid)
+        if clear is None:
+            clear_keys = []
+        elif isinstance(clear, str):
+            clear_keys = [s.strip() for s in clear.split(",") if s.strip()]
+        elif isinstance(clear, (list, tuple)):
+            clear_keys = [str(s).strip() for s in clear if str(s).strip()]
+        else:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "clear must be a list or comma-separated string")
+        if values is not None:
+            if not isinstance(values, dict):
+                raise AgentError(ERR_INVALID_ARGUMENT, "values must be a dict")
+            bad = []
+            for k, v in values.items():
+                if k == "declarations":
+                    if not isinstance(v, dict) or any(
+                            dk not in ("ai_generated", "original") for dk in v):
+                        bad.append(k)
+                elif k not in allowed:
+                    bad.append(k)
+            if bad:
+                raise AgentError(
+                    ERR_INVALID_ARGUMENT,
+                    f"Unknown override field(s) for {pid}: {', '.join(bad)}",
+                    {"unknown": bad, "valid": sorted(allowed)})
+        if clear_keys:
+            allowed_clear = allowed | {"declarations"}
+            bad_clear = [k for k in clear_keys if k not in allowed_clear]
+            if bad_clear:
+                raise AgentError(
+                    ERR_INVALID_ARGUMENT,
+                    f"Unknown override field(s) for {pid}: {', '.join(bad_clear)}",
+                    {"unknown": bad_clear, "valid": sorted(allowed_clear)})
+        if not reset and not clear_keys and values is None:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "Provide values, clear, or reset=True")
         ep = _episode(_root(root), episode_id)
-        result = save_platform_override(ep["path"], ids[0], values, lang=lang)
+        result = {"note": ""}
+        if reset:
+            result = clear_platform_override(ep["path"], pid, reset=True, lang=lang)
+        elif clear_keys:
+            result = clear_platform_override(ep["path"], pid, keys=clear_keys, lang=lang)
+        if values is not None:
+            try:
+                result = save_platform_override(ep["path"], pid, values, lang=lang)
+            except ValueError as exc:
+                raise AgentError(ERR_INVALID_ARGUMENT, str(exc))
         return _ok("set_override", {"episode_id": ep["id"],
-                                    "platform": ids[0], **result})
+                                    "platform": pid, **result})
     return _guard("set_override", run)
 
 
@@ -407,9 +696,13 @@ def _record_agent_run(root_path: Path, key: str, record: dict) -> None:
                  encoding="utf-8")
 
 
+load_agent_runs = _load_agent_runs
+record_agent_run = _record_agent_run
+
+
 def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
          parallel=True, debug=True, lang="en", idempotency_key=None,
-         force=False) -> dict:
+         force=False, _on_progress=None) -> dict:
     """Fill upload forms. Dry-run by default: returns the plan and
     what would be filled, touching nothing.
 
@@ -449,7 +742,10 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
         from . import filler
         run_record = engine.new_run("fill", "fill", ep, ids,
                                     parallel=parallel, debug=debug, lang=lang)
-        filler.run_real_fill(run_record, root_path, ep)
+        if _on_progress is not None:
+            filler.run_real_fill(run_record, root_path, ep, on_progress=_on_progress)
+        else:
+            filler.run_real_fill(run_record, root_path, ep)
         summary = {
             "dry_run": False,
             "run_id": run_record["id"],
@@ -478,7 +774,7 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
     return _guard("fill", run)
 
 
-def check_login(platform_ids=None, lang="en") -> dict:
+def check_login(platform_ids=None, lang="en", _on_progress=None) -> dict:
     """Heuristic sign-in check per platform (opens upload pages in
     the resident browser). logged_in is True/False/None(unknown) —
     never a fabricated verdict."""
@@ -489,7 +785,10 @@ def check_login(platform_ids=None, lang="en") -> dict:
         from . import filler
         run_record = {"log": [], "login_results": {},
                       "status": "running", "lang": lang}
-        filler.check_login(run_record, ids)
+        if _on_progress is not None:
+            filler.check_login(run_record, ids, on_progress=_on_progress)
+        else:
+            filler.check_login(run_record, ids)
         return _ok("check_login", {
             "status": run_record["status"],
             "results": {pid: run_record["login_results"].get(pid)
@@ -502,14 +801,24 @@ def check_login(platform_ids=None, lang="en") -> dict:
 OPERATIONS = {
     "platforms": platforms,
     "scan": scan,
+    "show": show,
     "plan": plan,
     "validate": validate,
+    "copy": copy,
     "batch_plan": batch_plan,
     "history": history,
     "doctor": doctor,
+    "init": init,
     "links_get": links_get,
     "links_set": links_set,
     "set_override": set_override,
+    "workspace_show": workspace_show,
+    "workspace_switch": workspace_switch,
+    "selectors_get": selectors_get,
+    "selectors_set": selectors_set,
+    "selectors_snapshots": selectors_snapshots,
+    "selectors_inspect": selectors_inspect,
+    "selectors_test": selectors_test,
     "fill": fill,
     "check_login": check_login,
 }

@@ -59,5 +59,8 @@ save(render(512), "app/web/icons/Icon-512.png")
 save(render(192, inset_ratio=0.2), "app/web/icons/Icon-maskable-192.png")
 save(render(512, inset_ratio=0.2), "app/web/icons/Icon-maskable-512.png")
 
+# Linux desktop .desktop icon.
+save(render(256), "app/linux/app_icon.png")
+
 # Standalone master.
 save(render(1024), "app/assets/logo-1024.png")

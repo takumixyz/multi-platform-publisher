@@ -770,16 +770,31 @@ class PlatformResult {
   final PlatformDef platform;
   final List<StepResult> steps;
   final bool? opened; // upload page opened; null = not attempted yet
-  const PlatformResult(this.platform, this.steps, {this.opened});
+  final String? engineStatusKey;
+  final bool viaEngine;
+  const PlatformResult(
+    this.platform,
+    this.steps, {
+    this.opened,
+    this.engineStatusKey,
+    this.viaEngine = false,
+  });
   bool get criticalFail => steps.any(
     (s) => s.status == 'fail' && criticalKinds.contains(s.step.kind),
   );
   // Status key; localize with S.t('status$statusKey').
-  String get statusKey => criticalFail || opened == false
-      ? 'Failed'
-      : (opened == true ? 'Opened' : 'Pending');
-  PlatformResult withOpened(bool value) =>
-      PlatformResult(platform, steps, opened: value);
+  String get statusKey =>
+      engineStatusKey ??
+      (criticalFail || opened == false
+          ? 'Failed'
+          : (opened == true ? 'Opened' : 'Pending'));
+  PlatformResult withOpened(bool value) => PlatformResult(
+    platform,
+    steps,
+    opened: value,
+    engineStatusKey: engineStatusKey,
+    viaEngine: viaEngine,
+  );
 }
 
 class Readiness {

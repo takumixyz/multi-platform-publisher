@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:multi_platform_publisher/src/dev_tools.dart';
+import 'package:multi_platform_publisher/src/engine_fill.dart';
 import 'package:multi_platform_publisher/src/fs_bridge.dart';
 import 'package:multi_platform_publisher/src/glass.dart';
 import 'package:multi_platform_publisher/src/l10n.dart';
@@ -61,6 +62,32 @@ class FakeFs implements FsBridge {
     String engineDir,
     List<String> platformIds,
   ) async => null;
+  @override
+  Future<EngineFillStart?> startEngineFill({
+    required String engineDir,
+    required String rootPath,
+    required String episodeId,
+    required List<String> platformIds,
+    required bool parallel,
+    required bool debug,
+    required String lang,
+    Map<String, dynamic>? meta,
+  }) async => null;
+  @override
+  Future<EngineRunSnapshot?> pollEngineRun(String runId) async => null;
+  @override
+  Future<bool> retryEnginePlatform(
+    String runId,
+    String platformId,
+    String lang,
+  ) async => false;
+  @override
+  Future<String?> viewEnginePlatform(String platformId, String lang) async =>
+      null;
+  @override
+  Future<void> disposeEngine() async {}
+  @override
+  Future<void> restoreFolderAccess(String path) async {}
   @override
   Future<ReachResult> checkUrl(String url, Duration timeout) async {
     checkedUrls.add(url);

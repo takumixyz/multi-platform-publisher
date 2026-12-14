@@ -3,17 +3,28 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+
 import 'demo_data.dart';
+import 'engine_fill.dart';
 import 'fs_bridge.dart';
 import 'logic.dart';
+import 'login_state.dart';
 import 'models.dart';
 
 FsBridge createBridge() => IoBridge();
 
 const _videoExts = {'.mp4', '.mov', '.mkv', '.webm'};
+const _bookmarkChannel = MethodChannel(
+  'com.takumixyz.multiPlatformPublisher/bookmarks',
+);
 
 class IoBridge implements FsBridge {
   final _linksCache = <String, Map<String, String>>{};
+  Process? _engineProc;
+  String? _engineBaseUrl;
+  String? _engineDir;
+  Future<String?>? _engineStarting;
 
   @override
   bool get isDesktop => true;
@@ -348,9 +359,26 @@ class IoBridge implements FsBridge {
 
   @override
   Future<String?> pickFolder([String prompt = 'Choose root folder']) async {
-    // No pub deps: use OS-native dialogs via shell tools.
+    // No pub deps: use OS-native dialogs / MethodChannel on macOS sandbox.
     try {
       if (Platform.isMacOS) {
+        try {
+          final res = await _bookmarkChannel.invokeMapMethod<String, dynamic>(
+            'pickFolderWithBookmark',
+            {'prompt': prompt},
+          );
+          if (res == null) return null;
+          final picked = '${res['path'] ?? ''}'.trim();
+          final bookmark = '${res['bookmark'] ?? ''}'.trim();
+          if (picked.isNotEmpty && bookmark.isNotEmpty) {
+            await _saveMacosBookmark(picked, bookmark);
+          }
+          return picked.isEmpty ? null : picked;
+        } on MissingPluginException {
+          // Headless tests / non-runner embeds: fall back to osascript below.
+        } catch (_) {
+          return null;
+        }
         final r = await Process.run('osascript', [
           '-e',
           'POSIX path of (choose folder with prompt "${prompt.replaceAll('\\', '').replaceAll('"', '')}")',
@@ -380,6 +408,313 @@ class IoBridge implements FsBridge {
     }
   }
 
+  Future<Map<String, String>> _loadMacosBookmarks() async {
+    final raw = await readSetting('macosBookmarks');
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return {
+        for (final e in decoded.entries)
+          if (e.value is String && (e.value as String).isNotEmpty)
+            '${e.key}': e.value as String,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveMacosBookmark(String path, String bookmark) async {
+    final norm = normalizeWorkspacePath(path, isWindows: false);
+    if (norm.isEmpty || bookmark.isEmpty) return;
+    final map = await _loadMacosBookmarks();
+    map[norm] = bookmark;
+    await writeSetting('macosBookmarks', jsonEncode(map));
+  }
+
+  @override
+  Future<void> restoreFolderAccess(String path) async {
+    if (!Platform.isMacOS || path.trim().isEmpty) return;
+    try {
+      final map = await _loadMacosBookmarks();
+      final norm = normalizeWorkspacePath(path, isWindows: false);
+      final bookmark = map[norm] ?? map[path.trim()];
+      if (bookmark == null || bookmark.isEmpty) return;
+      final res = await _bookmarkChannel.invokeMapMethod<String, dynamic>(
+        'resolveBookmark',
+        {'bookmark': bookmark},
+      );
+      if (res != null &&
+          res['stale'] == true &&
+          res['bookmark'] is String &&
+          (res['bookmark'] as String).isNotEmpty) {
+        await _saveMacosBookmark(norm, res['bookmark'] as String);
+      }
+    } on MissingPluginException {
+      // Ignore when native runner channel is not registered (unit tests).
+    } catch (_) {}
+  }
+
+  List<String> get _pythonCandidates => Platform.isWindows
+      ? const ['py', 'python', 'python3']
+      : const ['python3', 'python'];
+
+  Future<String?> _ensureEngine(String engineDir, {String rootPath = ''}) async {
+    final pending = _engineStarting;
+    if (pending != null) {
+      final existing = await pending;
+      if (existing != null && _engineDir == engineDir.trim()) return existing;
+    }
+    final f = _startOrReuseEngine(engineDir, rootPath: rootPath);
+    _engineStarting = f;
+    try {
+      return await f;
+    } finally {
+      if (identical(_engineStarting, f)) _engineStarting = null;
+    }
+  }
+
+  Future<String?> _startOrReuseEngine(
+    String engineDir, {
+    String rootPath = '',
+  }) async {
+    final dir = engineDir.trim();
+    if (dir.isEmpty || !File('$dir/publisher/__main__.py').existsSync()) {
+      return null;
+    }
+    if (_engineProc != null && _engineBaseUrl != null && _engineDir == dir) {
+      return _engineBaseUrl;
+    }
+    if (_engineProc != null && _engineDir != dir) {
+      await disposeEngine();
+    }
+    for (final exe in _pythonCandidates) {
+      Process? proc;
+      try {
+        proc = await Process.start(exe, [
+          '-m',
+          'publisher',
+          'serve',
+          '--port',
+          '0',
+          '--no-open',
+          '--parent-stdin',
+          if (rootPath.trim().isNotEmpty) ...['--root', rootPath.trim()],
+        ], workingDirectory: dir);
+      } catch (_) {
+        continue;
+      }
+      final urlCompleter = Completer<String?>();
+      proc.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            (line) {
+              if (!urlCompleter.isCompleted) {
+                final u = parseSidecarUrlLine(line);
+                if (u != null) urlCompleter.complete(u);
+              }
+            },
+            onDone: () {
+              if (!urlCompleter.isCompleted) urlCompleter.complete(null);
+            },
+            onError: (_) {
+              if (!urlCompleter.isCompleted) urlCompleter.complete(null);
+            },
+          );
+      unawaited(proc.stderr.drain<void>().catchError((_) {}));
+      final url = await urlCompleter.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => null,
+      );
+      if (url != null) {
+        final started = proc;
+        _engineProc = started;
+        _engineBaseUrl = url;
+        _engineDir = dir;
+        unawaited(
+          started.exitCode.then((_) {
+            if (_engineProc == started) {
+              _engineProc = null;
+              _engineBaseUrl = null;
+              _engineDir = null;
+            }
+          }),
+        );
+        return url;
+      }
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<({int status, String body})?> _engineGet(
+    String baseUrl,
+    String path, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(Uri.parse('$baseUrl$path')).timeout(timeout);
+      final resp = await req.close().timeout(timeout);
+      final body = await utf8.decoder.bind(resp).join().timeout(timeout);
+      return (status: resp.statusCode, body: body);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<({int status, String body})?> _enginePost(
+    String baseUrl,
+    String path,
+    Map<String, Object?> payload, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client
+          .postUrl(Uri.parse('$baseUrl$path'))
+          .timeout(timeout);
+      req.headers.contentType = ContentType.json;
+      req.add(utf8.encode(jsonEncode(payload)));
+      final resp = await req.close().timeout(timeout);
+      final body = await utf8.decoder.bind(resp).join().timeout(timeout);
+      return (status: resp.statusCode, body: body);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  @override
+  Future<EngineFillStart?> startEngineFill({
+    required String engineDir,
+    required String rootPath,
+    required String episodeId,
+    required List<String> platformIds,
+    required bool parallel,
+    required bool debug,
+    required String lang,
+    Map<String, dynamic>? meta,
+  }) async {
+    final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
+    if (baseUrl == null) return null;
+    final stateResp = await _engineGet(baseUrl, '/api/state?lang=$lang');
+    if (stateResp == null) return null;
+    try {
+      final st = jsonDecode(stateResp.body);
+      if (st is Map && st['playwright'] is Map) {
+        final pw = st['playwright'] as Map;
+        if (pw['available'] != true) {
+          return EngineFillStart(
+            error: pw['message']?.toString() ?? 'Playwright unavailable',
+          );
+        }
+      }
+    } catch (_) {}
+    final fillResp = await _enginePost(baseUrl, '/api/fill', {
+      'root': rootPath,
+      'episode_id': episodeId,
+      'platforms': platformIds,
+      'parallel': parallel,
+      'debug': debug,
+      'lang': lang,
+      if (meta != null) 'meta': meta,
+    });
+    if (fillResp == null) return null;
+    try {
+      final decoded = jsonDecode(fillResp.body);
+      if (decoded is Map && decoded['ok'] == true && decoded['run_id'] is String) {
+        return EngineFillStart(runId: decoded['run_id'] as String);
+      }
+      if (decoded is Map && decoded['message'] is String) {
+        return EngineFillStart(error: decoded['message'] as String);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  Future<EngineRunSnapshot?> pollEngineRun(String runId) async {
+    final baseUrl = _engineBaseUrl;
+    if (baseUrl == null || runId.isEmpty) return null;
+    final resp = await _engineGet(
+      baseUrl,
+      '/api/run?id=${Uri.encodeQueryComponent(runId)}',
+    );
+    if (resp == null || resp.status != 200) return null;
+    return parseEngineRunJson(resp.body);
+  }
+
+  @override
+  Future<bool> retryEnginePlatform(
+    String runId,
+    String platformId,
+    String lang,
+  ) async {
+    final baseUrl = _engineBaseUrl;
+    if (baseUrl == null || runId.isEmpty) return false;
+    final resp = await _enginePost(baseUrl, '/api/retry', {
+      'run_id': runId,
+      'platform': platformId,
+      'lang': lang,
+    });
+    if (resp == null || resp.status != 200) return false;
+    try {
+      final decoded = jsonDecode(resp.body);
+      return decoded is Map && decoded['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> viewEnginePlatform(String platformId, String lang) async {
+    final baseUrl = _engineBaseUrl;
+    if (baseUrl == null) return null;
+    final resp = await _enginePost(baseUrl, '/api/view', {
+      'platform': platformId,
+      'lang': lang,
+    });
+    if (resp == null) return null;
+    try {
+      final decoded = jsonDecode(resp.body);
+      return decoded is Map ? decoded['message']?.toString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> disposeEngine() async {
+    final proc = _engineProc;
+    final baseUrl = _engineBaseUrl;
+    _engineProc = null;
+    _engineBaseUrl = null;
+    _engineDir = null;
+    if (baseUrl != null) {
+      await _enginePost(
+        baseUrl,
+        '/api/shutdown',
+        const {},
+        timeout: const Duration(seconds: 1),
+      );
+    }
+    if (proc != null) {
+      try {
+        await proc.stdin.close();
+      } catch (_) {}
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+  }
+
   @override
   Future<Map<String, bool?>?> checkLoginEngine(
     String engineDir,
@@ -388,28 +723,57 @@ class IoBridge implements FsBridge {
     final dir = engineDir.trim();
     if (dir.isEmpty || platformIds.isEmpty) return null;
     if (!File('$dir/publisher/__main__.py').existsSync()) return null;
-    for (final exe in Platform.isWindows
-        ? const ['py', 'python', 'python3']
-        : const ['python3', 'python']) {
+    // Reuse the active sidecar when running so Playwright browser-profile
+    // sessions do not collide across two Chromium processes.
+    final baseUrl = _engineBaseUrl;
+    if (_engineProc != null && baseUrl != null && _engineDir == dir) {
+      final start = await _enginePost(baseUrl, '/api/check-login', {
+        'platforms': platformIds,
+        'lang': 'en',
+      });
+      if (start != null && start.status == 200) {
+        String? runId;
+        try {
+          final decoded = jsonDecode(start.body);
+          if (decoded is Map && decoded['ok'] == true) {
+            runId = decoded['run_id']?.toString();
+          }
+        } catch (_) {}
+        if (runId != null && runId.isNotEmpty) {
+          for (var i = 0; i < 300; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 600));
+            final poll = await _engineGet(
+              baseUrl,
+              '/api/run?id=${Uri.encodeQueryComponent(runId)}',
+            );
+            if (poll == null) break;
+            try {
+              final raw = jsonDecode(poll.body);
+              final status = raw is Map && raw['run'] is Map
+                  ? (raw['run'] as Map)['status']
+                  : null;
+              if (status == 'running') continue;
+              return parseEngineLoginRunJson(poll.body, platformIds);
+            } catch (_) {
+              break;
+            }
+          }
+          return null;
+        }
+      }
+    }
+    for (final exe in _pythonCandidates) {
       try {
         final r = await Process.run(exe, [
           '-m',
           'publisher',
           'check-login',
-          ...platformIds,
+          '--platforms',
+          platformIds.join(','),
+          '--json',
         ], workingDirectory: dir).timeout(const Duration(seconds: 180));
-        // Last JSON object line on stdout wins (logs may precede it).
-        for (final line in '${r.stdout}'.trim().split('\n').reversed) {
-          try {
-            final decoded = jsonDecode(line.trim());
-            if (decoded is Map) {
-              return {
-                for (final id in platformIds)
-                  id: decoded[id] is bool ? decoded[id] as bool : null,
-              };
-            }
-          } catch (_) {}
-        }
+        final parsed = parseCheckLoginOutput('${r.stdout}', platformIds);
+        if (parsed != null) return parsed;
         // No JSON from this interpreter (e.g. the Windows python3
         // Store stub): fall through to the next name.
       } catch (_) {
@@ -614,6 +978,12 @@ class IoBridge implements FsBridge {
     String rootPath = '',
   }) async {
     if (keepUserData) return clearCachesAndLogs();
+    await disposeEngine();
+    if (Platform.isMacOS) {
+      try {
+        await _bookmarkChannel.invokeMethod<void>('stopAccessing');
+      } catch (_) {}
+    }
     // Full wipe. Only exact known app paths under the home dir, plus
     // the two history files under the episodes root — episode
     // folders themselves are never touched. Nothing is recreated:

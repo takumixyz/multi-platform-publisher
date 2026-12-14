@@ -13,9 +13,9 @@ import struct
 from datetime import datetime
 from pathlib import Path
 
-from .i18n import pick
+from .i18n import localize_label, pick
 from .metadata import load_meta, resolve_for_platform
-from .platforms import PLATFORMS, parse_schedule
+from .platforms import PLATFORMS, _truthy, derive_step, parse_schedule
 
 
 def check_faststart(path) -> str:
@@ -110,7 +110,7 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
                 checks.append(_check(
                     "warn", "faststart",
                     pick(lang,
-                         "moov 在 mdat 之后。修复：ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4 修复",
+                         "moov 在 mdat 之后。修复：ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4",
                          "moov after mdat. Fix: ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4")))
             else:
                 checks.append(_check("warn", "faststart",
@@ -161,11 +161,36 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
         if p.body_limit:
             body = (resolved.get("description") or resolved.get("title") or "").strip()
             limit = resolved.get("x_char_limit", 280) if pid == "x" else p.body_limit
-            if body and len(body) > limit:
+            is_thread = pid == "x" and _truthy(resolved.get("thread"))
+            if body and limit and len(body) > limit and not is_thread:
                 checks.append(_check(
                     "warn", pick(lang, f"{p.name}正文", f"{p.name_en} text"),
                     pick(lang, f"{len(body)} 字，超过上限 {limit} 字",
                          f"{len(body)} characters, over the limit of {limit}")))
+        for step in p.steps:
+            if step.kind in ("upload", "title", "short_title", "body", "cover"):
+                continue
+            if step.kind == "schedule":
+                sched_override = resolved.get("schedule")
+                if not sched_override or sched_override == meta.get("schedule"):
+                    continue
+                status, note = derive_step(p, step, episode, resolved, now=now, lang=lang)
+                if status == "fail":
+                    step_label = localize_label(step.label, lang)
+                    checks.append(_check(
+                        "error",
+                        pick(lang, f"{p.name} · {step_label}",
+                             f"{p.name_en} · {step_label}"),
+                        note))
+                continue
+            status, note = derive_step(p, step, episode, resolved, now=now, lang=lang)
+            if status == "fail":
+                step_label = localize_label(step.label, lang)
+                checks.append(_check(
+                    "warn",
+                    pick(lang, f"{p.name} · {step_label}",
+                         f"{p.name_en} · {step_label}"),
+                    note))
 
     if not (meta.get("description") or "").strip():
         checks.append(_check(

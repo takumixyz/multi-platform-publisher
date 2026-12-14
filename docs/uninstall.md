@@ -38,7 +38,7 @@ script / Homebrew zap, which can reach the real paths.
 
 | Path | Contents | Category |
 | --- | --- | --- |
-| `~/.multi-platform-publisher-flutter/settings.json` | All settings keys: `locale`, `theme`, `root`, `onboardingDone`, `glass`, `parallel`, `debug`, `diagMode`, `devMode`, `slowMotion`, `glassBlur`, `glassSaturation`, `glassDevTransparency`, `pythonPath`, `loginStates` (sign-in records), `defaultPlatforms`, `history` | settings (+ sign-in, history) |
+| `~/.multi-platform-publisher-flutter/settings.json` | All settings keys: `locale`, `theme`, `root`, `onboardingDone`, `glass`, `parallel`, `debug`, `diagMode`, `devMode`, `slowMotion`, `glassBlur`, `glassSaturation`, `glassDevTransparency`, `pythonPath`, `loginStates` (sign-in records), `defaultPlatforms`, `history`, `macosBookmarks` | settings (+ sign-in, history) |
 | `~/.multi-platform-publisher-flutter/diagnostics/diagnostics-*.txt` | Exported diagnostics reports | caches/logs |
 | `~/.onefish-flutter/settings.json` | Pre-rename settings, read once for migration, never deleted by migration | legacy |
 
@@ -94,7 +94,7 @@ app never deletes these; delete them manually if wanted.
 | macOS | `/Applications/Multi-Platform Publisher.app` | Trash / `brew uninstall --cask` |
 | macOS | `~/Library/Containers/com.takumixyz.multiPlatformPublisher/` (sandboxed app data incl. the Flutter paths above), `~/Library/Preferences/com.takumixyz.multiPlatformPublisher.plist`, `~/Library/Caches/com.takumixyz.multiPlatformPublisher/`, `~/Library/Saved Application State/com.takumixyz.multiPlatformPublisher.savedState/` | Uninstall script / `brew uninstall --zap` |
 | macOS | Real-home `~/.multi-platform-publisher`, `~/.onefish`, `~/.multi-platform-publisher-flutter`, `~/.onefish-flutter` (engine + legacy; outside the sandbox) | Uninstall script / `brew uninstall --zap` |
-| Linux | `~/.multi-platform-publisher-flutter`, `~/.multi-platform-publisher`, legacy dirs | In-app wipe / manual |
+| Linux | `~/.local/share/multi-platform-publisher`, `~/.local/bin/multi-platform-publisher`, `~/.local/share/applications/com.takumixyz.multiPlatformPublisher.desktop`, `~/.multi-platform-publisher*`, legacy dirs | `packaging/linux/uninstall.sh` / in-app wipe |
 
 Bundle id: `com.takumixyz.multiPlatformPublisher`
 (`app/macos/Runner/Configs/AppInfo.xcconfig`); the app is sandboxed
@@ -108,6 +108,7 @@ Bundle id: `com.takumixyz.multiPlatformPublisher`
 | In-app Clear caches & logs | Snapshots, diagnostics exports, log | — |
 | Windows uninstaller | Program files, shortcuts, registry | Above + the four `%USERPROFILE%` data dirs |
 | macOS script / Homebrew `--zap` | App bundle only (`brew uninstall` without `--zap`) | Above + container, preferences, caches, saved state, real-home data dirs |
+| Linux `uninstall.sh` | App bundle, symlink, `.desktop`, icon, `~/.cache/*` | Above + `~/.multi-platform-publisher*`, `~/.onefish*`, app config/data dirs |
 
 Homebrew note: plain `brew uninstall --cask` keeps user data by
 design (the keep-data default); `--zap` is the explicit full wipe.

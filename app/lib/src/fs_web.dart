@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
 import 'demo_data.dart';
+import 'engine_fill.dart';
 import 'fs_bridge.dart';
 import 'logic.dart';
 import 'models.dart';
@@ -138,6 +139,32 @@ class WebBridge implements FsBridge {
     String engineDir,
     List<String> platformIds,
   ) async => null;
+  @override
+  Future<EngineFillStart?> startEngineFill({
+    required String engineDir,
+    required String rootPath,
+    required String episodeId,
+    required List<String> platformIds,
+    required bool parallel,
+    required bool debug,
+    required String lang,
+    Map<String, dynamic>? meta,
+  }) async => null;
+  @override
+  Future<EngineRunSnapshot?> pollEngineRun(String runId) async => null;
+  @override
+  Future<bool> retryEnginePlatform(
+    String runId,
+    String platformId,
+    String lang,
+  ) async => false;
+  @override
+  Future<String?> viewEnginePlatform(String platformId, String lang) async =>
+      null;
+  @override
+  Future<void> disposeEngine() async {}
+  @override
+  Future<void> restoreFolderAccess(String path) async {}
 
   @override
   Future<void> clearSetting(String key) async {

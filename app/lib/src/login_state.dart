@@ -62,3 +62,39 @@ List<String> loginWarningIds(
       if (records[id]?.statusAt(at) != LoginStatus.confirmed) id,
   ];
 }
+
+/// Parse stdout from `python -m publisher check-login ... --json`
+/// (or the legacy flat JSON map). Returns null when no recognizable
+/// result payload is present or Playwright is unavailable.
+Map<String, bool?>? parseCheckLoginOutput(
+  String stdout,
+  List<String> platformIds,
+) {
+  for (final line in stdout.trim().split('\n').reversed) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map) continue;
+      final data = decoded['data'];
+      if (data is Map && data['results'] is Map) {
+        if (data['playwright'] == false) return null;
+        final results = data['results'] as Map;
+        return {
+          for (final id in platformIds)
+            id: results[id] is Map && (results[id] as Map)['logged_in'] is bool
+                ? (results[id] as Map)['logged_in'] as bool
+                : null,
+        };
+      }
+      if (decoded['ok'] == false) return null;
+      if (platformIds.any(decoded.containsKey)) {
+        return {
+          for (final id in platformIds)
+            id: decoded[id] is bool ? decoded[id] as bool : null,
+        };
+      }
+    } catch (_) {}
+  }
+  return null;
+}

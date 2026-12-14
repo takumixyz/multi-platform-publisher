@@ -558,10 +558,19 @@ const _en = <String, String>{
   'uninstall.guideTitle': 'Uninstalling the app',
   'uninstall.guideWindows': 'Windows: uninstall from Settings → Apps, or run the uninstaller in the install folder. It offers the same keep-user-data choice.',
   'uninstall.guideMacos': 'macOS: drag the app to the Trash, or brew uninstall --cask multi-platform-publisher (add --zap to also remove data).',
+  'uninstall.guideLinux': 'Linux: remove the extracted bundle folder (or ~/.local/share/multi-platform-publisher) and run uninstall.sh. It offers the same keep-user-data choice.',
   'uninstall.exists': 'present',
   'uninstall.missing': 'not present',
   'dev.internalIds':
       'Internal episode and platform IDs are shown in the lists.',
+  'statusRunning': 'Running',
+  'progressHintEngine':
+      'Auto-filling via the Python/Playwright engine; pages stay open for your review and never click Publish.',
+  'viewTab': 'View',
+  'retry': 'Retry',
+  'retrying': 'Retrying {name}…',
+  'engineFallback':
+      'Python/Playwright engine unavailable ({reason}); falling back to opening pages and copying text.',
 };
 
 const _zh = <String, String>{
@@ -1052,9 +1061,16 @@ const _zh = <String, String>{
   'uninstall.guideTitle': '卸载应用',
   'uninstall.guideWindows': 'Windows：在「设置 → 应用」中卸载，或运行安装目录里的卸载程序，其中有同样的保留用户数据选项。',
   'uninstall.guideMacos': 'macOS：将应用拖到废纸篓，或 brew uninstall --cask multi-platform-publisher（加 --zap 同时清除数据）。',
+  'uninstall.guideLinux': 'Linux：删除解压的程序目录（或 ~/.local/share/multi-platform-publisher）并运行 uninstall.sh，其中提供同样的保留用户数据选项。',
   'uninstall.exists': '存在',
   'uninstall.missing': '不存在',
   'dev.internalIds': '列表中会显示期与平台的内部 ID。',
+  'statusRunning': '进行中',
+  'progressHintEngine': '正在通过 Python/Playwright 引擎自动填写；页面保持打开供你复核，绝不点击发布。',
+  'viewTab': '查看',
+  'retry': '重试',
+  'retrying': '正在重试 {name}…',
+  'engineFallback': 'Python/Playwright 引擎暂不可用（{reason}），已回退为打开页面并复制文案。',
 };
 
 const _zhHant = <String, String>{
@@ -1545,9 +1561,16 @@ const _zhHant = <String, String>{
   'uninstall.guideTitle': '解除安裝應用程式',
   'uninstall.guideWindows': 'Windows：在「設定 → 應用程式」中解除安裝，或執行安裝目錄裡的解除安裝程式，其中有同樣的保留使用者資料選項。',
   'uninstall.guideMacos': 'macOS：將應用程式拖到垃圾桶，或 brew uninstall --cask multi-platform-publisher（加 --zap 同時清除資料）。',
+  'uninstall.guideLinux': 'Linux：刪除解壓縮的程式目錄（或 ~/.local/share/multi-platform-publisher）並執行 uninstall.sh，其中提供同樣的保留使用者資料選項。',
   'uninstall.exists': '存在',
   'uninstall.missing': '不存在',
   'dev.internalIds': '清單中會顯示期與平台的內部 ID。',
+  'statusRunning': '進行中',
+  'progressHintEngine': '正在透過 Python/Playwright 引擎自動填寫；頁面保持開啟供你覆核，絕不點擊發布。',
+  'viewTab': '查看',
+  'retry': '重試',
+  'retrying': '正在重試 {name}…',
+  'engineFallback': 'Python/Playwright 引擎暫不可用（{reason}），已回退為開啟頁面並複製文案。',
 };
 
 const _ja = <String, String>{
@@ -2038,9 +2061,16 @@ const _ja = <String, String>{
   'uninstall.guideTitle': 'アプリのアンインストール',
   'uninstall.guideWindows': 'Windows：「設定 → アプリ」からアンインストールするか、インストールフォルダーのアンインストーラーを実行してください。ユーザーデータ保持の選択肢があります。',
   'uninstall.guideMacos': 'macOS：アプリをゴミ箱へドラッグするか、brew uninstall --cask multi-platform-publisher（--zap でデータも削除）。',
+  'uninstall.guideLinux': 'Linux：展開したフォルダー（または ~/.local/share/multi-platform-publisher）を削除するか uninstall.sh を実行してください。ユーザーデータ保持の選択肢があります。',
   'uninstall.exists': 'あり',
   'uninstall.missing': 'なし',
   'dev.internalIds': 'リストにエピソードとプラットフォームの内部IDを表示します。',
+  'statusRunning': '実行中',
+  'progressHintEngine': 'Python/Playwright エンジンで自動入力しています。ページは確認用に開いたままになり、投稿はクリックしません。',
+  'viewTab': '表示',
+  'retry': '再試行',
+  'retrying': '{name} を再試行中…',
+  'engineFallback': 'Python/Playwright エンジンを利用できないため（{reason}）、ページを開いてテキストをコピーする方法に切り替えました。',
 };
 
 const _ko = <String, String>{
@@ -2531,9 +2561,16 @@ const _ko = <String, String>{
   'uninstall.guideTitle': '앱 제거',
   'uninstall.guideWindows': 'Windows: 설정 → 앱에서 제거하거나 설치 폴더의 제거 프로그램을 실행하세요. 사용자 데이터 유지 선택이 있습니다.',
   'uninstall.guideMacos': 'macOS: 앱을 휴지통으로 드래그하거나 brew uninstall --cask multi-platform-publisher (--zap 추가 시 데이터도 삭제).',
+  'uninstall.guideLinux': 'Linux: 압축 해제한 폴더(또는 ~/.local/share/multi-platform-publisher)를 삭제하거나 uninstall.sh를 실행하세요. 사용자 데이터 유지 선택이 있습니다.',
   'uninstall.exists': '있음',
   'uninstall.missing': '없음',
   'dev.internalIds': '목록에 에피소드 및 플랫폼 내부 ID가 표시됩니다.',
+  'statusRunning': '진행 중',
+  'progressHintEngine': 'Python/Playwright 엔진으로 자동 채우기 중입니다. 페이지는 검토용으로 열려 있으며 게시는 누르지 않습니다.',
+  'viewTab': '보기',
+  'retry': '다시 시도',
+  'retrying': '{name} 다시 시도 중…',
+  'engineFallback': 'Python/Playwright 엔진을 사용할 수 없어({reason}) 페이지 열기 및 텍스트 복사로 대체합니다.',
 };
 
 const _es = <String, String>{
@@ -3035,8 +3072,15 @@ const _es = <String, String>{
   'uninstall.guideTitle': 'Desinstalar la app',
   'uninstall.guideWindows': 'Windows: desinstala desde Configuración → Aplicaciones, o ejecuta el desinstalador en la carpeta de instalación. Ofrece la misma opción de conservar datos.',
   'uninstall.guideMacos': 'macOS: arrastra la app a la Papelera, o brew uninstall --cask multi-platform-publisher (añade --zap para borrar también los datos).',
+  'uninstall.guideLinux': 'Linux: elimina la carpeta extraída (o ~/.local/share/multi-platform-publisher) y ejecuta uninstall.sh. Ofrece la misma opción de conservar datos.',
   'uninstall.exists': 'presente',
   'uninstall.missing': 'ausente',
   'dev.internalIds':
       'Se muestran los ID internos de episodios y plataformas en las listas.',
+  'statusRunning': 'En curso',
+  'progressHintEngine': 'Rellenando con el motor Python/Playwright; las páginas quedan abiertas para revisar y nunca pulsan Publicar.',
+  'viewTab': 'Ver',
+  'retry': 'Reintentar',
+  'retrying': 'Reintentando {name}…',
+  'engineFallback': 'Motor Python/Playwright no disponible ({reason}); abriendo páginas y copiando texto en su lugar.',
 };

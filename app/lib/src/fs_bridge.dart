@@ -1,3 +1,4 @@
+import 'engine_fill.dart';
 import 'models.dart';
 import 'fs_stub.dart'
     if (dart.library.io) 'fs_io.dart'
@@ -156,6 +157,7 @@ const knownSettingKeys = [
   'loginStates',
   'defaultPlatforms',
   'history',
+  'macosBookmarks',
 ];
 
 /// Platform file access. Desktop (Win/mac/Linux): real dart:io scanning.
@@ -194,6 +196,34 @@ abstract class FsBridge {
     String engineDir,
     List<String> platformIds,
   );
+
+  // ---- Desktop Python / Playwright sidecar fill ----
+  Future<EngineFillStart?> startEngineFill({
+    required String engineDir,
+    required String rootPath,
+    required String episodeId,
+    required List<String> platformIds,
+    required bool parallel,
+    required bool debug,
+    required String lang,
+    Map<String, dynamic>? meta,
+  });
+
+  Future<EngineRunSnapshot?> pollEngineRun(String runId);
+
+  Future<bool> retryEnginePlatform(
+    String runId,
+    String platformId,
+    String lang,
+  );
+
+  Future<String?> viewEnginePlatform(String platformId, String lang);
+
+  Future<void> disposeEngine();
+
+  /// Re-grant OS access to a previously picked folder (macOS sandbox
+  /// security-scoped bookmark resolution; no-op elsewhere).
+  Future<void> restoreFolderAccess(String path);
 
   // ---- Diagnostics / Developer mode ----
   /// Probe [url] with a plain GET (no credentials, no cookies),

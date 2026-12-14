@@ -70,14 +70,23 @@ List<String> cleanTags(dynamic raw) {
   return out;
 }
 
-/// Clean a list metadata value; mentions/collab also strip '@'.
+/// Clean a list metadata value; mentions/collab strip '@',
+/// poll_options splits only on commas/newlines (spaces allowed).
 List<String> cleanListFor(String key, dynamic raw) {
-  final items = cleanTags(raw);
-  if (key != 'mentions' && key != 'collab') return items;
+  if (key == 'tags') return cleanTags(raw);
+  if (raw == null) return [];
+  final sep = key == 'poll_options'
+      ? RegExp(r'[,，、\n]+')
+      : RegExp(r'[,，、\s]+');
+  final rawItems = raw is List
+      ? raw.map((e) => '$e').toList()
+      : '$raw'.split(sep);
   final out = <String>[];
-  for (final it in items) {
-    var t = it;
-    while (t.startsWith('@')) t = t.substring(1).trim();
+  for (final it in rawItems) {
+    var t = it.trim();
+    if (key == 'mentions' || key == 'collab') {
+      while (t.startsWith('@')) t = t.substring(1).trim();
+    }
     if (t.isNotEmpty && !out.contains(t)) out.add(t);
   }
   return out;
@@ -194,6 +203,7 @@ const _keyAliases = {
   'Original': 'original',
   'AI-generated': 'ai_generated',
   '短标题': 'short_title',
+  'short title': 'short_title',
   'short_title': 'short_title',
   '简介': 'description',
   '描述': 'description',
@@ -204,6 +214,7 @@ const _keyAliases = {
   '标签': 'tags',
   '话题': 'tags',
   'tags': 'tags',
+  'topics': 'tags',
   '定时': 'schedule',
   '定时发布': 'schedule',
   'schedule': 'schedule',
@@ -212,6 +223,7 @@ const _keyAliases = {
   '类型': 'type',
   'type': 'type',
   '保存权限': 'save_permission',
+  'save permission': 'save_permission',
   'save_permission': 'save_permission',
   '视频章节': 'chapters',
   '章节': 'chapters',
@@ -221,8 +233,10 @@ const _keyAliases = {
   'privacy': 'privacy',
   '原创': 'original',
   '原创声明': 'original',
+  'original': 'original',
   'ai生成': 'ai_generated',
   'AI生成': 'ai_generated',
+  'ai-generated': 'ai_generated',
   'ai_generated': 'ai_generated',
 };
 const _platformSections = {
@@ -252,12 +266,28 @@ const _platformSections = {
   'Douyin': 'douyin',
   'Xiaohongshu': 'xiaohongshu',
   'WeChat Channels': 'shipinhao',
+  'wechat channels': 'shipinhao',
   'Bilibili': 'bilibili',
   'Kuaishou': 'kuaishou',
   'Weibo': 'weibo',
   'Zhihu': 'zhihu',
   'Xigua Video': 'xigua',
+  'xigua video': 'xigua',
+  'douyin': 'douyin',
+  'xiaohongshu': 'xiaohongshu',
+  'shipinhao': 'shipinhao',
+  'bilibili': 'bilibili',
+  'kuaishou': 'kuaishou',
+  'weibo': 'weibo',
+  'zhihu': 'zhihu',
+  'xigua': 'xigua',
 };
+
+String? _lookupKeyAlias(String name) =>
+    _keyAliases[name] ?? _keyAliases[name.toLowerCase()];
+
+String? _lookupPlatformSection(String name) =>
+    _platformSections[name] ?? _platformSections[name.toLowerCase()];
 
 Meta parsePublishMd(String text, [String source = 'metadata.md']) {
   final raw = <String, dynamic>{};
@@ -265,16 +295,17 @@ Meta parsePublishMd(String text, [String source = 'metadata.md']) {
   String? section; // null | description | platform id
   final descLines = <String>[];
   final platDesc = <String, String>{};
-  final kv = RegExp(r'^\s*[-*]?\s*([^:：]{1,12})\s*[:：]\s*(.*)$');
+  final kv = RegExp(r'^\s*[-*]?\s*([^:：]{1,32})\s*[:：]\s*(.*)$');
   for (final line in text.split('\n')) {
     final s = line.trim();
     if (s.startsWith('##')) {
       final name = s.replaceAll(RegExp(r'^#+'), '').trim();
-      if (_keyAliases[name] == 'description') {
+      final secPid = _lookupPlatformSection(name);
+      if (_lookupKeyAlias(name) == 'description') {
         section = 'description';
-      } else if (_platformSections.containsKey(name)) {
-        section = _platformSections[name];
-        plats.putIfAbsent(section!, () => {});
+      } else if (secPid != null) {
+        section = secPid;
+        plats.putIfAbsent(section, () => {});
       } else {
         section = null;
       }
@@ -291,7 +322,7 @@ Meta parsePublishMd(String text, [String source = 'metadata.md']) {
     }
     final m = kv.firstMatch(line);
     if (m != null) {
-      final key = _keyAliases[m.group(1)!.trim()];
+      final key = _lookupKeyAlias(m.group(1)!.trim());
       final value = m.group(2)!.trim();
       if (key == null) continue;
       final target = section != null ? plats[section]! : raw;
@@ -610,7 +641,7 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
     case 'yt_chapters':
       return _ytChaptersStep(loc, str('description'));
     case 'poll':
-      final items = cleanTags(meta['poll_options']);
+      final items = cleanListFor('poll_options', meta['poll_options']);
       if (items.isEmpty) return ('skip', loc.t('note.keepDefault'));
       final max = step.maxItems > 0 ? step.maxItems : items.length;
       final ok =

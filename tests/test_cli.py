@@ -213,6 +213,130 @@ class CliTest(unittest.TestCase):
         self.assertIsNone(
             data["data"]["results"]["bilibili"]["logged_in"])
 
+    def test_json_parser_error_returns_envelope_exit2(self):
+        for argv in (["--json", "plan"], ["plan", "--json"], ["--json", "nope"]):
+            rc, data, err = run_json(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertFalse(data["ok"])
+            self.assertEqual(data["schema"], "fama.error/v1")
+            self.assertEqual(data["error"]["code"], "usage_error")
+            self.assertEqual(err, "")
+
+    def test_override_command(self):
+        rc, data, _ = run_json([
+            "override", "ep01", "bilibili",
+            "title=Bili Title", "category=科技",
+            "declarations.ai_generated=true", "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 0, data)
+        self.assertEqual(data["data"]["resolved"]["title"], "Bili Title")
+        self.assertTrue(data["data"]["resolved"]["declarations"]["ai_generated"])
+
+        rc, bad, _ = run_json([
+            "override", "ep01", "bilibili", "nope=1",
+            "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(bad["error"]["code"], "invalid_field")
+
+        rc, data, _ = run_json([
+            "override", "ep01", "bilibili", "--clear", "title",
+            "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["data"]["resolved"]["title"], "Erhai ride")
+
+        rc, data, _ = run_json([
+            "override", "ep01", "bilibili", "--stdin",
+            "--root", str(self.root), "--json"],
+            stdin='{"title": "From Stdin"}')
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["data"]["resolved"]["title"], "From Stdin")
+
+        rc, data, _ = run_json([
+            "override", "ep01", "bilibili", "--reset",
+            "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["data"]["resolved"]["title"], "Erhai ride")
+
+    def test_batch_plan_command(self):
+        # Missing 16:9 cover fails youtube readiness -> exit 4
+        rc, data, _ = run_json([
+            "batch-plan", str(self.root), "--platforms", "youtube", "--json"])
+        self.assertEqual(rc, 4)
+        self.assertFalse(data["data"]["all_ready"])
+        # 4:3 and 3:4 covers are present -> douyin/bilibili ready -> exit 0
+        rc, data, _ = run_json([
+            "batch-plan", str(self.root), "--platforms", "douyin,bilibili", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(data["data"]["all_ready"])
+
+    def test_history_and_selectors_commands(self):
+        from publisher import engine
+        engine.append_history(self.root, {
+            "kind": "fill", "episode_id": "ep01", "started_at": "2026-12-14T10:00:00"})
+        rc, hist, _ = run_json(["history", "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(hist["data"]["total"], 1)
+
+        rc, data, _ = run_json([
+            "selectors", "set", "x",
+            "body=div[data-testid='tweetTextarea_0']", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            data["data"]["custom"]["body"],
+            ["div[data-testid='tweetTextarea_0']"])
+
+        rc, got, _ = run_json(["selectors", "get", "x", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertIn("body", got["data"]["custom"])
+
+        rc, cleared, _ = run_json([
+            "selectors", "set", "x", "--clear", "body", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(cleared["data"]["custom"], {})
+
+        run_json(["selectors", "set", "x", "body=input.a", "--json"])
+        rc, reset, _ = run_json(["selectors", "set", "x", "--reset", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(reset["data"]["custom"], {})
+
+    def test_fill_idempotency_key_and_force(self):
+        calls = []
+
+        def fake_fill(run, root, episode):
+            calls.append(run["id"])
+            run["status"] = "done"
+            for p in run["platforms"]:
+                p["status_key"] = "pending"
+
+        with mock.patch("publisher.filler.playwright_status",
+                        return_value=(True, "ok")), \
+                mock.patch("publisher.filler.run_real_fill", fake_fill):
+            rc, first, _ = run_json([
+                "fill", "ep01", "--root", str(self.root),
+                "--platforms", "douyin", "--idempotency-key", "k-cli",
+                "--no-hold", "--json"])
+            self.assertEqual(rc, 0, first)
+            self.assertEqual(len(calls), 1)
+            rc, second, _ = run_json([
+                "fill", "ep01", "--root", str(self.root),
+                "--platforms", "douyin", "--idempotency-key", "k-cli",
+                "--no-hold", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(second["data"]["deduplicated"])
+            self.assertEqual(len(calls), 1)
+            rc, forced, _ = run_json([
+                "fill", "ep01", "--root", str(self.root),
+                "--platforms", "douyin", "--idempotency-key", "k-cli",
+                "--force", "--no-hold", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 2)
+
+    def test_links_clear_rejects_unknown_platform(self):
+        rc, data, _ = run_json([
+            "links", "ep01", "set", "--clear", "nope",
+            "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(data["error"]["code"], "unknown_platform")
+
 
 if __name__ == "__main__":
     unittest.main()

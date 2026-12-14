@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'engine_fill.dart';
 import 'fs_bridge.dart';
 import 'l10n.dart';
 import 'logic.dart';
@@ -11,8 +13,8 @@ import 'theme.dart' show Motion;
 
 enum ThemeChoice { system, light, dark }
 
-/// App version, kept in sync with pubspec.yaml `version:`.
-const appVersion = '1.2.0';
+/// App version; base numeric X.Y.Z stays in sync with pubspec.yaml `version:`.
+const appVersion = '0.1.2-rc';
 
 class HistoryEntry {
   final DateTime at;
@@ -120,6 +122,10 @@ class AppStore extends ChangeNotifier {
   int draftEpoch = 0;
   List<PlatformResult>? progress;
   bool progressIsLogin = false;
+  String? activeEngineRunId;
+  bool fillRunning = false;
+  bool fillUsedEngine = false;
+  int _fillPollEpoch = 0;
   final List<HistoryEntry> history = [];
   final List<String> log = [];
 
@@ -229,6 +235,12 @@ class AppStore extends ChangeNotifier {
     }
     rootPath = savedRoot ?? '';
     pythonPath = await fs.readSetting('pythonPath') ?? '';
+    if (rootPath.trim().isNotEmpty) {
+      await fs.restoreFolderAccess(rootPath);
+    }
+    if (pythonPath.trim().isNotEmpty) {
+      await fs.restoreFolderAccess(pythonPath);
+    }
     loginRecords.addAll(
       decodeLoginRecords(await fs.readSetting('loginStates')),
     );
@@ -278,6 +290,7 @@ class AppStore extends ChangeNotifier {
 
   void setPythonPath(String path) {
     pythonPath = path.trim();
+    unawaited(fs.disposeEngine());
     _persist('pythonPath', pythonPath);
     notifyListeners();
   }
@@ -441,10 +454,12 @@ class AppStore extends ChangeNotifier {
   }
 
   // ---- fill ----
-  /// Real fill: check readiness per platform, open the upload page for
-  /// platforms that are ready, report failures for the rest. Copy is
-  /// copied from the progress card / detail; publish is never clicked.
-  Future<List<PlatformResult>> runFill() async {
+  /// Real fill: when the Python engine path is configured (desktop + real
+  /// folder) and Playwright is installed, launch the resident Playwright sidecar
+  /// and stream per-step results into [progress]. Falls back cleanly to opening
+  /// upload pages + copy-text when Python/Playwright is unavailable or on
+  /// example data. Publish is never clicked.
+  Future<List<PlatformResult>> runFill({VoidCallback? onStarted}) async {
     final ep = episode!;
     final meta = effectiveMeta();
     final targets = platforms.where((p) => included.contains(p.id)).toList();
@@ -457,6 +472,55 @@ class AppStore extends ChangeNotifier {
     } else {
       log.clear();
     }
+    activeEngineRunId = null;
+    fillRunning = false;
+    fillUsedEngine = false;
+
+    final canUseEngine =
+        fs.isDesktop &&
+        pythonPath.trim().isNotEmpty &&
+        rootPath.trim().isNotEmpty &&
+        !ep.path.startsWith('示例数据') &&
+        targets.isNotEmpty;
+    if (canUseEngine) {
+      final start = await fs.startEngineFill(
+        engineDir: pythonPath.trim(),
+        rootPath: rootPath,
+        episodeId: ep.id,
+        platformIds: [for (final p in targets) p.id],
+        parallel: parallel,
+        debug: debugLog,
+        lang: engineLanguageCode(localeCode),
+        meta: meta,
+      );
+      if (start != null && start.ok) {
+        activeEngineRunId = start.runId;
+        fillRunning = true;
+        fillUsedEngine = true;
+        progressIsLogin = false;
+        progress = [
+          for (final p in targets)
+            PlatformResult(
+              p,
+              const [],
+              opened: true,
+              engineStatusKey: 'Running',
+              viaEngine: true,
+            ),
+        ];
+        notifyListeners();
+        onStarted?.call();
+        return _pollEngineRun(start.runId, ep);
+      }
+      final reason = (start?.error ?? '').trim().isNotEmpty
+          ? start!.error!.trim()
+          : 'engine unreachable';
+      log.add(s.t('engineFallback', {'reason': reason}));
+      if (diagnosticsMode) {
+        addLog('engine fallback: $reason');
+      }
+    }
+
     Future<PlatformResult> one(PlatformDef p) async {
       final derived = derivePlatformResult(p.id, ep, meta, loc: s);
       if (derived.criticalFail) return derived;
@@ -519,6 +583,99 @@ class AppStore extends ChangeNotifier {
     return results;
   }
 
+  Future<List<PlatformResult>> _pollEngineRun(
+    String runId,
+    Episode ep, {
+    bool recordHistory = true,
+  }) async {
+    final epoch = ++_fillPollEpoch;
+    final preRunLog = List<String>.from(log);
+    for (var i = 0; i < 3000; i++) {
+      if (progress == null || epoch != _fillPollEpoch) {
+        return progress ?? const [];
+      }
+      final snap = await fs.pollEngineRun(runId);
+      if (progress == null || epoch != _fillPollEpoch) {
+        return progress ?? const [];
+      }
+      if (snap != null) {
+        log
+          ..clear()
+          ..addAll(preRunLog)
+          ..addAll(snap.log);
+        if (log.length > 300) {
+          log.removeRange(0, log.length - 300);
+        }
+        if (snap.platforms.isNotEmpty) {
+          progress = snap.platforms;
+        }
+        if (!snap.isRunning) {
+          fillRunning = false;
+          final finalResults = progress ?? snap.platforms;
+          if (recordHistory && finalResults.isNotEmpty) {
+            _addHistory(
+              HistoryEntry(
+                DateTime.now(),
+                'fill',
+                ep.displayTitle,
+                finalResults
+                    .map(
+                      (r) =>
+                          '${s.platformName(r.platform.id)}: ${s.t('status${r.statusKey}')}',
+                    )
+                    .join(s.t('joiner')),
+              ),
+            );
+          }
+          notifyListeners();
+          return finalResults;
+        }
+        notifyListeners();
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    }
+    fillRunning = false;
+    notifyListeners();
+    return progress ?? const [];
+  }
+
+  /// Retry one platform inside the active Python engine fill run.
+  Future<bool> retryEnginePlatform(String platformId) async {
+    final runId = activeEngineRunId;
+    final ep = episode;
+    if (runId == null || runId.isEmpty || ep == null) return false;
+    final ok = await fs.retryEnginePlatform(
+      runId,
+      platformId,
+      engineLanguageCode(localeCode),
+    );
+    if (!ok) return false;
+    fillRunning = true;
+    final cur = progress;
+    if (cur != null) {
+      progress = [
+        for (final r in cur)
+          if (r.platform.id == platformId)
+            PlatformResult(
+              r.platform,
+              const [],
+              opened: true,
+              engineStatusKey: 'Running',
+              viaEngine: true,
+            )
+          else
+            r,
+      ];
+    }
+    notifyListeners();
+    unawaited(_pollEngineRun(runId, ep, recordHistory: false));
+    return true;
+  }
+
+  /// Bring an opened platform tab in the Python/Playwright browser to front.
+  Future<String?> viewEnginePlatform(String platformId) =>
+      fs.viewEnginePlatform(platformId, engineLanguageCode(localeCode));
+
   /// Sign-in: open selected platforms' upload pages to sign in there.
   /// Returns how many opened. Login state is not detected or faked.
   Future<int> openLoginPages() async {
@@ -566,6 +723,8 @@ class AppStore extends ChangeNotifier {
   }
 
   void closeProgress() {
+    _fillPollEpoch++;
+    fillRunning = false;
     progress = null;
     notifyListeners();
   }
@@ -722,6 +881,10 @@ class AppStore extends ChangeNotifier {
     );
     log.clear();
     if (!keepUserData) {
+      _fillPollEpoch++;
+      activeEngineRunId = null;
+      fillRunning = false;
+      fillUsedEngine = false;
       persistenceSuspended = true;
       history.clear();
       loginRecords.clear();

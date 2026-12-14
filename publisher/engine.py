@@ -70,6 +70,82 @@ def save_config(cfg: dict) -> None:
         json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def selectors_file() -> Path:
+    return app_home() / "selectors.json"
+
+
+def _clean_selector_list(val) -> list:
+    if val is None:
+        return []
+    if isinstance(val, str):
+        items = [val]
+    elif isinstance(val, (list, tuple)):
+        items = list(val)
+    else:
+        items = [str(val)]
+    out = []
+    for item in items:
+        s = str(item).strip()
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def load_selector_overrides() -> dict:
+    """Load per-platform user selector overrides from selectors.json."""
+    f = selectors_file()
+    if not f.is_file():
+        return {}
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for pid, mapping in data.items():
+        if pid not in PLATFORMS or not isinstance(mapping, dict):
+            continue
+        cleaned = {}
+        for key, val in mapping.items():
+            sels = _clean_selector_list(val)
+            if sels:
+                cleaned[str(key)] = sels
+        if cleaned:
+            out[pid] = cleaned
+    return out
+
+
+def save_selector_overrides(platform_id: str, selectors: dict | None = None,
+                            *, clear=None, reset: bool = False) -> dict:
+    """Update user selector overrides for one platform in selectors.json."""
+    if platform_id not in PLATFORMS:
+        raise ValueError("unknown_platform")
+    all_overrides = load_selector_overrides()
+    if reset:
+        all_overrides.pop(platform_id, None)
+        current = {}
+    else:
+        current = dict(all_overrides.get(platform_id) or {})
+    for key, val in (selectors or {}).items():
+        sels = _clean_selector_list(val)
+        if sels:
+            current[str(key)] = sels
+        else:
+            current.pop(str(key), None)
+    for key in (clear or ()):
+        current.pop(str(key), None)
+    if current:
+        all_overrides[platform_id] = current
+    else:
+        all_overrides.pop(platform_id, None)
+    f = selectors_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(all_overrides, ensure_ascii=False, indent=2) + "\n",
+                 encoding="utf-8")
+    return dict(all_overrides.get(platform_id) or {})
+
+
 def profile_dir() -> Path:
     """Playwright persistent browser profile: login state lives only here;
     the tool stores no passwords or cookies."""
@@ -122,15 +198,28 @@ def load_links(episode_path) -> dict:
     return {}
 
 
-def save_links(episode_path, links: dict) -> dict:
-    """Merge {platform_id: url} into the episode's links.json;
-    return all links after the merge."""
-    current = load_links(episode_path)
+def save_links(episode_path, links: dict, *, clear=None,
+               replace: bool = False) -> dict:
+    """Update the episode's links.json; return all links after the update.
+
+    Default merges non-empty valid platform URLs into existing links.
+    With replace=True, rebuilds from links (keeping existing saved_at when
+    a platform's URL is unchanged); clear removes any listed platform ids.
+    """
+    existing = load_links(episode_path)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
+    current = {} if replace else dict(existing)
     for pid, url in (links or {}).items():
         url = (url or "").strip()
         if pid in PLATFORMS and url:
-            current[pid] = {"url": url, "saved_at": now}
+            prev = existing.get(pid)
+            if (replace and isinstance(prev, dict) and prev.get("url") == url
+                    and prev.get("saved_at")):
+                current[pid] = {"url": url, "saved_at": prev["saved_at"]}
+            else:
+                current[pid] = {"url": url, "saved_at": now}
+    for pid in (clear or ()):
+        current.pop(pid, None)
     f = Path(episode_path) / "links.json"
     f.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return current

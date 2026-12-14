@@ -16,6 +16,7 @@ API:
   GET  /api/history
   GET  /api/episode?episode_id=        episode detail: assets / resolved copy / readiness
   GET  /api/cover?episode_id=&ratio=   cover image (ratio slots only, no traversal)
+  GET  /api/copy?episode_id=&platforms= resolved copy bundles per platform
   POST /api/platform-config {episode_id, platform, values}  save platform overrides
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import webbrowser
 from datetime import datetime
@@ -31,10 +33,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import engine, filler
+from . import calibrate, engine, filler
 from .i18n import norm_lang, pick
-from .metadata import load_meta, resolve_for_platform, save_platform_override
-from .platforms import PLATFORMS, platform_readiness, public_platforms
+from .metadata import (_normalize as normalize_meta, load_meta,
+                       resolve_for_platform, save_platform_override)
+from .platforms import (PLATFORM_ORDER, PLATFORMS, allowed_override_keys,
+                        copy_bundle, platform_readiness, public_platforms)
 from .sample import make_sample
 from .scan import COVER_EXTS, resolve_episode, scan_root
 from .validate import validate_episode
@@ -97,11 +101,32 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 
 
+def _read_web_asset(rel_path: str) -> bytes | None:
+    """Read a static Web UI asset from repo ``web/`` or installed ``publisher._web``."""
+    parts = [p for p in rel_path.replace("\\", "/").split("/")
+             if p and p not in (".", "..")]
+    if not parts:
+        return None
+    local = WEB_DIR.joinpath(*parts)
+    if local.is_file():
+        return local.read_bytes()
+    try:
+        from importlib.resources import files
+        res = files("publisher").joinpath("_web", *parts)
+        if res.is_file():
+            return res.read_bytes()
+    except (ImportError, ModuleNotFoundError, OSError, AttributeError):
+        pass
+    return None
+
+
 class App:
     def __init__(self, root=None):
         cfg = engine.load_config()
         raw = root or cfg.get("root") or ""
         self.root = str(Path(raw).expanduser().resolve()) if raw else ""
+        self._run_meta = {}
+        self._run_roots = {}
 
     def set_root(self, path: str, lang="zh", migrate=False):
         """Switch the workspace root. With migrate=True and a
@@ -156,7 +181,7 @@ class App:
         }
 
 
-def make_handler(app: App):
+def make_handler(app: App, shutdown_cb=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # keep it quiet
             pass
@@ -182,12 +207,13 @@ def make_handler(app: App):
             raw = (data or {}).get("lang") or ((query or {}).get("lang") or [None])[0]
             return norm_lang(raw) if raw else "en"
 
-        def _episode_or_404(self, episode_id, lang="en"):
-            if not app.root:
+        def _episode_or_404(self, episode_id, lang="en", root_override=None):
+            use_root = root_override or app.root
+            if not use_root:
                 self._send_json({"ok": False, "message": pick(
                     lang, "还没设置成品根目录", "No root folder set yet")}, 400)
                 return None
-            ep = resolve_episode(app.root, episode_id or ".")
+            ep = resolve_episode(use_root, episode_id or ".")
             if ep is None:
                 self._send_json({"ok": False, "message": pick(
                     lang, f"未找到：{episode_id}",
@@ -201,11 +227,10 @@ def make_handler(app: App):
             lang = self._lang(query=query)
             if path.startswith("/icons/") and path.endswith(".svg"):
                 pid = path[len("/icons/"):-len(".svg")]
-                f = WEB_DIR / "icons" / f"{pid}.svg"
-                if pid not in PLATFORMS or not f.is_file():
+                body = _read_web_asset(f"icons/{pid}.svg") if pid in PLATFORMS else None
+                if body is None:
                     return self._send_json({"ok": False, "message": pick(
                         lang, "未知图标", "Unknown icon")}, 404)
-                body = f.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "image/svg+xml")
                 self.send_header("Content-Length", str(len(body)))
@@ -215,11 +240,10 @@ def make_handler(app: App):
                 return
             if path in STATIC:
                 name, ctype = STATIC[path]
-                f = WEB_DIR / name
-                if not f.is_file():
+                body = _read_web_asset(name)
+                if body is None:
                     return self._send_json({"ok": False, "message": pick(
                         lang, f"缺少 {name}", f"Missing {name}")}, 500)
-                body = f.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
@@ -244,6 +268,30 @@ def make_handler(app: App):
                 if ep:
                     return self._send_json({"ok": True, **episode_detail(ep, lang)})
                 return
+            if path == "/api/copy":
+                ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
+                if not ep:
+                    return
+                raw_plats = (query.get("platforms") or [""])[0].strip()
+                if not raw_plats or raw_plats == "all":
+                    ids = list(PLATFORM_ORDER)
+                else:
+                    ids = [p.strip() for p in raw_plats.split(",") if p.strip()]
+                    unknown = [p for p in ids if p not in PLATFORMS]
+                    if unknown:
+                        return self._send_json({
+                            "ok": False,
+                            "message": pick(
+                                lang,
+                                f"未知平台：{', '.join(unknown)}",
+                                f"Unknown platform(s): {', '.join(unknown)}"),
+                        }, 400)
+                    ids = [pid for pid in PLATFORM_ORDER if pid in set(ids)]
+                return self._send_json({
+                    "ok": True,
+                    "episode_id": ep["id"],
+                    "bundles": copy_bundle(ep, ids, lang),
+                })
             if path == "/api/cover":
                 ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
                 if not ep:
@@ -276,6 +324,37 @@ def make_handler(app: App):
             if path == "/api/history":
                 history = engine.load_history(app.root) if app.root else []
                 return self._send_json({"ok": True, "history": list(reversed(history))})
+            if path == "/api/selectors":
+                pid = (query.get("platform") or [""])[0].strip() or None
+                if pid and pid not in PLATFORMS:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "未知平台", "Unknown platform")}, 400)
+                overrides = engine.load_selector_overrides()
+                if pid:
+                    return self._send_json({
+                        "ok": True,
+                        "selectors_file": str(engine.selectors_file()),
+                        "platform": pid,
+                        "custom": overrides.get(pid, {}),
+                        "builtin": dict(PLATFORMS[pid].selectors or {}),
+                    })
+                return self._send_json({
+                    "ok": True,
+                    "selectors_file": str(engine.selectors_file()),
+                    "custom": overrides,
+                    "builtin": {k: dict(PLATFORMS[k].selectors or {})
+                                for k in PLATFORM_ORDER},
+                })
+            if path == "/api/snapshots":
+                pid = (query.get("platform") or [""])[0].strip() or None
+                if pid and pid not in PLATFORMS:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "未知平台", "Unknown platform")}, 400)
+                return self._send_json({
+                    "ok": True,
+                    "snapshots_dir": str(engine.app_home() / "snapshots"),
+                    "snapshots": calibrate.list_snapshots(platform_id=pid),
+                })
             return self._send_json({"ok": False, "message": pick(
                 lang, f"未知路径 {path}", f"Unknown path {path}")}, 404)
 
@@ -313,7 +392,16 @@ def make_handler(app: App):
                 return
 
             if path == "/api/fill":
-                ep = self._episode_or_404(data.get("episode_id"), lang)
+                raw_root = (data.get("root") or "").strip()
+                use_root = app.root
+                if raw_root:
+                    rp = Path(raw_root).expanduser()
+                    if not rp.is_dir():
+                        return self._send_json({"ok": False, "message": pick(
+                            lang, f"目录不存在：{raw_root}",
+                            f"Folder does not exist: {raw_root}")}, 400)
+                    use_root = str(rp.resolve())
+                ep = self._episode_or_404(data.get("episode_id"), lang, root_override=use_root)
                 if not ep:
                     return
                 platform_ids = [p for p in (data.get("platforms") or []) if p in PLATFORMS]
@@ -321,12 +409,21 @@ def make_handler(app: App):
                     return self._send_json({"ok": False, "message": pick(
                         lang, "至少勾选一个平台",
                         "Select at least one platform")}, 400)
+                meta_override = None
+                raw_meta = data.get("meta")
+                if isinstance(raw_meta, dict):
+                    meta_override = normalize_meta(
+                        raw_meta, raw_meta.get("_meta_source") or "draft")
                 run = engine.new_run("fill", "real", ep, platform_ids,
                                      parallel=bool(data.get("parallel", True)),
                                      debug=bool(data.get("debug", True)),
                                      lang=lang)
                 engine.REGISTRY.create(run)
-                target = lambda: filler.run_real_fill(run, app.root, ep)
+                app._run_roots[run["id"]] = use_root
+                if meta_override is not None:
+                    app._run_meta[run["id"]] = meta_override
+                target = lambda: filler.run_real_fill(
+                    run, use_root, ep, meta_override=meta_override)
                 threading.Thread(target=target, daemon=True).start()
                 return self._send_json({"ok": True, "run_id": run["id"]})
 
@@ -337,11 +434,14 @@ def make_handler(app: App):
                     return self._send_json({"ok": False, "message": pick(
                         lang, "找不到运行或平台",
                         "Run or platform not found")}, 404)
-                ep = self._episode_or_404(run["episode_id"])
+                use_root = app._run_roots.get(run["id"]) or app.root
+                ep = self._episode_or_404(run["episode_id"], lang, root_override=use_root)
                 if not ep:
                     return
+                meta_override = app._run_meta.get(run["id"])
                 run["status"] = "running"
-                target = lambda: filler.retry_platform_real(run, app.root, ep, platform_id)
+                target = lambda: filler.retry_platform_real(
+                    run, use_root, ep, platform_id, meta_override=meta_override)
                 threading.Thread(target=target, daemon=True).start()
                 return self._send_json({"ok": True, "run_id": run["id"]})
 
@@ -379,7 +479,7 @@ def make_handler(app: App):
                         lang, "values 必须是对象",
                         "values must be an object")}, 400)
                 # Only fields declared in the platform schema; no arbitrary keys
-                allowed = {f.key for f in PLATFORMS[platform_id].fields}
+                allowed = allowed_override_keys(platform_id)
                 clean = {k: v for k, v in values.items() if k in allowed}
                 result = save_platform_override(ep["path"], platform_id, clean, lang)
                 detail = episode_detail(
@@ -390,7 +490,12 @@ def make_handler(app: App):
                 ep = self._episode_or_404(data.get("episode_id"), lang)
                 if not ep:
                     return
-                links = engine.save_links(ep["path"], data.get("links") or {})
+                raw_clear = data.get("clear") or []
+                clear_ids = [str(p).strip() for p in raw_clear
+                             if str(p).strip() in PLATFORMS] if isinstance(raw_clear, list) else []
+                links = engine.save_links(
+                    ep["path"], data.get("links") or {},
+                    clear=clear_ids, replace=bool(data.get("replace")))
                 engine.append_history(app.root, {
                     "kind": "links", "episode_id": ep["id"],
                     "episode_name": ep["name"],
@@ -399,23 +504,95 @@ def make_handler(app: App):
                 })
                 return self._send_json({"ok": True, "links": links})
 
+            if path == "/api/selectors":
+                platform_id = (data.get("platform") or "").strip()
+                if platform_id not in PLATFORMS:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "未知平台", "Unknown platform")}, 400)
+                selectors = data.get("selectors")
+                if selectors is not None and not isinstance(selectors, dict):
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "selectors 必须是对象",
+                        "selectors must be an object")}, 400)
+                raw_clear = data.get("clear") or []
+                clear_keys = [str(k).strip() for k in raw_clear
+                              if str(k).strip()] if isinstance(raw_clear, list) else []
+                reset = bool(data.get("reset"))
+                if not reset and selectors is None and not clear_keys:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "请提供 selectors、clear 或 reset",
+                        "Provide selectors, clear, or reset")}, 400)
+                updated = engine.save_selector_overrides(
+                    platform_id, selectors, clear=clear_keys, reset=reset)
+                return self._send_json({
+                    "ok": True,
+                    "selectors_file": str(engine.selectors_file()),
+                    "platform": platform_id,
+                    "custom": updated,
+                })
+
+            if path == "/api/snapshots/inspect":
+                snap = str(data.get("snapshot") or "").strip()
+                pid = (data.get("platform") or "").strip() or None
+                step = (data.get("step") or "").strip() or None
+                if pid and pid not in PLATFORMS:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "未知平台", "Unknown platform")}, 400)
+                if not snap:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, "缺少快照文件名", "Missing snapshot filename")}, 400)
+                try:
+                    report = calibrate.inspect_snapshot_file(
+                        snap, platform_id=pid, step_key=step, snapshots_only=True)
+                except FileNotFoundError:
+                    return self._send_json({"ok": False, "message": pick(
+                        lang, f"找不到快照：{snap}", f"Snapshot not found: {snap}")}, 404)
+                return self._send_json({"ok": True, **report})
+
+            if path == "/api/shutdown":
+                if callable(shutdown_cb):
+                    threading.Timer(0.05, shutdown_cb).start()
+                return self._send_json({"ok": True, "message": "Shutting down"})
+
             return self._send_json({"ok": False, "message": pick(
                 lang, f"未知路径 {path}", f"Unknown path {path}")}, 404)
 
     return Handler
 
 
-def serve(port=8765, root=None, open_browser=True) -> None:
+def _watch_parent_stdin(server: ThreadingHTTPServer, stdin=None) -> None:
+    stream = stdin or sys.stdin
+    try:
+        stream.read()
+    except Exception:
+        pass
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+
+
+def serve(port=8765, root=None, open_browser=True, parent_stdin=False) -> None:
     app = App(root=root)
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
-    url = f"http://127.0.0.1:{port}"
-    print(url)
+    holder: dict[str, ThreadingHTTPServer] = {}
+    handler = make_handler(
+        app, shutdown_cb=lambda: holder["server"].shutdown() if "server" in holder else None)
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    holder["server"] = server
+    actual_port = server.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}"
+    print(url, flush=True)
     if open_browser:
         threading.Timer(0.6, webbrowser.open, args=(url,)).start()
-    print("Ctrl+C to quit / 退出。")
+    if parent_stdin:
+        threading.Thread(
+            target=_watch_parent_stdin, args=(server,), daemon=True).start()
+    print("Ctrl+C to quit / 退出。", flush=True)
     if app.root:
-        print(f"Root folder / 根目录：{app.root}")
+        print(f"Root folder / 根目录：{app.root}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nExited / 已退出。")
+    finally:
+        server.server_close()

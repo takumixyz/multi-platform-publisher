@@ -4,9 +4,10 @@ import json
 import tempfile
 from pathlib import Path
 
-from publisher.metadata import (empty_meta, load_meta, parse_publish_json,
-                              parse_publish_md, resolve_for_platform,
-                              save_platform_override)
+from publisher.metadata import (clear_platform_override, empty_meta,
+                                load_meta, parse_publish_json,
+                                parse_publish_md, resolve_for_platform,
+                                save_platform_override)
 
 
 class TestPublishJson(unittest.TestCase):
@@ -86,6 +87,34 @@ AI生成：否
     def test_explicit_title_wins_over_heading(self):
         meta = parse_publish_md("# 大标题\n标题：正式标题\n")
         self.assertEqual(meta["title"], "正式标题")
+
+    def test_long_keys_and_case_insensitive_sections(self):
+        md = """# English Title
+
+Save permission: Allow saving
+linked_article: https://mp.weixin.qq.com/s/abc
+audience_subtitles: true
+poll_options: Option A, Option B
+
+## WeChat Channels
+Short title: Short WC
+
+## Xigua Video
+sync_douyin: true
+
+## douyin
+collection: Trip Series
+"""
+        meta = parse_publish_md(md)
+        self.assertEqual(meta["save_permission"], "Allow saving")
+        self.assertEqual(meta["linked_article"], "https://mp.weixin.qq.com/s/abc")
+        self.assertTrue(meta["audience_subtitles"])
+        self.assertEqual(meta["poll_options"], ["Option A", "Option B"])
+        self.assertEqual(
+            resolve_for_platform(meta, "shipinhao")["short_title"], "Short WC")
+        self.assertTrue(resolve_for_platform(meta, "xigua")["sync_douyin"])
+        self.assertEqual(
+            resolve_for_platform(meta, "douyin")["collection"], "Trip Series")
 
 
 class TestLoadMeta(unittest.TestCase):
@@ -206,6 +235,32 @@ class TestExpandedKeys(unittest.TestCase):
             weibo = resolve_for_platform(meta, "weibo")
             self.assertTrue(weibo["declarations"]["original"])
             self.assertEqual(weibo["poll_options"], ["甲", "乙", "丙"])
+
+    def test_clear_platform_override_and_md_precedence_note(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # Without publish.json, clear is a safe no-op that creates nothing
+            res_noop = clear_platform_override(d, "douyin", keys=["title"], lang="en")
+            self.assertFalse(res_noop["changed"])
+            self.assertFalse((d / "publish.json").exists())
+
+            (d / "metadata.md").write_text("# MD Title\n", encoding="utf-8")
+            created = save_platform_override(d, "douyin", {
+                "title": "Override", "declarations.ai_generated": True}, lang="en")
+            self.assertTrue(created["created"])
+            self.assertIn("metadata.md", created["note"])
+
+            res = clear_platform_override(
+                d, "douyin", keys=["title", "declarations.ai_generated"], lang="en")
+            self.assertTrue(res["changed"])
+            self.assertEqual(
+                resolve_for_platform(load_meta(d), "douyin")["title"], "MD Title")
+
+            save_platform_override(d, "bilibili", {"title": "B"}, lang="en")
+            res_all = clear_platform_override(d, "bilibili", reset=True, lang="en")
+            self.assertTrue(res_all["changed"])
+            raw = json.loads((d / "publish.json").read_text(encoding="utf-8"))
+            self.assertNotIn("bilibili", raw.get("platforms", {}))
 
 
 if __name__ == "__main__":

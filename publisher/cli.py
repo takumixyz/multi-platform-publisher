@@ -25,12 +25,17 @@ import os
 import platform as _platform
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import __version__, engine
+from . import __version__, agent_api, engine
 from .i18n import norm_lang
-from .metadata import load_meta, resolve_for_platform
+from .metadata import (BOOL_KEYS, LIST_KEYS, _as_bool,
+                       clear_platform_override, load_meta,
+                       resolve_for_platform, save_platform_override)
 from .platforms import (DEFAULT_PLATFORMS, PLATFORM_ORDER, PLATFORMS,
+                        allowed_override_keys, copy_bundle,
                         derive_platform_result, platform_readiness,
                         public_platforms)
 from .scan import describe_episode, resolve_episode, scan_root
@@ -53,6 +58,13 @@ class CliError(Exception):
         self.message = message
         self.hint = hint
         self.exit_code = exit_code
+
+
+class _FamaParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise CliError(
+            "usage_error", message,
+            "Run `fama --help` or `fama <command> --help`", EXIT_USAGE)
 
 
 # ------------------------------------------------------------------ output
@@ -106,7 +118,7 @@ def _root_arg(args, required=False):
 def _read_stdin_text():
     if sys.stdin.isatty():
         raise CliError("stdin_tty", "Expected input on stdin but stdin is a TTY",
-                       "Pipe JSON/text in, e.g. echo '{...}' | fama links set <ep> --stdin",
+                       "Pipe JSON/text in, e.g. echo '{...}' | fama links <ep> set --stdin",
                        EXIT_USAGE)
     return sys.stdin.read()
 
@@ -255,39 +267,10 @@ def cmd_plan(args):
     return rc if data["ready_count"] == data["count"] else EXIT_VALIDATION
 
 
-def _copy_bundle(ep, ids, lang):
-    meta = load_meta(ep["path"], lang)
-    bundles = []
-    for pid in ids:
-        resolved = resolve_for_platform(meta, pid)
-        fields = {}
-        for f in PLATFORMS[pid].fields:
-            if f.type == "cover":
-                continue
-            val = resolved.get(f.key)
-            if val in (None, "", [], {}):
-                continue
-            fields[f.key] = val
-        title = (resolved.get("short_title") if pid == "shipinhao"
-                 else "") or resolved.get("title") or ""
-        body = resolved.get("description") or ""
-        tags = resolved.get("tags") or []
-        lines = [t for t in (title, body) if t]
-        if tags:
-            lines.append(" ".join("#" + str(t).lstrip("#") for t in tags))
-        bundles.append({
-            "platform": pid, "name": PLATFORMS[pid].localized_name(lang),
-            "upload_url": PLATFORMS[pid].upload_url,
-            "title": title, "description": body, "tags": tags,
-            "fields": fields, "text": "\n\n".join(lines),
-        })
-    return bundles
-
-
 def cmd_copy(args):
     ep = _episode_arg(args, args.episode)
     ids = _platform_ids(args)
-    bundles = _copy_bundle(ep, ids, _lang(args))
+    bundles = copy_bundle(ep, ids, _lang(args))
     data = {"episode_id": ep["id"], "bundles": bundles}
     human = "\n\n---\n\n".join(
         f"# {b['name']} ({b['platform']})\n{b['text']}" for b in bundles)
@@ -314,17 +297,38 @@ def cmd_fill(args):
             for p in plans)
         return _emit(args, "fill", data, human)
 
+    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
+    if args.idempotency_key and not args.force:
+        prior = agent_api._load_agent_runs(Path(root)).get(args.idempotency_key)
+        if prior:
+            data = {
+                "episode_id": ep["id"], "dry_run": False,
+                "publish_clicked": False, "deduplicated": True,
+                "idempotency_key": args.idempotency_key,
+                "prior_result": prior,
+            }
+            return _emit(
+                args, "fill", data,
+                f"Deduplicated fill for {ep['id']} (key={args.idempotency_key})")
+
     from . import filler
     ok, message = filler.playwright_status(lang)
     if not ok:
         raise CliError("playwright_missing", message,
                        "pip install playwright && playwright install chromium, "
                        "or use --dry-run / `fama copy`", EXIT_ENV)
-    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
     run = engine.new_run("fill", "fill", ep, ids,
                          parallel=not args.serial, debug=not args.no_debug,
                          lang=lang)
     filler.run_real_fill(run, root, ep)
+    if args.idempotency_key:
+        agent_api._record_agent_run(Path(root), args.idempotency_key, {
+            "run_id": run["id"],
+            "episode_id": ep["id"],
+            "platforms": ids,
+            "status": run["status"],
+            "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        })
     failed = [p["id"] for p in run["platforms"]
               if p.get("status_key") == "failed"]
     hold = args.hold or (sys.stdin.isatty() and not args.no_hold
@@ -338,7 +342,7 @@ def cmd_fill(args):
             "log": run["log"],
             "pages_close_on_exit": not hold,
             "next": "Review each opened page and click Publish yourself; "
-                    "then record links with `fama links set`."}
+                    "then record links with `fama links <ep> set`."}
     rc = _emit(args, "fill", data,
                "\n".join(run["log"]) or run["status"])
     if hold:
@@ -378,29 +382,395 @@ def cmd_links(args):
     for item in args.pairs or []:
         if "=" not in item:
             raise CliError("invalid_pair", f"Expected platform=url, got: {item}",
-                           "Example: fama links set <ep> bilibili=https://…",
+                           "Example: fama links <ep> set bilibili=https://…",
                            EXIT_USAGE)
         pid, url = item.split("=", 1)
         pairs[pid.strip()] = url.strip()
-    unknown = [pid for pid in pairs if pid not in PLATFORMS]
+    clear_ids = [str(pid).strip() for pid in (args.clear or []) if str(pid).strip()]
+    unknown = [pid for pid in (*pairs.keys(), *clear_ids) if pid not in PLATFORMS]
     if unknown:
+        unknown = list(dict.fromkeys(unknown))
         raise CliError("unknown_platform",
                        f"Unknown platform id(s): {', '.join(unknown)}",
                        "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
-    if not pairs and not args.clear:
+    if not pairs and not clear_ids:
         raise CliError("nothing_to_set", "No links given",
-                       "Pass platform=url pairs or --stdin", EXIT_USAGE)
-    links = engine.save_links(ep["path"], pairs) if pairs \
-        else engine.load_links(ep["path"])
-    if args.clear:
-        for pid in args.clear:
-            links.pop(pid, None)
-        Path(ep["path"], "links.json").write_text(
-            json.dumps(links, ensure_ascii=False, indent=2),
-            encoding="utf-8")
+                       "Pass platform=url pairs, --stdin, or --clear", EXIT_USAGE)
+    links = engine.save_links(ep["path"], pairs, clear=clear_ids)
     data = {"episode_id": ep["id"], "links": links,
-            "set": sorted(pairs), "cleared": sorted(args.clear or [])}
+            "set": sorted(pairs), "cleared": sorted(clear_ids)}
     return _emit(args, "links", data)
+
+
+def _parse_override_value(key: str, raw_val: str):
+    if key in BOOL_KEYS or key in ("declarations.ai_generated", "declarations.original"):
+        return _as_bool(raw_val)
+    if key in LIST_KEYS:
+        s = raw_val.strip()
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return parsed
+            except ValueError:
+                pass
+        return raw_val
+    if key == "x_char_limit":
+        try:
+            return int(raw_val)
+        except ValueError as exc:
+            raise CliError("invalid_value",
+                           f"x_char_limit must be an integer, got: {raw_val}",
+                           "Example: x_char_limit=280", EXIT_USAGE) from exc
+    if key == "schedule" and raw_val.strip().lower() in ("", "null", "none"):
+        return None
+    return raw_val.strip()
+
+
+def cmd_override(args):
+    ep = _episode_arg(args, args.episode)
+    lang = _lang(args)
+    pid = args.platform
+    if pid not in PLATFORMS:
+        raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                       "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+    allowed = allowed_override_keys(pid)
+    values = {} if (args.stdin or args.pairs) else None
+    if args.stdin:
+        try:
+            raw = json.loads(_read_stdin_text())
+        except ValueError as exc:
+            raise CliError("invalid_json", f"stdin is not valid JSON: {exc}",
+                           'Expected {"title": "..."}', EXIT_USAGE)
+        if not isinstance(raw, dict):
+            raise CliError("invalid_json", "stdin JSON must be an object",
+                           'Expected {"title": "..."}', EXIT_USAGE)
+        values.update(raw)
+    for item in args.pairs or []:
+        if "=" not in item:
+            raise CliError("invalid_pair", f"Expected key=value, got: {item}",
+                           f"Example: fama override <ep> {pid} title=\"Short title\"",
+                           EXIT_USAGE)
+        k, v = item.split("=", 1)
+        k = k.strip()
+        values[k] = _parse_override_value(k, v)
+    if values is not None:
+        bad = []
+        for k, v in values.items():
+            if k == "declarations":
+                if not isinstance(v, dict) or any(
+                        dk not in ("ai_generated", "original") for dk in v):
+                    bad.append(k)
+            elif k not in allowed:
+                bad.append(k)
+        if bad:
+            raise CliError(
+                "invalid_field",
+                f"Unknown override field(s) for {pid}: {', '.join(bad)}",
+                "Valid fields: " + ", ".join(sorted(allowed)), EXIT_USAGE)
+    clear_keys = [str(k).strip() for k in (args.clear or []) if str(k).strip()]
+    if clear_keys:
+        allowed_clear = allowed | {"declarations"}
+        bad_clear = [k for k in clear_keys if k not in allowed_clear]
+        if bad_clear:
+            raise CliError(
+                "invalid_field",
+                f"Unknown override field(s) for {pid}: {', '.join(bad_clear)}",
+                "Valid fields: " + ", ".join(sorted(allowed_clear)), EXIT_USAGE)
+    if not args.reset and not clear_keys and values is None:
+        raise CliError("nothing_to_set", "No override changes given",
+                       "Pass key=value pairs, --stdin, --clear, or --reset",
+                       EXIT_USAGE)
+    note = ""
+    created = False
+    if args.reset:
+        res = clear_platform_override(ep["path"], pid, reset=True, lang=lang)
+        note = res["note"]
+    elif clear_keys:
+        res = clear_platform_override(ep["path"], pid, keys=clear_keys, lang=lang)
+        note = res["note"]
+    if values is not None:
+        res = save_platform_override(ep["path"], pid, values, lang=lang)
+        created = res["created"]
+        note = res["note"]
+    resolved = resolve_for_platform(load_meta(ep["path"], lang), pid)
+    data = {
+        "episode_id": ep["id"], "platform": pid,
+        "created": created, "note": note, "resolved": resolved,
+    }
+    return _emit(args, "override", data, f"{pid}: {note}")
+
+
+def cmd_batch_plan(args):
+    root = args.path or _root_arg(args, required=True)
+    root_p = Path(root).expanduser()
+    if not root_p.is_dir():
+        raise CliError("root_not_found", f"Workspace root not found: {root}",
+                       "Pass an existing folder or set one with "
+                       "`fama workspace switch <dir>`", EXIT_NOT_FOUND)
+    ids = _platform_ids(args)
+    lang = _lang(args)
+    rows = []
+    for ep in scan_root(root_p):
+        meta = load_meta(ep["path"], lang)
+        readiness = platform_readiness(ep, meta, lang=lang)
+        links = engine.load_links(ep["path"])
+        rows.append({
+            "episode_id": ep["id"], "name": ep["name"],
+            "title": ep.get("title", ""),
+            "ready": [pid for pid in ids if readiness[pid]["ready"]],
+            "not_ready": {pid: [i["label"] for i in readiness[pid]["issues"]]
+                          for pid in ids if not readiness[pid]["ready"]},
+            "already_linked": [pid for pid in ids
+                               if (links.get(pid) or {}).get("url")],
+        })
+    all_ready = all(not r["not_ready"] for r in rows)
+    data = {
+        "root": str(root_p.resolve()), "platforms": ids,
+        "episode_count": len(rows), "episodes": rows, "all_ready": all_ready,
+    }
+    human = "\n".join(
+        f"{r['episode_id']:<24} ready={len(r['ready'])}/{len(ids)}"
+        + ("" if not r["not_ready"] else
+           f"  issues={','.join(sorted(r['not_ready']))}")
+        for r in rows) or "(no episodes)"
+    rc = _emit(args, "batch-plan", data, human)
+    return rc if all_ready else EXIT_VALIDATION
+
+
+def cmd_history(args):
+    root = _root_arg(args, required=True)
+    records = engine.load_history(root)
+    limit = max(0, int(args.limit))
+    sliced = records[-limit:] if limit else []
+    data = {"root": root, "total": len(records), "records": sliced}
+    human = "\n".join(
+        f"{r.get('started_at', '')} {r.get('kind', '')} {r.get('episode_id', '')}"
+        for r in sliced) or "(no history)"
+    return _emit(args, "history", data, human)
+
+
+def cmd_watch(args):
+    from . import watch as _watch
+    raw_path = getattr(args, "path", None) or getattr(args, "root", None)
+    if raw_path:
+        p = Path(raw_path).expanduser()
+        if not p.is_dir():
+            raise CliError("root_not_found", f"Folder does not exist: {raw_path}",
+                           "Create it first or pass an existing workspace root",
+                           EXIT_NOT_FOUND)
+        root = str(p.resolve())
+    else:
+        root = _root_arg(args, required=True)
+        if not Path(root).is_dir():
+            raise CliError("root_not_found", f"Folder does not exist: {root}",
+                           "Switch workspace or pass an existing folder",
+                           EXIT_NOT_FOUND)
+    ids = _platform_ids(args)
+    lang = _lang(args)
+    json_mode = getattr(args, "json", False)
+
+    def on_event(ev: dict) -> None:
+        if json_mode:
+            print(json.dumps(
+                {"ok": True, "command": "watch",
+                 "schema": f"{SCHEMA_PREFIX}.watch/v1", "data": ev},
+                ensure_ascii=False, sort_keys=True), flush=True)
+        else:
+            kind = ev.get("event", "")
+            if kind == "snapshot":
+                print(f"[snapshot] {ev.get('episode_count', 0)} episode(s) in {root}",
+                      flush=True)
+            else:
+                ep = ev.get("episode") or {}
+                print(f"[{kind}] {ep.get('id', '')} "
+                      f"ready={len(ep.get('ready') or [])}/{len(ids)}",
+                      flush=True)
+
+    try:
+        _watch.watch_root(
+            root, ids, interval=max(0.05, float(args.interval)), lang=lang,
+            once=args.once, max_events=max(0, int(args.max_events)),
+            on_event=on_event)
+    except KeyboardInterrupt:
+        pass
+    return EXIT_OK
+
+
+def cmd_selectors(args):
+    from . import calibrate
+    action = args.action
+    if action == "get":
+        pid = args.opt_platform or args.target
+        if pid and pid not in PLATFORMS:
+            raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                           "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+        custom = engine.load_selector_overrides()
+        if pid:
+            data = {
+                "selectors_file": str(engine.selectors_file()),
+                "platform": pid,
+                "custom": custom.get(pid, {}),
+                "builtin": dict(PLATFORMS[pid].selectors or {}),
+            }
+        else:
+            data = {
+                "selectors_file": str(engine.selectors_file()),
+                "custom": custom,
+                "builtin": {k: dict(PLATFORMS[k].selectors or {})
+                            for k in PLATFORM_ORDER},
+            }
+        return _emit(args, "selectors", data)
+
+    if action == "snapshots":
+        pid = args.opt_platform or args.target
+        if pid and pid not in PLATFORMS:
+            raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                           "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+        snaps = calibrate.list_snapshots(platform_id=pid)
+        data = {
+            "snapshots_dir": str(engine.app_home() / "snapshots"),
+            "platform": pid,
+            "snapshots": snaps,
+        }
+        human = "\n".join(
+            f"{s['name']} ({s['platform']}/{s['step']})" for s in snaps
+        ) or "(no snapshots)"
+        return _emit(args, "selectors", data, human)
+
+    if action == "inspect":
+        target = args.target or (args.pairs[0] if args.pairs else None)
+        if not target:
+            raise CliError("missing_snapshot", "selectors inspect needs a snapshot name or HTML path",
+                           "fama selectors inspect <snapshot.html> [--platform douyin]",
+                           EXIT_USAGE)
+        pid = args.opt_platform
+        if pid and pid not in PLATFORMS:
+            raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                           "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+        try:
+            data = calibrate.inspect_snapshot_file(
+                target, platform_id=pid, step_key=args.step)
+        except FileNotFoundError:
+            raise CliError("snapshot_not_found", f"Snapshot not found: {target}",
+                           "Run `fama selectors snapshots` to list available snapshots",
+                           EXIT_NOT_FOUND)
+        lines = [f"{k}: {', '.join(c['selector'] for c in v[:3])}"
+                 for k, v in data.get("suggestions", {}).items()]
+        return _emit(args, "selectors", data, "\n".join(lines) or "(no suggestions)")
+
+    if action == "test":
+        pid = args.opt_platform or args.target
+        if not pid:
+            raise CliError("missing_platform", "selectors test needs a platform id",
+                           "fama selectors test <platform>", EXIT_USAGE)
+        if pid not in PLATFORMS:
+            raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                           "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+        keys = [s.strip() for s in args.steps.split(",") if s.strip()] if args.steps else None
+        report = calibrate.calibrate_live(pid, step_keys=keys, lang=_lang(args))
+        if not report.get("ok"):
+            raise CliError("playwright_missing",
+                           report.get("message") or "Playwright unavailable",
+                           "pip install playwright && playwright install chromium",
+                           EXIT_ENV)
+        return _emit(args, "selectors", report)
+
+    if action == "apply":
+        pid = args.opt_platform or args.target
+        if not pid:
+            raise CliError("missing_platform", "selectors apply needs a platform id",
+                           "fama selectors apply <platform> <snapshot.html> [--write]",
+                           EXIT_USAGE)
+        if pid not in PLATFORMS:
+            raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                           "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+        snap = args.pairs[0] if args.pairs else None
+        if not snap:
+            raise CliError("missing_snapshot", "selectors apply needs a snapshot name or HTML path",
+                           f"fama selectors apply {pid} <snapshot.html> [--write]",
+                           EXIT_USAGE)
+        try:
+            report = calibrate.inspect_snapshot_file(snap, platform_id=pid)
+        except FileNotFoundError:
+            raise CliError("snapshot_not_found", f"Snapshot not found: {snap}",
+                           "Run `fama selectors snapshots` to list available snapshots",
+                           EXIT_NOT_FOUND)
+        suggestions = report.get("suggestions") or {}
+        want_steps = ([s.strip() for s in args.steps.split(",") if s.strip()]
+                      if args.steps else list(suggestions.keys()))
+        proposed = {}
+        for skey in want_steps:
+            cands = [c["selector"] for c in (suggestions.get(skey) or [])[:3]]
+            if cands:
+                proposed[skey] = cands
+        applied = bool(args.write and proposed)
+        if applied:
+            custom = engine.save_selector_overrides(pid, proposed)
+        else:
+            custom = engine.load_selector_overrides().get(pid, {})
+        data = {
+            "selectors_file": str(engine.selectors_file()),
+            "platform": pid,
+            "snapshot": report.get("snapshot", snap),
+            "proposed": proposed,
+            "applied": applied,
+            "filtered_publish_count": report.get("filtered_publish_count", 0),
+            "custom": custom,
+        }
+        return _emit(args, "selectors", data)
+
+    # set
+    pid = args.opt_platform or args.target
+    if not pid:
+        raise CliError("missing_platform", "selectors set needs a platform id",
+                       "fama selectors set <platform> step_key=css_selector",
+                       EXIT_USAGE)
+    if pid not in PLATFORMS:
+        raise CliError("unknown_platform", f"Unknown platform id: {pid}",
+                       "Valid ids: " + ", ".join(PLATFORM_ORDER), EXIT_USAGE)
+    selectors = {} if (args.stdin or args.pairs) else None
+    if args.stdin:
+        try:
+            raw = json.loads(_read_stdin_text())
+        except ValueError as exc:
+            raise CliError("invalid_json", f"stdin is not valid JSON: {exc}",
+                           'Expected {"title": ["input.my-title"]}',
+                           EXIT_USAGE)
+        if not isinstance(raw, dict):
+            raise CliError("invalid_json", "stdin JSON must be an object",
+                           'Expected {"title": ["input.my-title"]}',
+                           EXIT_USAGE)
+        selectors.update(raw)
+    for item in args.pairs or []:
+        if "=" not in item:
+            raise CliError("invalid_pair", f"Expected step_key=selector, got: {item}",
+                           f"Example: fama selectors set {pid} title=\"input.title\"",
+                           EXIT_USAGE)
+        k, v = item.split("=", 1)
+        k = k.strip()
+        s = v.strip()
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                selectors[k] = parsed
+                continue
+            except ValueError:
+                pass
+        selectors[k] = [s] if s else []
+    clear_keys = [str(k).strip() for k in (args.clear or []) if str(k).strip()]
+    if not args.reset and not clear_keys and selectors is None:
+        raise CliError("nothing_to_set", "No selector changes given",
+                       "Pass step_key=selector pairs, --stdin, --clear, or --reset",
+                       EXIT_USAGE)
+    updated = engine.save_selector_overrides(
+        pid, selectors, clear=clear_keys, reset=args.reset)
+    data = {
+        "selectors_file": str(engine.selectors_file()),
+        "platform": pid,
+        "custom": updated,
+    }
+    return _emit(args, "selectors", data)
 
 
 def cmd_check_login(args):
@@ -587,6 +957,10 @@ SCHEMAS = {
     "plan": "data {episode_id, ready_count, count, plans[] {platform,ready,"
             "issues[],steps[] {key,kind,status,note}}}; exit 4 when not all ready",
     "copy": "data {episode_id, bundles[] {platform,title,description,tags,fields,text}}",
+    "batch-plan": "data {root, platforms[], episode_count, episodes[], all_ready}; exit 4 when any episode is not ready",
+    "override": "data {episode_id, platform, created, note, resolved}",
+    "history": "data {root, total, records[]}",
+    "selectors": "data {selectors_file, custom, builtin} / {snapshots[]} / {suggestions{}} / {proposed, applied}",
     "fill": "data {episode_id, dry_run, publish_clicked:false, platforms[] "
             "{platform,steps[]}, failed_platforms}; exit 6 on failures, 5 without Playwright",
     "links": "data {episode_id, links {platform_id: {url, saved_at}}}",
@@ -597,6 +971,7 @@ SCHEMAS = {
     "doctor": "data {version, healthy, checks[] {name,ok,detail}}; exit 5 when unhealthy",
     "init": "data {created, episode_dir, next}; exit 2 when publish.json "
             "already exists (use --force to replace)",
+    "watch": "NDJSON event stream {event: snapshot|episode_added|episode_updated|episode_removed, ...}",
     "mcp": "stdio MCP server (JSON-RPC 2.0); no envelope — see docs/agent-api.md",
     "error": "error {code, message, hint}; exit codes 1 generic, 2 usage, "
              "3 not found, 4 validation, 5 environment, 6 fill failures",
@@ -640,7 +1015,7 @@ def _add_common(p, platforms=False, episode=False):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(
+    parser = _FamaParser(
         prog="fama",
         description="Fama / 朱雀 — fill upload forms on 13 platforms from a "
                     "local folder. Never clicks Publish. Agent-first: "
@@ -651,7 +1026,7 @@ def build_parser():
                "  fama plan ep01 --root ~/videos --all --json\n"
                "  fama fill ep01 --platforms bilibili,youtube --dry-run --json\n"
                "  fama copy ep01 --all --json\n"
-               "  fama links set ep01 bilibili=https://www.bilibili.com/video/BV…\n"
+               "  fama links ep01 set bilibili=https://www.bilibili.com/video/BV…\n"
                "  fama doctor --json",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version",
@@ -681,6 +1056,52 @@ def build_parser():
         _add_common(p, platforms=name != "show", episode=True)
         p.set_defaults(fn=fn)
 
+    p = sub.add_parser("batch-plan", help="readiness across all episodes in root")
+    _add_common(p, platforms=True)
+    p.add_argument("path", nargs="?", help="root folder (default: config root)")
+    p.set_defaults(fn=cmd_batch_plan)
+
+    p = sub.add_parser("override", help="write/clear per-platform overrides in publish.json")
+    _add_common(p, episode=True)
+    p.add_argument("platform", help="platform id")
+    p.add_argument("pairs", nargs="*", help="key=value overrides")
+    p.add_argument("--stdin", action="store_true",
+                   help="read JSON override object from stdin")
+    p.add_argument("--clear", action="append", default=[],
+                   help="field key to remove (repeatable)")
+    p.add_argument("--reset", action="store_true",
+                   help="remove all overrides for this platform")
+    p.set_defaults(fn=cmd_override)
+
+    p = sub.add_parser("history", help="recent fill/links runs under workspace root")
+    _add_common(p)
+    p.add_argument("--limit", type=int, default=20,
+                   help="max records to return (default 20)")
+    p.set_defaults(fn=cmd_history)
+
+    p = sub.add_parser("selectors", help="inspect or calibrate custom user selectors")
+    _add_common(p)
+    p.add_argument("action", choices=("get", "set", "snapshots", "inspect", "test", "apply"))
+    p.add_argument("target", nargs="?",
+                   help="platform id (get/set/snapshots/test/apply) or snapshot HTML path (inspect)")
+    p.add_argument("pairs", nargs="*",
+                   help="step_key=selector (set) or snapshot HTML path (apply)")
+    p.add_argument("--platform", dest="opt_platform", default=None,
+                   help="platform id (explicit, useful with inspect)")
+    p.add_argument("--step", default=None,
+                   help="focus inspection on one step key (inspect)")
+    p.add_argument("--steps", default=None,
+                   help="comma-separated step keys (test/apply)")
+    p.add_argument("--write", action="store_true",
+                   help="write top proposed selectors into selectors.json (apply; dry-run without)")
+    p.add_argument("--stdin", action="store_true",
+                   help='read {"step_key": ["css", ...]} JSON from stdin (set)')
+    p.add_argument("--clear", action="append", default=[],
+                   help="step key to remove (set, repeatable)")
+    p.add_argument("--reset", action="store_true",
+                   help="remove all custom selectors for this platform (set)")
+    p.set_defaults(fn=cmd_selectors)
+
     p = sub.add_parser("fill", help="fill upload forms (never publishes)")
     _add_common(p, platforms=True, episode=True)
     p.add_argument("--dry-run", action="store_true",
@@ -693,6 +1114,10 @@ def build_parser():
                    help="keep browser open until Enter/EOF on stdin")
     p.add_argument("--no-hold", action="store_true",
                    help="never wait; pages close when the process exits")
+    p.add_argument("--idempotency-key", default=None,
+                   help="dedupe repeated real fill runs using this key")
+    p.add_argument("--force", action="store_true",
+                   help="ignore an existing --idempotency-key record")
     p.set_defaults(fn=cmd_fill)
 
     p = sub.add_parser("links", help="published links per episode")
@@ -749,6 +1174,17 @@ def build_parser():
                    help="replace an existing publish.json")
     p.set_defaults(fn=cmd_init)
 
+    p = sub.add_parser("watch", help="watch workspace root for episode/readiness changes (read-only)")
+    _add_common(p, platforms=True)
+    p.add_argument("path", nargs="?", help="root folder (default: config root)")
+    p.add_argument("--interval", type=float, default=2.0,
+                   help="polling interval in seconds (default 2.0)")
+    p.add_argument("--once", action="store_true",
+                   help="emit the initial snapshot event and exit")
+    p.add_argument("--max-events", type=int, default=0,
+                   help="stop after N total events (0 = run until Ctrl+C)")
+    p.set_defaults(fn=cmd_watch)
+
     p = sub.add_parser("mcp", help="run the MCP server on stdio "
                                    "(for MCP-capable agents)")
     p.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
@@ -759,6 +1195,8 @@ def build_parser():
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--root", default=None)
     p.add_argument("--no-open", action="store_true")
+    p.add_argument("--parent-stdin", action="store_true",
+                   help="shut down when stdin reaches EOF (sidecar mode)")
     p.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(fn=None)
 
@@ -775,15 +1213,28 @@ def build_parser():
 
 
 def main(argv=None) -> int:
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+    json_mode = "--json" in argv_list
+    known_cmds = set(SCHEMAS) | {"serve", "make-sample", "check"}
+    inferred_cmd = next(
+        (a for a in argv_list if a in known_cmds),
+        next((a for a in argv_list if not a.startswith("-")), "fama"))
+    fallback_args = SimpleNamespace(json=json_mode)
     parser = build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv_list)
+    except CliError as err:
+        return _emit_error(fallback_args, inferred_cmd, err)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 0
     command = args.cmd or "serve"
     try:
         if args.cmd is None or args.cmd == "serve":
             from .server import serve
             serve(port=getattr(args, "port", 8765),
                   root=getattr(args, "root", None),
-                  open_browser=not getattr(args, "no_open", False))
+                  open_browser=not getattr(args, "no_open", False),
+                  parent_stdin=getattr(args, "parent_stdin", False))
             return EXIT_OK
         if args.cmd == "mcp":
             from .mcp_server import main as mcp_main
@@ -806,8 +1257,6 @@ def main(argv=None) -> int:
                                    EXIT_USAGE)
                 args.to_root = args.from_root
                 args.from_root = args.path
-            if args.action == "config":
-                pass
         if args.cmd == "config" and args.action != "show" and not args.key:
             raise CliError("missing_key", f"config {args.action} needs a key",
                            "fama config show lists keys", EXIT_USAGE)

@@ -146,9 +146,15 @@ PLATFORMS = {p.id: p for p in [
             _s("schedule", "定时发布"),
             _s("chapters", "视频章节"),
         ],
-        selectors={"title": ["input[placeholder*='标题']", "input[placeholder*='≤55 字']"],
-                   "description": ["div[contenteditable][data-placeholder*='简介']",
-                                   "textarea[placeholder*='简介']"],
+        selectors={"title": ["input[placeholder*='标题']", "input[placeholder*='≤55 字']",
+                             "input[placeholder*='填写作品标题']"],
+                   "description": ["div[contenteditable='true'][data-placeholder*='简介']",
+                                   "div[contenteditable][data-placeholder*='简介']",
+                                   "textarea[placeholder*='简介']",
+                                   "div[contenteditable='true'][aria-placeholder*='简介']"],
+                   "topics": ["div[contenteditable='true'][data-placeholder*='简介']",
+                              "div[contenteditable='true'][data-placeholder*='话题']",
+                              "div[contenteditable='true']"],
                    "collection": _SEL_COLLECTION, "location": _SEL_LOCATION},
     ),
     PlatformDef(
@@ -168,8 +174,14 @@ PLATFORMS = {p.id: p for p in [
             _s("schedule", "定时发布"),
             _s("cover", "封面 3:4", ratios=("3x4",)),
         ],
-        selectors={"title": ["input[placeholder*='标题']"],
-                   "body": ["div[contenteditable]", "textarea[placeholder*='正文']"],
+        selectors={"title": ["input[placeholder*='标题']", "input.d-text[placeholder*='标题']"],
+                   "body": ["div#post-textarea[contenteditable='true']",
+                            "div[contenteditable='true'][data-placeholder*='正文']",
+                            "div[contenteditable]", "textarea[placeholder*='正文']"],
+                   "topics": ["div#post-textarea[contenteditable='true']",
+                              "div[contenteditable='true']"],
+                   "mentions": ["input[placeholder*='@']",
+                                "div#post-textarea[contenteditable='true']"],
                    "collection": _SEL_COLLECTION, "location": _SEL_LOCATION},
     ),
     PlatformDef(
@@ -189,8 +201,12 @@ PLATFORMS = {p.id: p for p in [
             _s("decl_original", "原创声明"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"short_title": ["input[placeholder*='短标题']", "input[placeholder*='标题']"],
-                   "description": ["div[contenteditable]", "textarea[placeholder*='简介']"],
+        selectors={"short_title": ["input[placeholder*='短标题']",
+                                   "input[placeholder*='概括视频主要内容']",
+                                   "input[placeholder*='标题']"],
+                   "description": ["div[contenteditable='true'][data-placeholder*='描述']",
+                                   "div[contenteditable='true'][data-placeholder*='简介']",
+                                   "div[contenteditable]", "textarea[placeholder*='简介']"],
                    "collection": _SEL_COLLECTION, "location": _SEL_LOCATION},
     ),
     PlatformDef(
@@ -214,9 +230,12 @@ PLATFORMS = {p.id: p for p in [
             _s("decl_ai", "AI 生成标注"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"title": ["input[placeholder*='标题']"],
-                   "description": ["div[contenteditable]", "textarea[placeholder*='简介']"],
-                   "tags": ["input[placeholder*='标签']"],
+        selectors={"title": ["input[placeholder*='标题']", "input[placeholder*='稿件标题']"],
+                   "description": ["div.ql-editor[contenteditable='true']",
+                                   "div[contenteditable='true'][data-placeholder*='简介']",
+                                   "div[contenteditable]", "textarea[placeholder*='简介']"],
+                   "tags": ["input[placeholder*='按回车键Enter创建标签']",
+                            "input[placeholder*='标签']", "input[placeholder*='tag']"],
                    "collection": _SEL_COLLECTION},
     ),
     PlatformDef(
@@ -234,7 +253,10 @@ PLATFORMS = {p.id: p for p in [
             _s("decl_original", "原创声明"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"title": ["input[placeholder*='标题']", "textarea[placeholder*='描述']"],
+        selectors={"title": ["input[placeholder*='标题']", "textarea[placeholder*='描述']",
+                             "div[contenteditable='true'][placeholder*='描述']",
+                             "div[contenteditable='true']"],
+                   "topics": ["div[contenteditable='true']", "textarea[placeholder*='描述']"],
                    "collection": _SEL_COLLECTION, "location": _SEL_LOCATION},
     ),
     PlatformDef(
@@ -256,7 +278,10 @@ PLATFORMS = {p.id: p for p in [
             _s("decl_original", "原创声明"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"body": ["textarea[placeholder*='新鲜事']", "div[contenteditable]"],
+        selectors={"title": ["input[placeholder*='视频标题']", "input[placeholder*='标题']"],
+                   "body": ["textarea[placeholder*='新鲜事']",
+                            "textarea[placeholder*='微博正文']", "div[contenteditable]"],
+                   "super_topic": ["input[placeholder*='超话']", "input[placeholder*='搜索超话']"],
                    "collection": _SEL_COLLECTION, "location": _SEL_LOCATION},
     ),
     PlatformDef(
@@ -274,8 +299,12 @@ PLATFORMS = {p.id: p for p in [
             _s("originality", "原创/转载", kind="opt_select"),
             _s("declaration", "视频标注", kind="opt_select"),
         ],
-        selectors={"title": ["input[placeholder*='标题']"],
-                   "description": ["textarea[placeholder*='简介']", "div[contenteditable]"]},
+        selectors={"title": ["input[placeholder*='标题']", "textarea[placeholder*='标题']"],
+                   "description": ["textarea[placeholder*='简介']",
+                                   "div.public-DraftEditor-content[contenteditable='true']",
+                                   "div[contenteditable]"],
+                   "topics": ["input[placeholder*='话题']", "div[contenteditable='true']"],
+                   "domain": ["input[placeholder*='领域']"]},
     ),
     PlatformDef(
         id="xigua", name="西瓜视频", group="国内",
@@ -296,6 +325,7 @@ PLATFORMS = {p.id: p for p in [
         ],
         selectors={"title": ["input[placeholder*='标题']"],
                    "description": ["textarea[placeholder*='简介']", "div[contenteditable]"],
+                   "tags": ["input[placeholder*='标签']"],
                    "collection": _SEL_COLLECTION},
     ),
     # ---------------- overseas ----------------
@@ -320,8 +350,16 @@ PLATFORMS = {p.id: p for p in [
             _s("privacy", "隐私"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"title": ["div[aria-label*='标题']", "div[aria-label*='Title']"],
-                   "description": ["div[aria-label*='说明']", "div[aria-label*='Description']"],
+        selectors={"title": ["#title-textarea #textbox",
+                             "div[aria-label*='标题'][contenteditable='true']",
+                             "div[aria-label*='Title'][contenteditable='true']",
+                             "div[aria-label*='标题']", "div[aria-label*='Title']"],
+                   "description": ["#description-textarea #textbox",
+                                   "div[aria-label*='说明'][contenteditable='true']",
+                                   "div[aria-label*='Description'][contenteditable='true']",
+                                   "div[aria-label*='说明']", "div[aria-label*='Description']"],
+                   "tags": ["input[aria-label*='Tags']", "input[aria-label*='标签']",
+                            "input[placeholder*='Add tag']", "input[placeholder*='添加标签']"],
                    "playlist": _SEL_PLAYLIST},
     ),
     PlatformDef(
@@ -342,7 +380,11 @@ PLATFORMS = {p.id: p for p in [
             _s("privacy", "隐私"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"body": ["div[contenteditable]", "textarea[placeholder*='caption']"],
+        selectors={"body": ["div.public-DraftEditor-content[contenteditable='true']",
+                            "div[contenteditable='true'][role='textbox']",
+                            "div[contenteditable]", "textarea[placeholder*='caption']"],
+                   "topics": ["div.public-DraftEditor-content[contenteditable='true']",
+                              "div[contenteditable='true']"],
                    "playlist": _SEL_PLAYLIST},
     ),
     PlatformDef(
@@ -358,7 +400,13 @@ PLATFORMS = {p.id: p for p in [
             _s("thread", "长文拆串", kind="thread"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"body": ["div[data-testid='tweetTextarea_0']", "div[contenteditable]"]},
+        selectors={"upload": ["input[data-testid='fileInput']", "input[type='file']"],
+                   "body": ["div[data-testid='tweetTextarea_0']",
+                            "div[role='textbox'][contenteditable='true']",
+                            "div[contenteditable]"],
+                   "alt_text": ["textarea[data-testid='altTextInput']",
+                                "textarea[placeholder*='description']",
+                                "textarea[aria-label*='Alt']"]},
     ),
     PlatformDef(
         id="instagram", name="Instagram", group="海外",
@@ -376,9 +424,12 @@ PLATFORMS = {p.id: p for p in [
             _s("ai_label", "AI 标签", kind="opt_toggle"),
             _s("product_tags", "商品标签", kind="reminder"),
         ],
-        selectors={"body": ["textarea[aria-label*='说明']", "textarea[aria-label*='caption']",
+        selectors={"body": ["div[aria-label*='Write a caption'][contenteditable='true']",
+                            "div[aria-label*='说明'][contenteditable='true']",
+                            "textarea[aria-label*='说明']", "textarea[aria-label*='caption']",
                             "div[contenteditable]"],
-                   "location": _SEL_LOCATION},
+                   "location": ["input[placeholder*='Add location']",
+                                "input[placeholder*='添加地点']"] + _SEL_LOCATION},
     ),
     PlatformDef(
         id="facebook", name="Facebook", group="海外",
@@ -396,8 +447,10 @@ PLATFORMS = {p.id: p for p in [
             _s("crosspost", "跨平台发布/交叉发布", kind="opt_toggle"),
             _s("schedule", "定时发布"),
         ],
-        selectors={"title": ["input[placeholder*='标题']", "input[placeholder*='Title']"],
-                   "body": ["div[contenteditable]"],
+        selectors={"title": ["input[placeholder*='标题']", "input[placeholder*='Title']",
+                             "input[aria-label*='Title']"],
+                   "body": ["div[role='textbox'][contenteditable='true']",
+                            "div[contenteditable]"],
                    "playlist": _SEL_PLAYLIST},
     ),
 ]}
@@ -1108,6 +1161,50 @@ def derive_step(p: PlatformDef, step: StepDef, episode: dict, meta: dict,
                             f"Scheduled {dt:%Y-%m-%d %H:%M}")
 
     return "skip", pick(lang, f"未知步骤 {kind}", f"Unknown step {kind}")
+
+
+def allowed_override_keys(platform_id: str) -> set[str]:
+    """Editable metadata override keys allowed for a platform."""
+    keys = {f.key for f in PLATFORMS[platform_id].fields if f.type != "cover"}
+    if platform_id == "x":
+        keys.add("x_char_limit")
+    return keys
+
+
+def copy_bundle(episode: dict, platform_ids, lang="en") -> list[dict]:
+    """Resolved copy bundle per platform (shared by CLI, API, and Web UI)."""
+    from .metadata import load_meta
+
+    meta = load_meta(episode["path"], lang)
+    bundles = []
+    for pid in platform_ids:
+        resolved = resolve_for_platform(meta, pid)
+        fields = {}
+        for f in PLATFORMS[pid].fields:
+            if f.type == "cover":
+                continue
+            val = resolved.get(f.key)
+            if val in (None, "", [], {}):
+                continue
+            fields[f.key] = val
+        title = (resolved.get("short_title") if pid == "shipinhao"
+                 else "") or resolved.get("title") or ""
+        body = resolved.get("description") or ""
+        tags = resolved.get("tags") or []
+        lines = [t for t in (title, body) if t]
+        if tags:
+            lines.append(" ".join("#" + str(t).lstrip("#") for t in tags))
+        bundles.append({
+            "platform": pid,
+            "name": PLATFORMS[pid].localized_name(lang),
+            "upload_url": PLATFORMS[pid].upload_url,
+            "title": title,
+            "description": body,
+            "tags": tags,
+            "fields": fields,
+            "text": "\n\n".join(lines),
+        })
+    return bundles
 
 
 def derive_platform_result(platform_id: str, episode: dict, meta: dict,

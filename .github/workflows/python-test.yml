@@ -1,0 +1,58 @@
+name: Python tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'publisher/**'
+      - 'tests/**'
+      - 'web/**'
+      - 'skills/**'
+      - 'docs/schemas/**'
+      - 'pyproject.toml'
+      - 'app/lib/src/models.dart'
+      - 'app/lib/src/logic.dart'
+      - 'app/lib/src/store.dart'
+      - 'packaging/windows/installer.iss'
+      - 'packaging/macos/make-dmg.sh'
+      - 'packaging/linux/make-tarball.sh'
+      - '.github/workflows/python-test.yml'
+  pull_request:
+    paths:
+      - 'publisher/**'
+      - 'tests/**'
+      - 'web/**'
+      - 'skills/**'
+      - 'docs/schemas/**'
+      - 'pyproject.toml'
+      - 'app/lib/src/models.dart'
+      - 'app/lib/src/logic.dart'
+      - 'app/lib/src/store.dart'
+      - 'packaging/windows/installer.iss'
+      - 'packaging/macos/make-dmg.sh'
+      - 'packaging/linux/make-tarball.sh'
+      - '.github/workflows/python-test.yml'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Install package and smoke-test CLI
+        run: |
+          pip install --no-deps .
+          fama --version
+          fama platforms --json
+          python -c "import os, tempfile, publisher.server as s; os.chdir(tempfile.gettempdir()); assert (s.web_dir() / 'index.html').is_file()"
+          python skills/fama/scripts/fama.py platforms

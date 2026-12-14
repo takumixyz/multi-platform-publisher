@@ -544,12 +544,21 @@ Future<void> showProgress(BuildContext context, AppStore store) {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(store.s.t('progressHint'), style: mac.caption),
+              Text(
+                store.s.t(
+                  store.fillUsedEngine ? 'progressHintEngine' : 'progressHint',
+                ),
+                style: mac.caption,
+              ),
               const SizedBox(height: 12),
               // Overall fill progress: tweens as results land.
               AnimatedProgressBar(
                 value: totalSteps == 0 ? 0 : doneSteps / totalSteps,
-                color: anyFailed ? mac.orangeC : mac.greenC,
+                color: anyFailed
+                    ? mac.orangeC
+                    : (store.fillRunning && totalSteps == 0
+                          ? mac.accentC
+                          : mac.greenC),
               ),
               const SizedBox(height: 14),
               Wrap(
@@ -622,7 +631,9 @@ class _ProgressCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final mac = context.mac;
     final p = result.platform;
-    final failed = result.statusKey == 'Failed';
+    final statusKey = result.statusKey;
+    final failed = statusKey == 'Failed';
+    final running = statusKey == 'Running';
     return Container(
       decoration: BoxDecoration(
         color: mac.groupBg,
@@ -639,7 +650,9 @@ class _ProgressCard extends StatelessWidget {
               curve: Motion.curve,
               height: 4,
               decoration: BoxDecoration(
-                color: failed ? mac.redC : mac.greenC,
+                color: failed
+                    ? mac.redC
+                    : (running ? mac.accentC : mac.greenC),
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(Radii.card),
                 ),
@@ -715,14 +728,48 @@ class _ProgressCard extends StatelessWidget {
                       ),
                     ),
                   const SizedBox(height: 6),
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      GlassButton(
-                        label: store.s.t('uploadPage'),
-                        icon: CupertinoIcons.arrow_up_right_square,
-                        onTap: () => store.fs.openUrl(p.uploadUrl),
-                      ),
-                      const SizedBox(width: 8),
+                      if (result.viaEngine) ...[
+                        GlassButton(
+                          label: store.s.t('viewTab'),
+                          icon: CupertinoIcons.eye,
+                          onTap: () async {
+                            final msg = await store.viewEnginePlatform(p.id);
+                            if (context.mounted &&
+                                msg != null &&
+                                msg.isNotEmpty) {
+                              showToast(context, msg);
+                            }
+                          },
+                        ),
+                        GlassButton(
+                          label: store.s.t('retry'),
+                          icon: CupertinoIcons.arrow_clockwise,
+                          onTap: running
+                              ? null
+                              : () async {
+                                  final ok = await store.retryEnginePlatform(
+                                    p.id,
+                                  );
+                                  if (context.mounted && ok) {
+                                    showToast(
+                                      context,
+                                      store.s.t('retrying', {
+                                        'name': store.s.platformName(p.id),
+                                      }),
+                                    );
+                                  }
+                                },
+                        ),
+                      ] else
+                        GlassButton(
+                          label: store.s.t('uploadPage'),
+                          icon: CupertinoIcons.arrow_up_right_square,
+                          onTap: () => store.fs.openUrl(p.uploadUrl),
+                        ),
                       GlassButton(
                         label: store.s.t('copyTextBtn'),
                         icon: CupertinoIcons.doc_on_clipboard,

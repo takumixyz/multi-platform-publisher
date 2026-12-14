@@ -8,8 +8,8 @@
 
 两个版本共用同一套文件夹约定：
 
-- `app/`：Flutter 桌面版（Windows / macOS）。扫描、编辑、检查；填写为打开上传页并复制文案。
-- Python 版：本地 Web 界面。装 Playwright 后可自动填写上传页。
+- `app/`：Flutter 桌面版（Windows / macOS / Linux）。扫描、编辑、检查；当配置了 Python 引擎路径且已安装 Playwright 时，可直接驱动自动填写并实时流式展示步骤进度、重试与切换标签页，不可用时自动回退为打开上传页并复制文案。
+- Python 版：本地 Web 界面（`web/` 静态资源已随 Python 包打包，可在任意目录运行 `pip install . && fama serve`）。装 Playwright 后可自动填写上传页。
 
 ## 下载
 
@@ -18,6 +18,7 @@
 - Windows：`Multi-Platform-Publisher-<版本>-windows-setup.exe`（安装包）或 `-windows-portable.zip`（解压即用）。安装包未签名，SmartScreen 首次可能警告，选「更多信息」→「仍要运行」。
 - macOS：`Multi-Platform-Publisher-<版本>-macos.dmg`，打开后把应用拖到「应用程序」（另有 `.zip`）。应用为 ad-hoc 签名、未公证；首次打开请右键应用 →「打开」。
 - macOS（Homebrew）：`brew install --cask takumixyz/tap/multi-platform-publisher`——cask 安装后会去掉 quarantine 标记，不会出现首次打开警告。
+- Linux：`Multi-Platform-Publisher-<版本>-linux-x64.tar.gz`——解压后运行 `./install.sh` 安装到 `~/.local/share/multi-platform-publisher` 并创建 `~/.local/bin/multi-platform-publisher` 与桌面图标；`uninstall.sh` 提供保留用户数据卸载选项。
 
 首次启动有配置引导：语言、根目录、默认平台、登录检查。选择未确认登录的平台时会提醒并提供检查入口；登录状态保存在本地，7 天后重新检查。
 
@@ -43,7 +44,7 @@ flutter build windows --release
 flutter build macos --release
 ```
 
-仓库带 GitHub Actions（`.github/workflows/build.yml`），构建 Windows 与 macOS 产物。
+仓库带 GitHub Actions（`.github/workflows/build.yml`），构建 Windows、macOS 与 Linux 产物。
 
 ### Python 版
 
@@ -103,12 +104,15 @@ fama links ep01 get --json
 ```
 
 其他常用命令：`fama platforms [--fields] --json`、
-`fama validate|show|copy ep01 --json`、`fama check-login --all --json`、
+`fama validate|show|copy ep01 --json`、`fama batch-plan --all --json`、
+`fama override ep01 bilibili title="..." --json`、
+`fama selectors get|set|snapshots|inspect|test|apply ... --json`、`fama watch --json`、`fama history --json`、
+`fama check-login --all --json`、
 `fama init <目录> --json`、`fama schema [命令] --json`。
 完整约定见 [docs/cli.md](docs/cli.md)。
 
-**3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（12 个工具，
-fill 默认 dry-run，永不点击发布）：
+**3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（22 个工具，
+支持 `ToolAnnotations` 与 `notifications/progress`，fill 默认 dry-run，永不点击发布）：
 
 ```json
 {"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}
@@ -222,7 +226,7 @@ playwright install chromium
 
 自动化填写/上传可能违反部分平台的使用条款，请自行评估风险；账号与内容后果由使用者自行承担。
 
-- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.multi-platform-publisher/snapshots/`）；按快照改 `publisher/platforms.py` 的 `selectors`。
+- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.multi-platform-publisher/snapshots/`）；可按快照用 `fama selectors set` 将自定义选择器写入 `~/.multi-platform-publisher/selectors.json`（或修改 `publisher/platforms.py` 的 `selectors`）。
 - 微博、知乎、西瓜、Instagram、Facebook 的上传入口需首次使用时校准。
 - Flutter 版不做浏览器自动化：打开上传页后粘贴复制的文案。自动填写用 Python 版。
 - 登录在浏览器中完成。工具不保存密码与 Cookie；登录态在本地浏览器 profile（`~/.multi-platform-publisher/browser-profile/`）。

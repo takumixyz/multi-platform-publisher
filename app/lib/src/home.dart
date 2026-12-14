@@ -763,8 +763,16 @@ class _MiddleState extends State<_Middle> {
                                       );
                                       if (!go || !context.mounted) return;
                                     }
-                                    await store.runFill();
-                                    if (context.mounted) {
+                                    var sheetOpened = false;
+                                    await store.runFill(
+                                      onStarted: () {
+                                        if (context.mounted && !sheetOpened) {
+                                          sheetOpened = true;
+                                          showProgress(context, store);
+                                        }
+                                      },
+                                    );
+                                    if (!sheetOpened && context.mounted) {
                                       showProgress(context, store);
                                     }
                                   },

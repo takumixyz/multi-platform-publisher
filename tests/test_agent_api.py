@@ -127,6 +127,64 @@ class AgentApiCase(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"]["code"], "invalid_argument")
 
+    def test_show_copy_init_workspace_selectors(self):
+        shown = agent_api.show(str(self.root), self.episode_id)
+        self.assertTrue(shown["ok"], shown)
+        self.assertEqual(shown["data"]["episode"]["id"], self.episode_id)
+
+        copied = agent_api.copy(str(self.root), self.episode_id, ["douyin", "x"])
+        self.assertTrue(copied["ok"], copied)
+        self.assertEqual(
+            [b["platform"] for b in copied["data"]["bundles"]], ["douyin", "x"])
+
+        new_ep = Path(self.tmp.name) / "ep_new"
+        created = agent_api.init(str(new_ep), title="New Ep")
+        self.assertTrue(created["ok"], created)
+        dup = agent_api.init(str(new_ep), title="Again")
+        self.assertFalse(dup["ok"])
+        self.assertEqual(dup["error"]["code"], "already_exists")
+        forced = agent_api.init(str(new_ep), title="Forced", force=True)
+        self.assertTrue(forced["ok"], forced)
+
+        root2 = Path(self.tmp.name) / "episodes2"
+        root2.mkdir()
+        agent_api.workspace_switch(str(self.root), migrate=False)
+        sw = agent_api.workspace_switch(str(root2), migrate=True)
+        self.assertTrue(sw["ok"], sw)
+        self.assertTrue(sw["data"]["migrated"])
+        ws = agent_api.workspace_show()
+        self.assertTrue(ws["ok"])
+        self.assertEqual(ws["data"]["root"], str(root2.resolve()))
+
+        sel_set = agent_api.selectors_set("douyin", {"title": ["input.custom"]})
+        self.assertTrue(sel_set["ok"], sel_set)
+        self.assertEqual(sel_set["data"]["custom"]["title"], ["input.custom"])
+        sel_get = agent_api.selectors_get("douyin")
+        self.assertEqual(sel_get["data"]["custom"]["title"], ["input.custom"])
+
+    def test_links_set_with_clear_and_override_validation(self):
+        agent_api.links_set(str(self.root), self.episode_id,
+                            {"douyin": "https://a", "bilibili": "https://b"})
+        cleared = agent_api.links_set(str(self.root), self.episode_id,
+                                      clear=["douyin"])
+        self.assertTrue(cleared["ok"])
+        self.assertNotIn("douyin", cleared["data"]["links"])
+        self.assertIn("bilibili", cleared["data"]["links"])
+
+        bad = agent_api.set_override(str(self.root), self.episode_id,
+                                     "douyin", {"not_a_field": "x"})
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"]["code"], "invalid_argument")
+
+        agent_api.set_override(str(self.root), self.episode_id,
+                               "douyin", {"title": "Short"})
+        clr = agent_api.set_override(str(self.root), self.episode_id,
+                                     "douyin", clear=["title"])
+        self.assertTrue(clr["ok"], clr)
+        rst = agent_api.set_override(str(self.root), self.episode_id,
+                                     "douyin", reset=True)
+        self.assertTrue(rst["ok"], rst)
+
 
 if __name__ == "__main__":
     unittest.main()

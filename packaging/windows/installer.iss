@@ -23,7 +23,7 @@
 ;   the next reboot (RestartReplace) instead of failing the uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "0.1.2-rc"
 #endif
 
 #define AppName "Multi-Platform Publisher"

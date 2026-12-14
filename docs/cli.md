@@ -58,17 +58,22 @@ additive fields may appear, existing fields keep their meaning.
 | `fama validate <episode> [--platforms a,b\|--all]` | file/metadata checks |
 | `fama plan <episode> [--platforms …\|--all]` | readiness + per-step fill plan |
 | `fama copy <episode> [--platforms …\|--all]` | resolved copy bundle per platform (title/body/tags/fields/plain text) |
-| `fama fill <episode> [--platforms …\|--all] [--dry-run] [--serial] [--hold]` | fill forms in a real browser; never publishes |
+| `fama batch-plan [root] [--platforms …\|--all]` | readiness summary across all episodes in root |
+| `fama override <episode> <platform> [k=v …] [--stdin] [--clear k] [--reset]` | write or clear per-platform overrides in `publish.json` |
+| `fama fill <episode> [--platforms …\|--all] [--dry-run] [--serial] [--hold] [--idempotency-key K] [--force]` | fill forms in a real browser; never publishes |
 | `fama links <episode> get` | published links |
 | `fama links <episode> set [platform=url …] [--stdin] [--clear id]` | record/clear published links |
 | `fama check-login [--platforms …\|--all]` | heuristic sign-in state (`logged_in: true/false/null`) |
 | `fama workspace show\|switch <dir> [--no-migrate]\|migrate <from> <to>` | workspace root management |
 | `fama config show\|get <k>\|set <k> <v> [--stdin]\|unset <k>` | tool config |
+| `fama history [--limit N]` | recent fill/links runs under workspace root |
+| `fama selectors get [platform] \| set <platform> … \| snapshots [platform] \| inspect <html_path> \| test <platform> \| apply <platform> <html_path> [--write]` | inspect, live-test, or calibrate custom user selectors (`selectors.json`) |
+| `fama watch [root] [--interval S] [--once] [--max-events N]` | read-only NDJSON episode/readiness change stream (never auto-fills) |
 | `fama doctor` | environment diagnostics |
 | `fama schema [command]` | output schemas |
 | `fama init <dir> [--title T] [--force]` | scaffold episode folder + publish.json (never overwrites without `--force`) |
 | `fama mcp` | MCP server on stdio for MCP-capable agents (no envelope; JSON-RPC 2.0, see [agent-api.md](agent-api.md)) |
-| `fama serve [--port] [--root] [--no-open]` | local Web UI (default with no subcommand) |
+| `fama serve [--port] [--root] [--no-open] [--parent-stdin]` | local Web UI (supports `--port 0` and sidecar stdin EOF shutdown) |
 | `fama make-sample [dir]` | generate sample episode data |
 | `fama check <episode>` | legacy alias of `validate` |
 
@@ -112,4 +117,16 @@ Notes for agents:
   pass `--no-migrate` to switch only. Conflicts are skipped and
   reported, never overwritten.
 - Errors carry a stable `code` and a `hint` with the next action.
-  `FAMA_DEBUG=1` re-raises tracebacks for debugging.
+  Even argument/parser errors in `--json` mode emit a single `fama.error/v1`
+  envelope with exit code `2`. `FAMA_DEBUG=1` re-raises tracebacks for debugging.
+- Real `fill` supports `--idempotency-key <key>` (deduplicates retries unless
+  `--force` is passed) and honors user selector overrides stored in
+  `~/.multi-platform-publisher/selectors.json` (`fama selectors`) ahead of
+  built-in `selectors`.
+- Selector calibration never suggests Publish/Submit controls:
+  `fama selectors inspect <snapshot>` parses HTML offline, `fama selectors apply --write`
+  writes top ranked safe candidates, and `fama selectors test <platform>` probes
+  the signed-in upload page (requires Playwright, exit 5 if missing).
+- `fama watch [root] --json` streams one `fama.watch/v1` NDJSON envelope per
+  event (`snapshot`, `episode_added`, `episode_updated`, `episode_removed`) and
+  never triggers browser fills.

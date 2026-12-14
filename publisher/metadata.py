@@ -43,32 +43,90 @@ META_MD_NAMES = (META_MD, META_MD_LEGACY)
 # Keys recognized in metadata.md / legacy 发布素材.md (Chinese or English)
 _KEY_ALIASES = {
     "标题": "title", "title": "title",
-    "短标题": "short_title", "short_title": "short_title",
+    "短标题": "short_title", "short title": "short_title", "short_title": "short_title",
     "简介": "description", "描述": "description", "正文": "description",
     "说明": "description", "文案": "description", "description": "description",
-    "标签": "tags", "话题": "tags", "tags": "tags",
+    "标签": "tags", "话题": "tags", "tags": "tags", "topics": "tags",
     "定时": "schedule", "定时发布": "schedule", "schedule": "schedule",
     "分区": "category", "category": "category",
     "类型": "type", "type": "type",
-    "保存权限": "save_permission", "save_permission": "save_permission",
+    "保存权限": "save_permission", "save permission": "save_permission",
+    "save_permission": "save_permission",
     "视频章节": "chapters", "章节": "chapters", "chapters": "chapters",
-    "隐私": "privacy", "隐私": "privacy", "privacy": "privacy",
-    "原创": "original", "原创声明": "original",
-    "ai生成": "ai_generated", "AI生成": "ai_generated", "ai_generated": "ai_generated",
+    "隐私": "privacy", "隐私设置": "privacy", "privacy": "privacy",
+    "原创": "original", "原创声明": "original", "original": "original",
+    "ai生成": "ai_generated", "AI生成": "ai_generated",
+    "ai-generated": "ai_generated", "ai_generated": "ai_generated",
+    "合集": "collection", "collection": "collection",
+    "位置": "location", "location": "location",
+    "自主声明": "declaration", "创作声明": "declaration", "内容声明": "declaration",
+    "作者声明": "declaration", "视频标注": "declaration", "内容类型声明": "declaration",
+    "content declaration": "declaration", "declaration": "declaration",
+    "关联公众号文章": "linked_article", "linked article": "linked_article",
+    "linked_article": "linked_article",
+    "话题活动": "topic", "topic": "topic",
+    "转载来源": "source", "source (repost)": "source", "source": "source",
+    "字幕": "subtitles", "字幕文件": "subtitles", "subtitles": "subtitles",
+    "允许观众投稿字幕": "audience_subtitles", "audience subtitles": "audience_subtitles",
+    "audience_subtitles": "audience_subtitles",
+    "超话": "super_topic", "super topic": "super_topic", "super_topic": "super_topic",
+    "领域": "domain", "domain": "domain",
+    "原创/转载": "originality", "original or repost": "originality",
+    "originality": "originality",
+    "播放列表": "playlist", "playlist": "playlist",
+    "类别": "yt_category", "yt_category": "yt_category",
+    "面向儿童": "made_for_kids", "made for kids": "made_for_kids",
+    "made_for_kids": "made_for_kids",
+    "许可": "license", "license": "license",
+    "允许评论": "allow_comments", "allow comments": "allow_comments",
+    "allow_comments": "allow_comments",
+    "允许合拍": "allow_duet", "allow duet": "allow_duet", "allow_duet": "allow_duet",
+    "允许拼接": "allow_stitch", "allow stitch": "allow_stitch",
+    "allow_stitch": "allow_stitch",
+    "商业内容披露": "branded_content", "branded content": "branded_content",
+    "branded_content": "branded_content",
+    "ai标签": "ai_label", "ai生成标签": "ai_label", "ai label": "ai_label",
+    "ai-generated label": "ai_label", "ai_label": "ai_label",
+    "图片替代文本": "alt_text", "alt text": "alt_text", "alt_text": "alt_text",
+    "投票选项": "poll_options", "poll options": "poll_options",
+    "poll_options": "poll_options",
+    "投票时长": "poll_duration", "poll duration": "poll_duration",
+    "poll_duration": "poll_duration",
+    "长文拆串": "thread", "post as thread": "thread", "thread": "thread",
+    "合作者": "collab", "合作者邀请": "collab", "collaborators": "collab",
+    "collab": "collab",
+    "@用户": "mentions", "@提及": "mentions", "mentions": "mentions",
+    "同步到抖音": "sync_douyin", "sync to douyin": "sync_douyin",
+    "sync_douyin": "sync_douyin",
+    "跨平台发布": "crosspost", "跨平台发布/交叉发布": "crosspost",
+    "crosspost": "crosspost",
+    "x_char_limit": "x_char_limit",
 }
 
 # Platform section headings recognized in the md file -> platform id
 _PLATFORM_SECTIONS = {
-    "抖音": "douyin", "小红书": "xiaohongshu", "视频号": "shipinhao",
-    "b站": "bilibili", "B站": "bilibili", "哔哩哔哩": "bilibili",
-    "快手": "kuaishou", "微博": "weibo", "知乎": "zhihu",
-    "西瓜": "xigua", "西瓜视频": "xigua",
+    "抖音": "douyin", "douyin": "douyin",
+    "小红书": "xiaohongshu", "xiaohongshu": "xiaohongshu",
+    "视频号": "shipinhao", "shipinhao": "shipinhao", "wechat channels": "shipinhao",
+    "b站": "bilibili", "B站": "bilibili", "哔哩哔哩": "bilibili", "bilibili": "bilibili",
+    "快手": "kuaishou", "kuaishou": "kuaishou",
+    "微博": "weibo", "weibo": "weibo",
+    "知乎": "zhihu", "zhihu": "zhihu",
+    "西瓜": "xigua", "西瓜视频": "xigua", "xigua": "xigua", "xigua video": "xigua",
     "youtube": "youtube", "YouTube": "youtube",
     "tiktok": "tiktok", "TikTok": "tiktok",
     "x": "x", "X": "x", "推特": "x",
     "instagram": "instagram", "Instagram": "instagram", "ins": "instagram",
     "facebook": "facebook", "Facebook": "facebook",
 }
+
+
+def _lookup_alias(name: str):
+    return _KEY_ALIASES.get(name) or _KEY_ALIASES.get(name.lower())
+
+
+def _lookup_platform_section(name: str):
+    return _PLATFORM_SECTIONS.get(name) or _PLATFORM_SECTIONS.get(name.lower())
 
 _TRUE_WORDS = {"是", "true", "yes", "y", "1", "有", "声明", "原创"}
 _FALSE_WORDS = {"否", "false", "no", "n", "0", "无", "不声明", "非原创", ""}
@@ -215,7 +273,7 @@ def parse_publish_json(text: str) -> dict:
     return _normalize(json.loads(text), META_JSON)
 
 
-_KV_RE = re.compile(r"^\s*[-*]?\s*([^:：]{1,12})\s*[:：]\s*(.*)$")
+_KV_RE = re.compile(r"^\s*[-*]?\s*([^:：]{1,32})\s*[:：]\s*(.*)$")
 
 
 def parse_publish_md(text: str, source: str = META_MD) -> dict:
@@ -242,11 +300,12 @@ def parse_publish_md(text: str, source: str = META_MD) -> dict:
         stripped = line.strip()
         if stripped.startswith("##"):
             name = stripped.lstrip("#").strip()
-            key = _KEY_ALIASES.get(name)
+            key = _lookup_alias(name)
+            sec_pid = _lookup_platform_section(name)
             if key == "description":
                 section = "description"
-            elif name in _PLATFORM_SECTIONS:
-                section = _PLATFORM_SECTIONS[name]
+            elif sec_pid:
+                section = sec_pid
                 platforms.setdefault(section, {})
             else:
                 section = None
@@ -261,7 +320,7 @@ def parse_publish_md(text: str, source: str = META_MD) -> dict:
             continue
         m = _KV_RE.match(line)
         if m:
-            key = _KEY_ALIASES.get(m.group(1).strip())
+            key = _lookup_alias(m.group(1).strip())
             value = m.group(2).strip()
             if key is None:
                 continue
@@ -388,7 +447,9 @@ def save_platform_override(episode_dir, platform_id: str, values: dict,
         meta = load_meta(d)
         raw = {k: v for k, v in meta.items() if k not in ("source", "error")}
         if meta.get("source") in META_MD_NAMES:
-            note = pick(lang, "已新建 publish.json", "Created publish.json")
+            note = pick(lang,
+                        f"已新建 publish.json（将优先于 {meta['source']} 使用）",
+                        f"Created publish.json (takes precedence over {meta['source']})")
         else:
             note = pick(lang, "已新建 publish.json", "Created publish.json")
     platforms = raw.get("platforms")
@@ -418,3 +479,51 @@ def save_platform_override(episode_dir, platform_id: str, values: dict,
     pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
                   encoding="utf-8")
     return {"created": created, "note": note}
+
+
+def clear_platform_override(episode_dir, platform_id: str, keys=None,
+                            *, reset: bool = False, lang="zh") -> dict:
+    """Remove per-platform overrides from publish.json without creating it."""
+    d = Path(episode_dir)
+    pj = d / META_JSON
+    if not pj.is_file():
+        return {"changed": False,
+                "note": pick(lang, "无 publish.json，无需清理",
+                             "No publish.json to update")}
+    try:
+        raw = json.loads(pj.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"Could not parse publish.json: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("publish.json must be a JSON object")
+    platforms = raw.get("platforms")
+    if not isinstance(platforms, dict) or not isinstance(platforms.get(platform_id), dict):
+        return {"changed": False,
+                "note": pick(lang, "无平台覆盖项", "No overrides for this platform")}
+    changed = False
+    if reset or keys is None:
+        platforms.pop(platform_id, None)
+        changed = True
+    else:
+        override = platforms[platform_id]
+        for key in keys:
+            if "." in key:
+                head, _, tail = key.partition(".")
+                sub = override.get(head)
+                if isinstance(sub, dict) and tail in sub:
+                    sub.pop(tail, None)
+                    changed = True
+                    if not sub:
+                        override.pop(head, None)
+            elif key in override:
+                override.pop(key, None)
+                changed = True
+        if not override:
+            platforms.pop(platform_id, None)
+    if changed:
+        pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
+                      encoding="utf-8")
+    return {"changed": changed,
+            "note": pick(lang,
+                         "已清除平台覆盖" if changed else "无需更改",
+                         "Cleared override" if changed else "No changes")}

@@ -23,11 +23,14 @@ example, error recovery. If your harness has a skills directory, copy
   `pip install playwright && playwright install chromium`.
   No CLI available? The skill bundles a fallback wrapper:
   `FAMA_HOME=<repo root> python3 skills/fama/scripts/fama.py doctor`.
-- **MCP**: `fama mcp` (stdio, 12 tools, fill dry-run by default).
+- **MCP**: `fama mcp` (stdio, 22 tools with `ToolAnnotations` and
+  `notifications/progress`, fill dry-run by default).
   Config: `{"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}`.
   Details: [docs/agent-api.md](docs/agent-api.md).
 - **Python API**: `publisher.agent_api` — same operations, structured
   envelopes. Schemas in `docs/schemas/`, examples in `examples/agent/`.
+- Useful CLI commands include `scan`, `plan`, `batch-plan`, `override`,
+  `copy`, `fill`, `links`, `selectors`, `watch`, and `history` (see [docs/cli.md](docs/cli.md)).
 
 ## Hard rules (non-negotiable)
 

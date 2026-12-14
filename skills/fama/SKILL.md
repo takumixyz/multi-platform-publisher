@@ -10,7 +10,7 @@ description: >
 license: MIT
 metadata:
   author: takumixyz
-  version: "1.2.0"
+  version: "0.1.2-rc"
   source: https://github.com/takumixyz/multi-platform-publisher
 ---
 
@@ -45,8 +45,8 @@ pip install playwright && playwright install chromium
 ```
 
 No install? `python3 -m publisher <command>` inside the repo is identical.
-MCP-capable agents can instead run `fama mcp` (stdio MCP server, 12 tools;
-see `docs/agent-api.md` in the repo).
+MCP-capable agents can instead run `fama mcp` (stdio MCP server, 22 tools with
+`ToolAnnotations` and `notifications/progress`; see `docs/agent-api.md` in the repo).
 
 **Fallback:** if the CLI cannot be installed, this skill bundles
 `scripts/fama.py`, a standalone wrapper with the same core commands but a
@@ -67,12 +67,18 @@ fama scan ~/Videos/episodes --json          # list episodes (or saved root)
 fama init ~/Videos/episodes/ep12 --title "..." --json   # scaffold publish.json
 fama validate ep12 --root ~/Videos/episodes --platforms douyin,bilibili,youtube --json
 fama plan     ep12 --root ~/Videos/episodes --platforms douyin,bilibili --json
+fama batch-plan ~/Videos/episodes --platforms douyin,bilibili --json
+fama override ep12 xiaohongshu title="Short title" --json
 fama copy     ep12 --root ~/Videos/episodes --all --json  # resolved copy bundles
 fama check-login --platforms douyin,bilibili --json       # heuristic sign-in state
 fama fill     ep12 --root ~/Videos/episodes --platforms douyin,bilibili --dry-run --json
 fama fill     ep12 --root ~/Videos/episodes --platforms douyin,bilibili --hold --json
 fama links    ep12 get --root ~/Videos/episodes --json
 fama links    ep12 set --root ~/Videos/episodes bilibili=https://www.bilibili.com/video/BV… --json
+fama history  --root ~/Videos/episodes --json
+fama selectors get douyin --json
+fama selectors inspect <snapshot.html> --platform douyin --json
+fama watch ~/Videos/episodes --once --json
 fama schema   --json                        # output shape per command
 ```
 
@@ -138,7 +144,9 @@ echo '{"douyin":"https://…","bilibili":"https://…"}' \
   retry blindly. `check-login` `logged_in: null` = unknown, trust the page.
 - Fill step `fail` on a field → selector drift is possible on real
   logged-in pages; report which platform/field, leave the page open for
-  manual completion, snapshots land in `~/.multi-platform-publisher/snapshots/`.
+  manual completion, snapshots land in `~/.multi-platform-publisher/snapshots/`,
+  and calibrated CSS selectors can be saved with `fama selectors set` into
+  `~/.multi-platform-publisher/selectors.json`.
 - Duplicate warning (links already recorded) → the episode may already be
   published there; confirm with the user before filling again.
 - Error envelopes carry a stable `code` and a `hint` with the next action;

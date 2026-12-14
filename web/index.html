@@ -29,14 +29,19 @@
   })();
 </script>
 <link rel="stylesheet" href="/style.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23007aff'/%3E%3Cpath d='M8 16c3-4.5 7-7 11-7 2.6 0 5 1 5 1s-1.6 3.4-1.6 6S24 22 24 22s-2.4 1-5 1c-4 0-8-2.5-11-7z' fill='white'/%3E%3Ccircle cx='13' cy='14.5' r='1.4' fill='%23007aff'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='116' fill='%23007aff'/%3E%3Cg transform='rotate(-13 196 262)'%3E%3Crect x='70' y='101' width='252' height='322' rx='54' fill='%23ffffff' opacity='0.35'/%3E%3C/g%3E%3Cg transform='rotate(11 322 258)'%3E%3Crect x='196' y='97' width='252' height='322' rx='54' fill='%23ffffff' opacity='0.6'/%3E%3C/g%3E%3Crect x='122' y='86' width='268' height='340' rx='54' fill='%23ffffff'/%3E%3Cpath d='M203 185 L321 256 L203 327 Z' fill='%23007aff' stroke='%23007aff' stroke-width='34' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
     <span class="logo" aria-hidden="true">
-      <svg viewBox="0 0 32 32" width="20" height="20"><path d="M4 16c3.6-5.4 8.4-8.4 13.2-8.4C20.4 7.6 23.2 8.8 23.2 8.8S21.3 12.9 21.3 16s1.9 7.2 1.9 7.2S20.4 24.4 17.2 24.4C12.4 24.4 7.6 21.4 4 16z" fill="currentColor"/><circle cx="11" cy="14.2" r="1.7" fill="var(--accent)"/><path d="M23.2 8.8 28 5.6v20.8l-4.8-3.2z" fill="currentColor" opacity=".65"/></svg>
+      <svg viewBox="0 0 512 512" width="22" height="22">
+        <g transform="rotate(-13 196 262)"><rect x="70" y="101" width="252" height="322" rx="54" fill="currentColor" opacity="0.35"/></g>
+        <g transform="rotate(11 322 258)"><rect x="196" y="97" width="252" height="322" rx="54" fill="currentColor" opacity="0.6"/></g>
+        <rect x="122" y="86" width="268" height="340" rx="54" fill="currentColor"/>
+        <path d="M203 185 L321 256 L203 327 Z" fill="var(--accent)" stroke="var(--accent)" stroke-width="34" stroke-linejoin="round"/>
+      </svg>
     </span>
     <div class="brand-text">
       <div class="brand-name" data-i18n="appName">Fama</div>
@@ -283,6 +288,19 @@
           <button class="btn ghost small" id="btn-settings-root" data-i18n="workspaceChange">Change…</button>
         </div>
       </div>
+    </section>
+    <section class="settings-section">
+      <h3 data-i18n="calibTitle">Selector calibration</h3>
+      <div class="settings-group">
+        <div class="settings-row">
+          <div>
+            <div class="settings-label" data-i18n="calibSnapshots">Failure snapshots</div>
+            <div class="settings-sub" id="calib-snap-summary" data-i18n="calibHint">Inspect saved snapshots to propose and save safe CSS selectors.</div>
+          </div>
+          <button class="btn ghost small" id="btn-calib-refresh" data-i18n="refresh">Refresh</button>
+        </div>
+      </div>
+      <div id="calib-body" class="settings-group" style="margin-top:10px"></div>
     </section>
     <section class="settings-section">
       <h3 data-i18n="about">About</h3>

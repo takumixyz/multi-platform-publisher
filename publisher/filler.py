@@ -25,14 +25,54 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from .engine import app_home, make_log, profile_dir
+from .engine import app_home, load_selector_overrides, make_log, profile_dir
 from .i18n import localize_label, pick, status_text
 from .metadata import load_meta, resolve_for_platform
 from .platforms import CRITICAL_KINDS, PLATFORMS, derive_step
 
 # Wording that is never clicked (exact match; the schedule toggle is exempt)
-NEVER_CLICK = {"发布", "立即发布", "立即投稿", "投稿", "提交", "确认发布",
-               "Post", "Publish", "Tweet", "Share", "分享"}
+NEVER_CLICK = {
+    "发布", "立即发布", "立即投稿", "投稿", "提交", "确认发布",
+    "发布视频", "发布笔记", "发微博", "发表", "立即发表", "确定发布", "保存并发布",
+    "Post", "Publish", "Tweet", "Share", "分享",
+    "Publish now", "Post now", "Submit", "Schedule post", "Confirm schedule",
+}
+_NEVER_CLICK_LOWER = {s.lower() for s in NEVER_CLICK}
+_EN_PUBLISH_PATTERNS = (
+    re.compile(r"\bpublish\b", re.I),
+    re.compile(r"^post$", re.I),
+    re.compile(r"\bpost\s+(now|video|reel)\b", re.I),
+    re.compile(r"\btweet\b", re.I),
+    re.compile(r"\bsubmit\b", re.I),
+    re.compile(r"^share$", re.I),
+    re.compile(r"\bshare\s+now\b", re.I),
+    re.compile(r"\bschedule\s+post\b", re.I),
+    re.compile(r"\bconfirm\s+schedule\b", re.I),
+    re.compile(r"\bsave\s+and\s+publish\b", re.I),
+)
+
+_PRIVACY_CANDIDATES = {
+    "公开": ["公开", "Public", "Everyone"],
+    "不公开": ["不公开", "Unlisted"],
+    "私享": ["私享", "Private"],
+    "好友可见": ["好友可见", "Friends"],
+    "仅自己可见": ["仅自己可见", "Only me", "Private"],
+}
+
+
+def is_publish_action_text(text: str, *, allow_schedule_toggle: bool = False) -> bool:
+    """Return True if text appears to trigger publishing/submitting."""
+    norm = " ".join(str(text or "").split())
+    if not norm:
+        return False
+    low = norm.lower()
+    if norm in ("定时发布", "定时") or low == "schedule":
+        return not allow_schedule_toggle
+    if norm in NEVER_CLICK or low in _NEVER_CLICK_LOWER:
+        return True
+    if any(tok in norm for tok in ("发布", "投稿", "发表", "提交", "发微博")):
+        return True
+    return any(pat.search(norm) for pat in _EN_PUBLISH_PATTERNS)
 
 
 def playwright_status(lang="zh"):
@@ -56,10 +96,15 @@ class _BrowserSession:
     def __init__(self):
         self._loop = None
         self._thread = None
+        self._pw = None
         self._context = None
         self.pages = {}          # platform_id -> page
         self._ready = threading.Event()
         self._error = None
+
+    def _on_context_closed(self, *_args):
+        self._context = None
+        self.pages.clear()
 
     def ensure_started(self):
         if self._thread and self._thread.is_alive():
@@ -82,11 +127,19 @@ class _BrowserSession:
             self._loop.run_forever()
 
     async def _launch(self):
-        from playwright.async_api import async_playwright
-        pw = await async_playwright().start()
-        self._context = await pw.chromium.launch_persistent_context(
+        if self._pw is None:
+            from playwright.async_api import async_playwright
+            self._pw = await async_playwright().start()
+        self._context = await self._pw.chromium.launch_persistent_context(
             str(profile_dir()), headless=False,
             viewport={"width": 1280, "height": 900})
+        if hasattr(self._context, "on"):
+            self._context.on("close", self._on_context_closed)
+
+    async def ensure_context(self):
+        if self._context is None:
+            await self._launch()
+        return self._context
 
     def submit(self, coro_factory):
         """Run a coroutine on the browser thread and block for its result
@@ -121,14 +174,92 @@ async def _snapshot(page, platform_id: str, step_key: str, lang="zh") -> str:
                     f" (snapshot failed: {exc})")
 
 
-async def _click_text(page, texts, timeout=3000) -> bool:
+async def _read_attr(loc, attr: str):
+    fn = getattr(loc, "get_attribute", None)
+    if fn is None:
+        return None
+    try:
+        return await fn(attr, timeout=500)
+    except TypeError:
+        try:
+            return await fn(attr)
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+async def _locator_labels(loc) -> list[str]:
+    labels = []
+    fn = getattr(loc, "inner_text", None)
+    if fn is not None:
+        try:
+            val = await fn(timeout=500)
+        except TypeError:
+            try:
+                val = await fn()
+            except Exception:
+                val = None
+        except Exception:
+            val = None
+        if val and str(val).strip():
+            labels.append(str(val).strip())
+    for attr in ("aria-label", "value"):
+        val = await _read_attr(loc, attr)
+        if val and str(val).strip():
+            labels.append(str(val).strip())
+    return labels
+
+
+async def _is_safe_to_click(loc, *, allow_schedule_toggle: bool = False) -> bool:
+    for lbl in await _locator_labels(loc):
+        if is_publish_action_text(lbl, allow_schedule_toggle=allow_schedule_toggle):
+            return False
+    return True
+
+
+def _selectors_for(platform, *keys: str) -> list[str]:
+    """Return user selector overrides first, then built-in platform selectors."""
+    custom = load_selector_overrides().get(platform.id, {})
+    builtin = platform.selectors or {}
+    out = []
+    for source in (custom, builtin):
+        for key in keys:
+            vals = source.get(key) or []
+            if isinstance(vals, str):
+                vals = [vals]
+            for sel in vals:
+                s = str(sel).strip()
+                if s and s not in out:
+                    out.append(s)
+    return out
+
+
+async def _click_text(page, texts, timeout=3000, *, allow_schedule_toggle: bool = False) -> bool:
     for text in texts:
-        if text.strip() in NEVER_CLICK:
+        if is_publish_action_text(text, allow_schedule_toggle=allow_schedule_toggle):
             continue
         try:
-            loc = page.get_by_text(text, exact=False).first
-            await loc.click(timeout=timeout)
-            return True
+            group = page.get_by_text(text, exact=False)
+            count_fn = getattr(group, "count", None)
+            n = 1
+            if callable(count_fn):
+                try:
+                    c = await count_fn()
+                    if isinstance(c, int) and c > 0:
+                        n = min(c, 5)
+                except Exception:
+                    n = 1
+            if n == 1 or not hasattr(group, "nth"):
+                candidates = [group.first]
+            else:
+                candidates = [group.nth(i) for i in range(n)]
+            for loc in candidates:
+                if not await _is_safe_to_click(
+                        loc, allow_schedule_toggle=allow_schedule_toggle):
+                    continue
+                await loc.click(timeout=timeout)
+                return True
         except Exception:
             continue
     return False
@@ -152,9 +283,14 @@ async def _fill_first(page, selectors, text, timeout=4000) -> bool:
     return False
 
 
-async def _set_file(page, path: str, accept_hint: str = "") -> bool:
-    """Set files on the matching input[type=file]; accept_hint is
-    'video'/'image'."""
+async def _set_file(page, path: str, accept_hint: str = "", selectors=()) -> bool:
+    """Set files on custom selectors first, then matching input[type=file]."""
+    for sel in selectors:
+        try:
+            await page.locator(sel).first.set_input_files(path)
+            return True
+        except Exception:
+            continue
     inputs = page.locator("input[type='file']")
     count = await inputs.count()
     fallback = None
@@ -215,20 +351,28 @@ async def _looks_logged_out(page, platform) -> bool:
 
 # ---------------------------------------------------------------- fill one platform
 
-async def _fill_platform(page, platform, episode, meta, log, debug, lang="zh"):
+async def _fill_platform(page, platform, episode, meta, log, debug, lang="zh",
+                         steps_out=None, on_step=None):
     """Fill one platform in one page; return step results. Never publishes."""
     resolved = resolve_for_platform(meta, platform.id)
-    results = []
+    results = steps_out if steps_out is not None else []
+    results.clear()
 
     pname = platform.localized_name(lang)
 
     def record(step, status, note=""):
         label = localize_label(step.label, lang)
-        results.append({"key": step.key, "label": label,
-                        "label_zh": step.label_zh, "label_en": step.label_en,
-                        "kind": step.kind, "status": status, "note": note})
+        entry = {"key": step.key, "label": label,
+                 "label_zh": step.label_zh, "label_en": step.label_en,
+                 "kind": step.kind, "status": status, "note": note}
+        results.append(entry)
         mark = {"done": "✓", "skip": "–", "fail": "✗"}[status]
         log(f"{mark} {label}" + (f" · {note}" if note else ""), pname)
+        if on_step is not None:
+            try:
+                on_step(platform.id, entry)
+            except Exception:
+                pass
 
     log(pick(lang, f"打开上传页 {platform.upload_url}",
              f"Opening upload page {platform.upload_url}"), pname)
@@ -280,10 +424,15 @@ GENERIC_KINDS = {"opt_text", "opt_select", "opt_toggle", "opt_chips",
                  "reminder", "poll", "thread", "yt_chapters"}
 
 
-async def _click_first(page, selectors, timeout=3000) -> bool:
+async def _click_first(page, selectors, timeout=3000, *,
+                       allow_schedule_toggle: bool = False) -> bool:
     for sel in selectors:
         try:
-            await page.locator(sel).first.click(timeout=timeout)
+            loc = page.locator(sel).first
+            if not await _is_safe_to_click(
+                    loc, allow_schedule_toggle=allow_schedule_toggle):
+                continue
+            await loc.click(timeout=timeout)
             return True
         except Exception:
             continue
@@ -293,14 +442,14 @@ async def _click_first(page, selectors, timeout=3000) -> bool:
 async def _do_generic_step(page, platform, step, meta, lang="zh"):
     """Best-effort fill for a generic optional step -> (True/None, note).
 
-    Only selectors declared in platform.selectors[step.key] are used
-    (placeholders, need on-device calibration): with a selector, try to
+    Only selectors declared in platform.selectors[step.key] (plus user
+    overrides in selectors.json) are used: with a selector, try to
     fill/click and report done only on success; without a selector or a
     matching control, always return None (skipped) asking for manual
     completion, never a fake success. Fill only, never publish.
     """
     kind, key = step.kind, step.key
-    selectors = list((platform.selectors or {}).get(key) or [])
+    selectors = _selectors_for(platform, key)
     value = meta.get(key)
 
     if kind == "reminder":
@@ -383,13 +532,13 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
     (False, reason); generic steps return (None, reason).
     """
     kind = step.kind
-    sel = platform.selectors or {}
 
     if kind in GENERIC_KINDS:
         return await _do_generic_step(page, platform, step, meta, lang)
 
     if kind == "upload":
-        if await _set_file(page, episode["video"], "video"):
+        upload_sels = _selectors_for(platform, "upload")
+        if await _set_file(page, episode["video"], "video", upload_sels):
             await page.wait_for_timeout(3000)
             return True, pick(
                 lang, f"已选择 {os.path.basename(episode['video'])}，等待平台处理中",
@@ -397,7 +546,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         # Some platforms only show the file input after an upload click
         await _click_text(page, ["上传视频", "选择视频", "Upload video", "Select video"])
         await page.wait_for_timeout(1500)
-        if await _set_file(page, episode["video"], "video"):
+        if await _set_file(page, episode["video"], "video", upload_sels):
             return True, pick(lang, f"已选择 {os.path.basename(episode['video'])}",
                               f"Selected {os.path.basename(episode['video'])}")
         return False, pick(lang, "没找到视频文件选择框（input[type=file]）",
@@ -406,7 +555,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
     if kind in ("title", "short_title"):
         text = (meta.get("short_title") or meta.get("title")) if kind == "short_title" \
             else meta.get("title")
-        selectors = list(sel.get(kind) or sel.get("title") or []) + \
+        selectors = _selectors_for(platform, kind, "title") + \
             ["input[placeholder*='标题']", "input[placeholder*='Title']",
              "textarea[placeholder*='标题']"]
         if await _fill_first(page, selectors, text or ""):
@@ -415,7 +564,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
 
     if kind in ("description", "body"):
         text = (meta.get("description") or "").strip() or (meta.get("title") or "")
-        selectors = list(sel.get(kind) or sel.get("description") or sel.get("body") or []) + \
+        selectors = _selectors_for(platform, kind, "description", "body") + \
             ["div[contenteditable]", "textarea"]
         if await _fill_first(page, selectors, text):
             return True, ""
@@ -427,7 +576,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         if kind == "topics":
             # Topics usually go straight into the body/description box: type each
         # #topic and press Enter to pick the first suggestion
-            selectors = list(sel.get("body") or sel.get("description") or []) + \
+            selectors = _selectors_for(platform, "topics", "body", "description") + \
                 ["div[contenteditable]", "textarea"]
             for selector in selectors:
                 try:
@@ -444,7 +593,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
                     continue
             return False, pick(lang, "没找到可输入话题的正文框",
                                "No text box found for topics")
-        selectors = list(sel.get("tags") or []) + \
+        selectors = _selectors_for(platform, "tags") + \
             ["input[placeholder*='标签']", "input[placeholder*='tag']"]
         for selector in selectors:
             try:
@@ -471,7 +620,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
             await _click_text(page, ["编辑封面", "上传封面", "更换封面", "自定义封面",
                                      "Upload thumbnail", "封面"], timeout=2000)
             await page.wait_for_timeout(800)
-            if await _set_file(page, path, "image"):
+            if await _set_file(page, path, "image", _selectors_for(platform, "cover")):
                 done.append(ratio.replace("x", ":"))
                 await page.wait_for_timeout(1200)
                 await _click_text(page, ["确定", "完成", "保存", "Done", "Save"], timeout=2000)
@@ -537,15 +686,17 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
                            "No “Auto-generate” entry")
 
     if kind == "privacy":
+        candidates = _PRIVACY_CANDIDATES.get(meta["privacy"], [meta["privacy"]])
         if await _click_text(page, ["隐私", "谁可以看", "Privacy"]):
             await page.wait_for_timeout(600)
-            if await _click_text(page, [meta["privacy"], "Everyone", "Public"]):
+            if await _click_text(page, candidates):
                 return True, localize_label(meta["privacy"], lang)
         return False, pick(lang, "没找到隐私，保留平台默认",
                            "No privacy setting found; keeping platform default")
 
     if kind == "schedule":
-        if await _click_text(page, ["定时发布", "定时", "Schedule"]):
+        if await _click_text(page, ["定时发布", "定时", "Schedule"],
+                             allow_schedule_toggle=True):
             await page.wait_for_timeout(800)
             # Datetime inputs vary wildly per platform: fill if possible,
         # report honestly if not
@@ -573,12 +724,22 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
 
 # ---------------------------------------------------------------- public entry points (server thread, blocking)
 
-def run_real_fill(run: dict, root, episode: dict) -> None:
+def run_real_fill(run: dict, root, episode: dict,
+                  on_progress=None, meta_override=None) -> None:
     """Fill: parallel = many tabs at once, serial = one by one. Pages stay
     open afterwards."""
     from .engine import _finish_run
     lang = run.get("lang") or "zh"
     log = make_log(run)
+
+    def _emit_progress(done_val, total_val, message):
+        if on_progress is None:
+            return
+        try:
+            on_progress(done_val, total_val, message)
+        except Exception:
+            pass
+
     ok, message = playwright_status(lang)
     if not ok:
         log(message)
@@ -589,21 +750,40 @@ def run_real_fill(run: dict, root, episode: dict) -> None:
                               "label": pick(lang, "环境", "Environment"),
                               "kind": "env", "status": "fail", "note": message}]
         run["status"] = "error"
+        _emit_progress(1, 1, message)
         return
-    meta = load_meta(episode["path"])
+    meta = meta_override if meta_override is not None else load_meta(episode["path"], lang)
     log(pick(lang, "填写中，不点击发布。",
              "Filling; Publish is never clicked."))
 
+    prog_lock = threading.Lock()
+    done_units = [0]
+    total_units = max(1, sum(len(PLATFORMS[c["id"]].steps)
+                             for c in run["platforms"] if c["id"] in PLATFORMS))
+
+    def on_step(pid, entry):
+        if on_progress is None:
+            return
+        pname = PLATFORMS[pid].localized_name(lang) if pid in PLATFORMS else pid
+        with prog_lock:
+            done_units[0] += 1
+            cur = done_units[0]
+        _emit_progress(cur, total_units,
+                       f"{pname}: {entry.get('label', entry.get('key', ''))} ({entry.get('status', '')})")
+
     async def job():
-        ctx = SESSION._context
+        ctx = await SESSION.ensure_context()
+
         async def one(card):
             platform = PLATFORMS[card["id"]]
             page = SESSION.pages.get(card["id"])
             if page is None or page.is_closed():
                 page = await ctx.new_page()
                 SESSION.pages[card["id"]] = page
-            card["steps"] = await _fill_platform(
-                page, platform, episode, meta, log, run["debug"], lang)
+            steps = card.setdefault("steps", [])
+            await _fill_platform(
+                page, platform, episode, meta, log, run["debug"], lang,
+                steps_out=steps, on_step=on_step)
             critical = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
                            for s in card["steps"])
             card["status_key"] = "failed" if critical else "pending"
@@ -622,38 +802,54 @@ def run_real_fill(run: dict, root, episode: dict) -> None:
     try:
         SESSION.submit(job)
     except Exception as exc:
-        log(pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}"))
+        err_msg = pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}")
+        log(err_msg)
         run["status"] = "error"
+        _emit_progress(max(done_units[0] + 1, total_units), total_units, err_msg)
         return
     _finish_run(run, root)
 
 
-def retry_platform_real(run: dict, root, episode: dict, platform_id: str) -> None:
+def retry_platform_real(run: dict, root, episode: dict, platform_id: str,
+                        meta_override=None) -> None:
     sub = dict(run)
     sub["platforms"] = [c for c in run["platforms"] if c["id"] == platform_id]
     for card in sub["platforms"]:
         card["status_key"] = "running"
         card["status"] = status_text("running", run.get("lang") or "zh")
         card["steps"] = []
-    run_real_fill(sub, root, episode)
-    run["status"] = "done"
+    run_real_fill(sub, root, episode, meta_override=meta_override)
+    run["status"] = sub["status"]
+    run["finished_at"] = sub.get("finished_at")
 
 
-def check_login(run: dict, platform_ids) -> None:
+def check_login(run: dict, platform_ids, on_progress=None) -> None:
     """Open each upload page and heuristically judge sign-in state."""
     lang = run.get("lang") or "zh"
     log = make_log(run)
+
+    def _emit_progress(done_val, total_val, message):
+        if on_progress is None:
+            return
+        try:
+            on_progress(done_val, total_val, message)
+        except Exception:
+            pass
+
     ok, message = playwright_status(lang)
     if not ok:
         log(message)
         run["login_results"] = {pid: {"logged_in": None, "note": message}
                                 for pid in platform_ids}
         run["status"] = "error"
+        _emit_progress(1, 1, message)
         return
 
+    total = max(1, len(platform_ids))
+
     async def job():
-        ctx = SESSION._context
-        for pid in platform_ids:
+        ctx = await SESSION.ensure_context()
+        for idx, pid in enumerate(platform_ids, start=1):
             platform = PLATFORMS[pid]
             page = SESSION.pages.get(pid)
             if page is None or page.is_closed():
@@ -679,18 +875,24 @@ def check_login(run: dict, platform_ids) -> None:
                     "url": page.url,
                 }
                 log(notes[verdict], platform.localized_name(lang))
+                _emit_progress(idx, total,
+                               f"{platform.localized_name(lang)}: {notes[verdict]}")
             except Exception as exc:
                 note = pick(lang, f"页面打不开：{exc}",
                             f"Could not open page: {exc}")
                 run["login_results"][pid] = {"logged_in": None, "note": note}
                 log(note, platform.localized_name(lang))
+                _emit_progress(idx, total,
+                               f"{platform.localized_name(lang)}: {note}")
 
     try:
         SESSION.submit(job)
         run["status"] = "done"
     except Exception as exc:
-        log(pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}"))
+        err_msg = pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}")
+        log(err_msg)
         run["status"] = "error"
+        _emit_progress(total, total, err_msg)
 
 
 def bring_to_front(platform_id: str, lang="zh") -> dict:

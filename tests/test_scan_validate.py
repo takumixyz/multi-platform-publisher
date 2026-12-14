@@ -107,6 +107,36 @@ class TestScanAndValidate(unittest.TestCase):
         checks = validate_episode(ep1, ["bilibili"])
         self.assertTrue(any(c["label"] == "防重复发布" for c in checks))
 
+    def test_validate_x_thread_suppresses_body_limit_and_surfaces_platform_checks(self):
+        import re
+        cjk = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "ep"
+            d.mkdir()
+            (d / "video.mp4").write_bytes(b"\x00" * 64)
+            (d / "publish.json").write_text(json.dumps({
+                "title": "Test",
+                "description": "00:10 start\n00:15 mid\n" + ("x" * 350),
+                "tags": ["a", "b", "c", "d", "e", "f"],
+                "platforms": {
+                    "x": {"thread": True, "poll_options": ["only one"]},
+                    "bilibili": {"schedule": "2020-01-01T10:00:00+08:00"},
+                },
+            }), encoding="utf-8")
+            ep = {"path": str(d), "video": str(d / "video.mp4"), "covers": {}}
+            checks = validate_episode(ep, ["x", "youtube", "bilibili"], lang="en")
+            labels = {c["label"]: c for c in checks}
+            # X thread enabled -> no X text over-limit warning
+            self.assertNotIn("X text", labels)
+            # Platform-specific checks surfaced in English with no CJK
+            self.assertIn("X · Poll options", labels)
+            self.assertIn("YouTube · Chapters", labels)
+            self.assertIn("Bilibili · Schedule", labels)
+            self.assertEqual(labels["Bilibili · Schedule"]["level"], "error")
+            for c in checks:
+                self.assertIsNone(cjk.search(c["label"]), c)
+                self.assertIsNone(cjk.search(c["detail"]), c)
+
 
 if __name__ == "__main__":
     unittest.main()

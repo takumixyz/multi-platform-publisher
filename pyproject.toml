@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multi-platform-publisher"
-version = "1.2.0"
+version = "0.1.2-rc"
 description = "Fama / 朱雀 — fill upload forms on 13 platforms; never clicks Publish"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,4 +19,11 @@ multi-platform-publisher = "publisher.cli:main"
 real-fill = ["playwright>=1.40"]
 
 [tool.setuptools]
-packages = ["publisher"]
+packages = ["publisher", "publisher._web"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"publisher._web" = "web"
+
+[tool.setuptools.package-data]
+"publisher._web" = ["*.html", "*.js", "*.css", "icons/*.svg"]

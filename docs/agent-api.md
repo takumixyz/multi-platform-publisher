@@ -27,13 +27,20 @@ Python API and MCP operations return the same envelope
 | `platforms` | `fama_platforms` | no | 13 platforms, field schemas, limits |
 | `doctor` | `fama_doctor` | no | preflight: Python/Playwright/ffprobe/root/profile |
 | `scan` | `fama_scan` | no | episodes + readiness summary |
+| `show` | `fama_show` | no | full episode detail: assets, metadata, links |
 | `plan` | `fama_plan` | no | dry-run: resolved copy, steps, checks, links, next actions (`docs/schemas/plan.schema.json`) |
 | `validate` | `fama_validate` | no | checklist only |
+| `copy` | `fama_copy` | no | resolved copy bundles per platform |
 | `batch_plan` | `fama_batch_plan` | no | readiness for every episode |
+| `init` | `fama_init` | publish.json | scaffold episode folder + skeleton `publish.json` |
 | `fill` | `fama_fill` | browser | **dry-run by default**; real fill never clicks Publish |
 | `check_login` | `fama_check_login` | browser | heuristic; `logged_in` may be `null` (unknown) |
-| `links_get` / `links_set` | `fama_links_*` | links.json | merge is idempotent |
-| `set_override` | `fama_set_override` | publish.json | per-platform field overrides |
+| `links_get` / `links_set` | `fama_links_*` | links.json | merge or clear (`clear=[...]`) is idempotent |
+| `set_override` | `fama_set_override` | publish.json | write, clear, or reset per-platform field overrides |
+| `workspace_show` / `workspace_switch` | `fama_workspace_*` | config.json | show or switch workspace root (optional migration) |
+| `selectors_get` / `selectors_set` | `fama_selectors_get` / `fama_selectors_set` | selectors.json | inspect or configure custom user CSS selectors |
+| `selectors_snapshots` / `selectors_inspect` | `fama_selectors_snapshots` / `fama_selectors_inspect` | no | list failure snapshots & extract ranked safe selector candidates (publish actions excluded) |
+| `selectors_test` | `fama_selectors_test` | browser | live-test selectors on upload page without clicking Publish |
 | `history` | `fama_history` | no | past fill/login runs |
 
 `publish.json` itself is described by `docs/schemas/publish.schema.json`,
@@ -61,8 +68,8 @@ so an agent can author episode metadata and validate it before writing.
   `set_override` / publish.json.
 - **Stable error codes**: `root_missing`, `episode_not_found`,
   `unknown_platform`, `invalid_argument`, `fill_failed`,
-  `already_filled`. Unknown platform ids are errors, never silently
-  dropped.
+  `already_filled`, `already_exists`. Unknown platform ids and unknown
+  override fields are errors, never silently dropped.
 
 ## Audit: what existed, what was missing, what was added
 
@@ -92,24 +99,27 @@ Gaps for agent use, and how they were closed here:
 - No preflight → `doctor`.
 - No schemas → `docs/schemas/{envelope,plan,publish}.schema.json`.
 - No MCP → stdlib JSON-RPC stdio server (`publisher/mcp_server.py`),
-  12 tools, no new dependencies, wired as `fama mcp`.
+  22 tools with `ToolAnnotations`, protocol negotiation (`2024-11-05`
+  through `2026-07-28`), and `notifications/progress` streaming for
+  `fama_fill`, `fama_check_login`, and `fama_selectors_test` when
+  `params._meta.progressToken` is supplied (`fama mcp`).
 
-Still missing / deliberately not done:
+Remaining design bounds:
 
-- **Watch mode** (react to new episode folders): not implemented.
-  Agents can poll `scan`/`batch_plan` cheaply; a filesystem watcher
-  would need a daemon lifecycle decision first.
-- **Async fill with progress streaming**: fill blocks until done
-  (resident browser, pages stay open). The HTTP layer already has
-  poll-based runs; an MCP progress-notification variant is possible
-  but unbuilt.
+- **Watch mode** (`fama watch --json`): read-only NDJSON event stream
+  (`snapshot`, `episode_added`, `episode_updated`, `episode_removed`);
+  never auto-fills or auto-publishes.
 - **Headless fill**: the browser is headed by design (human reviews
   and publishes). No headless mode is offered.
-- **Multi-root / remote**: one local root per call; no network API
-  beyond the localhost UI server.
-- **Selector calibration** remains first-use, per platform, on the
-  user's signed-in pages; fill reports skipped/failed steps honestly
-  with snapshot paths in the log.
+- **Multi-root / remote**: one local root per call; `web/` static assets
+  are bundled inside the Python package (`publisher._web`) so
+  `pip install . && fama serve` works from any directory outside a repo
+  checkout.
+- **Selector calibration**: offline snapshot inspection (`fama selectors inspect`),
+  dry-run/write apply (`fama selectors apply [--write]`), live page probe
+  (`fama selectors test` / `fama_selectors_test`), and local Web UI
+  Settings calibration panel help tune `~/.multi-platform-publisher/selectors.json`
+  on your signed-in pages without ever clicking or suggesting Publish.
 
 ## Examples
 

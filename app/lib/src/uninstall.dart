@@ -149,6 +149,8 @@ class _UninstallSettingsSectionState extends State<UninstallSettingsSection> {
               Text(s.t('uninstall.guideWindows'), style: mac.caption),
               const SizedBox(height: 4),
               Text(s.t('uninstall.guideMacos'), style: mac.caption),
+              const SizedBox(height: 4),
+              Text(s.t('uninstall.guideLinux'), style: mac.caption),
             ],
           ),
         ),

@@ -79,10 +79,17 @@ const I18N = {
     historyLinks: "Links", historyFill: "Fill", nLinks: "{n} links",
     add: "Add", removeChip: "Remove {t}", currentValue: "{v} (current value)",
     missing: "Missing", groupPlatforms: "{group}", sharedCopy: "Shared copy",
-    revert: "Revert", reverted: "Reverted", sectionCopy: "Copy",
+    revert: "Revert", reverted: "Reverted", copyTextBtn: "Copy text", sectionCopy: "Copy",
     sectionCover: "Cover", sectionDecl: "Declarations", sectionSchedule: "Schedule",
     selectedCheck: "✓ Selected", maxItems: "{label}: max {n}",
     statusRunning: "Filling", statusPending: "Ready to publish", statusFailed: "Failed",
+    calibTitle: "Selector calibration", calibSnapshots: "Failure snapshots",
+    calibHint: "Inspect saved snapshots to propose and save safe CSS selectors.",
+    calibNone: "No failure snapshots saved yet.", calibInspect: "Inspect",
+    calibNoSuggestions: "No safe selector suggestions matched for {platform}.",
+    calibApply: "Apply", calibReset: "Reset", calibApplied: "Saved selector override for {step}",
+    calibResetDone: "Cleared custom selectors for {platform}",
+    calibCount: "{n} snapshots available",
   },
   zh: {
     appName: "朱雀", pwChecking: "Playwright 检测中…",
@@ -149,10 +156,17 @@ const I18N = {
     historyLinks: "链接", historyFill: "填写", nLinks: "{n} 个链接",
     add: "添加", removeChip: "删除 {t}", currentValue: "{v}（当前值）",
     missing: "缺失", groupPlatforms: "{group}平台", sharedCopy: "跟随文案",
-    revert: "还原", reverted: "已还原", sectionCopy: "文案",
+    revert: "还原", reverted: "已还原", copyTextBtn: "复制文案", sectionCopy: "文案",
     sectionCover: "封面", sectionDecl: "声明", sectionSchedule: "定时",
     selectedCheck: "✓ 已选", maxItems: "{label}最多 {n} 个",
     statusRunning: "填写中", statusPending: "待发布", statusFailed: "失败",
+    calibTitle: "选择器校准", calibSnapshots: "失败快照",
+    calibHint: "检查本地保存的页面快照，生成并保存安全的 CSS 选择器。",
+    calibNone: "暂无失败快照。", calibInspect: "解析",
+    calibNoSuggestions: "未能从 {platform} 的快照中匹配到可用的安全选择器建议。",
+    calibApply: "应用", calibReset: "重置", calibApplied: "已保存 {step} 的自定义选择器",
+    calibResetDone: "已清除 {platform} 的自定义选择器",
+    calibCount: "共有 {n} 份快照",
   },
 };
 /* Canonical category values are Chinese in the data; English display only. */
@@ -797,7 +811,7 @@ $("btn-links-save").addEventListener("click", async () => {
   document.querySelectorAll(".link-input").forEach((el) => {
     if (el.value.trim()) links[el.dataset.platform] = el.value.trim();
   });
-  const data = await api("/api/links", { episode_id: state.selectedId, links });
+  const data = await api("/api/links", { episode_id: state.selectedId, links, replace: true });
   if (!data.ok) return toastError(data.message);
   renderSavedLinks(data.links);
   loadHistory();
@@ -1033,6 +1047,7 @@ function renderDetail() {
     </div>
     <div class="drawer-footer">
       <button class="btn ghost" id="detail-revert">${t("revert")}</button>
+      <button class="btn outline small" id="detail-copy">${t("copyTextBtn")}</button>
       <span class="spacer"></span>
       <button class="btn primary" id="detail-save">${t("save")}</button>
     </div>`;
@@ -1044,6 +1059,14 @@ function renderDetail() {
     renderDetail();
     renderPlatforms();
     toast(t("reverted"));
+  });
+  $("detail-copy").addEventListener("click", async () => {
+    const text = buildCopyText(pid, state.detailValues || {});
+    if (!text) return toast(t("noCopy"));
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(t("copied"), "success");
+    } catch { toastError(t("copyFailed")); }
   });
   $("detail-include").addEventListener("click", () => {
     state.included.has(pid) ? state.included.delete(pid) : state.included.add(pid);
@@ -1090,7 +1113,9 @@ function bindDetailFields(p) {
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === "," || e.key === "，") {
         e.preventDefault();
-        const val = input.value.trim().replace(/^#/, "");
+        let val = input.value.trim();
+        if (key === "tags") val = val.replace(/^#+/, "").trim();
+        if (key === "mentions" || key === "collab") val = val.replace(/^@+/, "").trim();
         if (!val) return;
         if (field.max_items && state.detailValues[key].length >= field.max_items) {
           return toastError(t("maxItems", { label: loc(field, "label"), n: field.max_items }));
@@ -1115,6 +1140,29 @@ function bindDetailFields(p) {
     }));
 }
 
+function buildCopyText(pid, values) {
+  const resolved = (state.detail && state.detail.resolved && state.detail.resolved[pid]) || {};
+  const title = (pid === "shipinhao" ? (values.short_title || resolved.title) : values.title) || "";
+  const body = values.description || "";
+  const lines = [title, body].map((s) => String(s || "").trim()).filter(Boolean);
+  const tags = Array.isArray(values.tags) ? values.tags : [];
+  if (tags.length) {
+    lines.push(tags.map((tag) => "#" + String(tag).replace(/^#+/, "")).join(" "));
+  }
+  ["collection", "location", "playlist"].forEach((k) => {
+    const v = String(values[k] || "").trim();
+    if (v) lines.push(v);
+  });
+  ["mentions", "collab"].forEach((k) => {
+    const arr = Array.isArray(values[k]) ? values[k] : [];
+    if (arr.length) lines.push(arr.map((u) => "@" + String(u).replace(/^@+/, "")).join(" "));
+  });
+  if (Array.isArray(values.poll_options) && values.poll_options.length) {
+    lines.push(values.poll_options.join(" / "));
+  }
+  return lines.join("\n\n");
+}
+
 async function saveDetail() {
   const pid = state.detailPid;
   const p = state.platforms.find((x) => x.id === pid);
@@ -1127,7 +1175,7 @@ async function saveDetail() {
   state.detail = data;
   state.detailInitial = JSON.stringify(state.detailValues);
   delete state.drafts[pid];
-  toast(t("saved"), "success", 6000);
+  toast(data.note || t("saved"), "success", 6000);
   renderDetail();
   renderPlatforms();
   renderAssets();
@@ -1210,11 +1258,81 @@ async function saveDetail() {
       await refresh();   // server-localized labels/notes in the new language
     }));
 
+  /* ---- Selector calibration ---- */
+  async function loadCalibration() {
+    const body = $("calib-body");
+    const summary = $("calib-snap-summary");
+    if (!body) return;
+    const data = await api("/api/snapshots");
+    const snaps = (data && data.snapshots) || [];
+    if (summary) summary.textContent = snaps.length ? t("calibCount", { n: snaps.length }) : t("calibHint");
+    if (!snaps.length) {
+      body.innerHTML = `<div class="settings-row"><span class="settings-sub">${esc(t("calibNone"))}</span></div>`;
+      return;
+    }
+    body.innerHTML = snaps.slice(0, 6).map((s) => `
+      <div class="settings-row">
+        <div>
+          <div class="settings-label">${esc(s.name)}</div>
+          <div class="settings-sub">${esc((s.platform || "unknown") + (s.step ? " · " + s.step : ""))}</div>
+        </div>
+        <button class="btn ghost small" data-inspect-snap="${esc(s.name)}" data-inspect-plat="${esc(s.platform || "")}">${esc(t("calibInspect"))}</button>
+      </div>`).join("") + `<div id="calib-result"></div>`;
+    body.querySelectorAll("[data-inspect-snap]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const snap = btn.dataset.inspectSnap;
+        const plat = btn.dataset.inspectPlat || state.detailPid || "";
+        const res = await api("/api/snapshots/inspect", { snapshot: snap, platform: plat || undefined });
+        if (!res.ok) return toastError(res.message);
+        const resultEl = $("calib-result");
+        if (!resultEl) return;
+        const suggs = res.suggestions || {};
+        const pid = res.platform || plat || "unknown";
+        const entries = Object.entries(suggs);
+        if (!entries.length) {
+          resultEl.innerHTML = `<div class="settings-row"><span class="settings-sub">${esc(t("calibNoSuggestions", { platform: pid }))}</span></div>`;
+          return;
+        }
+        resultEl.innerHTML = entries.map(([stepKey, cands]) => {
+          const top = cands[0] ? cands[0].selector : "";
+          const list = cands.slice(0, 3).map((c) => c.selector);
+          return `<div class="settings-row">
+            <div style="min-width:0;flex:1">
+              <div class="settings-label">${esc(pid)} · ${esc(stepKey)}</div>
+              <div class="settings-sub" style="word-break:break-all">${esc(top)}</div>
+            </div>
+            <button class="btn ghost small" data-apply-plat="${esc(pid)}" data-apply-step="${esc(stepKey)}" data-apply-sels="${esc(JSON.stringify(list))}">${esc(t("calibApply"))}</button>
+          </div>`;
+        }).join("") + `<div class="settings-row"><span></span><button class="btn ghost small" data-reset-plat="${esc(pid)}">${esc(t("calibReset"))}</button></div>`;
+        resultEl.querySelectorAll("[data-apply-step]").forEach((applyBtn) =>
+          applyBtn.addEventListener("click", async () => {
+            const targetPlat = applyBtn.dataset.applyPlat;
+            const stepKey = applyBtn.dataset.applyStep;
+            const sels = JSON.parse(applyBtn.dataset.applySels || "[]");
+            const saved = await api("/api/selectors", { platform: targetPlat, selectors: { [stepKey]: sels } });
+            if (!saved.ok) return toastError(saved.message);
+            toast(t("calibApplied", { step: `${targetPlat}.${stepKey}` }), "success");
+          }));
+        const resetBtn = resultEl.querySelector("[data-reset-plat]");
+        if (resetBtn) {
+          resetBtn.addEventListener("click", async () => {
+            const targetPlat = resetBtn.dataset.resetPlat;
+            const cleared = await api("/api/selectors", { platform: targetPlat, reset: true });
+            if (!cleared.ok) return toastError(cleared.message);
+            toast(t("calibResetDone", { platform: targetPlat }), "success");
+          });
+        }
+      }));
+  }
+  const calibRefresh = $("btn-calib-refresh");
+  if (calibRefresh) calibRefresh.addEventListener("click", loadCalibration);
+
   /* ---- Settings dialog open/close ---- */
   const open = () => {
     $("settings-modal").classList.remove("hidden");
     $("settings-backdrop").classList.remove("hidden");
     requestAnimationFrame(() => $("settings-modal").classList.add("open"));
+    loadCalibration();
   };
   const close = () => {
     $("settings-modal").classList.remove("open");
