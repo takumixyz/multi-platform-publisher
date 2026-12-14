@@ -53,10 +53,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
-      - name: Install package and smoke-test CLI
-        run: |
-          pip install --no-deps .
-          fama --version
-          fama platforms --json
-          python -c "import os, tempfile; from pathlib import Path; import publisher.server as s; os.chdir(tempfile.gettempdir()); s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
-          python skills/fama/scripts/fama.py platforms
+      - name: Install package
+        run: pip install --no-deps .
+      - name: Smoke-test CLI version
+        run: fama --version
+      - name: Smoke-test CLI platforms
+        run: fama platforms --json
+      - name: Smoke-test wheel web assets
+        run: python -c "import os, tempfile; os.chdir(tempfile.gettempdir()); from pathlib import Path; import publisher.server as s; s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
+      - name: Smoke-test fallback skill script
+        run: python skills/fama/scripts/fama.py platforms
