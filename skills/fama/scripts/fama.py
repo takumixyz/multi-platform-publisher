@@ -210,7 +210,19 @@ def cmd_init(args):
                   "cover-16x9.jpg, fill publish.json, then validate"})
 
 
+def _configure_utf8_stdio() -> None:
+    """Reconfigure standard streams to UTF-8 so CJK JSON works on cp1252."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv=None) -> int:
+    _configure_utf8_stdio()
     _bootstrap()
     ap = argparse.ArgumentParser(prog="fama", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)

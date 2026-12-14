@@ -239,25 +239,25 @@ class TestCrossLayerParity(unittest.TestCase):
             ep = Path(td) / "ep01"
             p = subprocess.run(
                 [sys.executable, str(wrapper), "platforms"],
-                capture_output=True, text=True, check=True)
+                capture_output=True, text=True, encoding="utf-8", check=True)
             data = json.loads(p.stdout)
             self.assertEqual(len(data["platforms"]), 13)
 
             p = subprocess.run(
                 [sys.executable, str(wrapper), "init", str(ep), "--title", "Hello"],
-                capture_output=True, text=True, check=True)
+                capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertTrue((ep / "publish.json").is_file())
 
             p = subprocess.run(
                 [sys.executable, str(wrapper), "scan", td],
-                capture_output=True, text=True, check=True)
+                capture_output=True, text=True, encoding="utf-8", check=True)
             scanned = json.loads(p.stdout)
             self.assertEqual(len(scanned["episodes"]), 1)
 
             p = subprocess.run(
                 [sys.executable, str(wrapper), "links", str(ep),
                  "bilibili=https://example.com/v"],
-                capture_output=True, text=True, check=True)
+                capture_output=True, text=True, encoding="utf-8", check=True)
             links = json.loads(p.stdout)
             self.assertEqual(
                 links["links"]["bilibili"]["url"], "https://example.com/v")

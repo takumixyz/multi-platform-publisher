@@ -1212,7 +1212,19 @@ def build_parser():
     return parser
 
 
+def _configure_utf8_stdio() -> None:
+    """Reconfigure standard streams to UTF-8 so CJK output works on cp1252."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv=None) -> int:
+    _configure_utf8_stdio()
     argv_list = list(sys.argv[1:] if argv is None else argv)
     json_mode = "--json" in argv_list
     known_cmds = set(SCHEMAS) | {"serve", "make-sample", "check"}

@@ -370,6 +370,8 @@ def serve(stdin=None, stdout=None) -> int:
 
 
 def main(argv=None) -> int:
+    from .cli import _configure_utf8_stdio
+    _configure_utf8_stdio()
     return serve()
 
 

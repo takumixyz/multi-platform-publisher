@@ -34,6 +34,10 @@ on:
       - 'packaging/linux/make-tarball.sh'
       - '.github/workflows/python-test.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -54,5 +58,5 @@ jobs:
           pip install --no-deps .
           fama --version
           fama platforms --json
-          python -c "import os, tempfile, publisher.server as s; os.chdir(tempfile.gettempdir()); assert (s.web_dir() / 'index.html').is_file()"
+          python -c "import os, tempfile; from pathlib import Path; import publisher.server as s; os.chdir(tempfile.gettempdir()); s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
           python skills/fama/scripts/fama.py platforms

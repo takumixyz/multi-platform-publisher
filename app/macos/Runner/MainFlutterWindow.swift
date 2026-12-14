@@ -1,8 +1,46 @@
 import Cocoa
 import FlutterMacOS
 
+private final class ScopedBookmarkStore {
+  private let lock = NSLock()
+  private var urls: [String: URL] = [:]
+
+  deinit {
+    releaseAll()
+  }
+
+  func retain(_ url: URL) {
+    lock.lock()
+    defer { lock.unlock() }
+    let key = url.path
+    if let existing = urls[key] {
+      if existing == url { return }
+      existing.stopAccessingSecurityScopedResource()
+    }
+    _ = url.startAccessingSecurityScopedResource()
+    urls[key] = url
+  }
+
+  func release(path: String) {
+    lock.lock()
+    let url = urls.removeValue(forKey: path)
+    lock.unlock()
+    url?.stopAccessingSecurityScopedResource()
+  }
+
+  func releaseAll() {
+    lock.lock()
+    let values = Array(urls.values)
+    urls.removeAll()
+    lock.unlock()
+    for url in values {
+      url.stopAccessingSecurityScopedResource()
+    }
+  }
+}
+
 class MainFlutterWindow: NSWindow {
-  private var activeScopedUrls: [String: URL] = [:]
+  private let scopedBookmarks = ScopedBookmarkStore()
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -27,31 +65,9 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 
-  deinit {
-    stopAllScopedAccess()
-  }
-
   override func close() {
-    stopAllScopedAccess()
+    scopedBookmarks.releaseAll()
     super.close()
-  }
-
-  private func stopAllScopedAccess() {
-    for url in activeScopedUrls.values {
-      url.stopAccessingSecurityScopedResource()
-    }
-    activeScopedUrls.removeAll()
-  }
-
-  private func retainScopedUrl(_ url: URL) {
-    let key = url.path
-    if let existing = activeScopedUrls[key], existing != url {
-      existing.stopAccessingSecurityScopedResource()
-    }
-    if activeScopedUrls[key] == nil {
-      _ = url.startAccessingSecurityScopedResource()
-      activeScopedUrls[key] = url
-    }
   }
 
   private func handleBookmarkCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -67,7 +83,7 @@ class MainFlutterWindow: NSWindow {
         panel.message = prompt
       }
       if panel.runModal() == .OK, let url = panel.url {
-        retainScopedUrl(url)
+        scopedBookmarks.retain(url)
         do {
           let data = try url.bookmarkData(
             options: [.withSecurityScope],
@@ -107,7 +123,7 @@ class MainFlutterWindow: NSWindow {
           relativeTo: nil,
           bookmarkDataIsStale: &isStale
         )
-        retainScopedUrl(url)
+        scopedBookmarks.retain(url)
         var outBookmark = raw
         if isStale {
           let fresh = try url.bookmarkData(
@@ -132,11 +148,9 @@ class MainFlutterWindow: NSWindow {
 
     case "stopAccessing":
       if let path = args?["path"] as? String, !path.isEmpty {
-        if let url = activeScopedUrls.removeValue(forKey: path) {
-          url.stopAccessingSecurityScopedResource()
-        }
+        scopedBookmarks.release(path: path)
       } else {
-        stopAllScopedAccess()
+        scopedBookmarks.releaseAll()
       }
       result(nil)
 

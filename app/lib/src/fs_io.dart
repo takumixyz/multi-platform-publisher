@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
@@ -624,7 +623,7 @@ class IoBridge implements FsBridge {
       'parallel': parallel,
       'debug': debug,
       'lang': lang,
-      if (meta != null) 'meta': meta,
+      'meta': ?meta,
     });
     if (fillResp == null) return null;
     try {
