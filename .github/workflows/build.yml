@@ -51,7 +51,7 @@ jobs:
           path: app/build/windows/x64/runner/Release/
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: app
