@@ -99,7 +99,7 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
