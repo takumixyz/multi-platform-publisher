@@ -26,33 +26,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  python-tests:
+  macos:
     runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Run unit tests
+      - name: Run Python unit tests
         run: python -m unittest discover -s tests -v
-      - name: Install package
-        run: pip install --no-deps .
-      - name: Smoke-test CLI version
-        run: fama --version
-      - name: Smoke-test CLI platforms
-        run: fama platforms --json
-      - name: Smoke-test wheel web assets
-        run: python -c "import os, tempfile; os.chdir(tempfile.gettempdir()); from pathlib import Path; import publisher.server as s; s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
-      - name: Smoke-test fallback skill script
-        run: python skills/fama/scripts/fama.py platforms
-
-  macos-build:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
+      - name: Install Python package & smoke-test CLI
+        run: |
+          pip install --no-deps .
+          fama --version
+          fama platforms --json
+          python -c "import os, tempfile; os.chdir(tempfile.gettempdir()); from pathlib import Path; import publisher.server as s; s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
+          python skills/fama/scripts/fama.py platforms
       - name: Generate icons from SVG
         run: |
           pip install resvg-py pillow
