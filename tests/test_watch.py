@@ -27,37 +27,70 @@ class TestWatch(unittest.TestCase):
 
             # 2) Async watch captures episode_added, episode_updated, episode_removed
             seen = []
+            seen_cond = threading.Condition()
             stop = threading.Event()
+
+            def record(ev):
+                with seen_cond:
+                    seen.append(ev)
+                    seen_cond.notify_all()
+
+            def wait_for_count(expected, timeout=5.0):
+                deadline = time.monotonic() + timeout
+                with seen_cond:
+                    while len(seen) < expected:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            self.fail(
+                                f"Timed out waiting for {expected} watch events; "
+                                f"got {[e['event'] for e in seen]}")
+                        seen_cond.wait(timeout=remaining)
+
             th = threading.Thread(
                 target=lambda: watch.watch_root(
                     root, platform_ids=["bilibili"], interval=0.08,
-                    max_events=4, on_event=seen.append, stop_event=stop),
+                    on_event=record, stop_event=stop),
                 daemon=True)
             th.start()
+            try:
+                wait_for_count(1)
 
-            time.sleep(0.15)
-            new_ep = root / "ep-watch-new"
-            new_ep.mkdir()
-            (new_ep / "publish.json").write_text(
-                json.dumps({"title": "First Title"}), encoding="utf-8")
-            time.sleep(0.25)
+                # Stage outside root and rename atomically so the watcher
+                # never polls a half-created episode folder.
+                staged_ep = Path(tmp) / "ep-watch-stage"
+                staged_ep.mkdir()
+                (staged_ep / "publish.json").write_text(
+                    json.dumps({"title": "First Title"}), encoding="utf-8")
+                new_ep = root / "ep-watch-new"
+                staged_ep.rename(new_ep)
+                wait_for_count(2)
 
-            (new_ep / "publish.json").write_text(
-                json.dumps({"title": "Updated Title For Watch"}), encoding="utf-8")
-            time.sleep(0.25)
+                staged_meta = Path(tmp) / "publish.json.tmp"
+                staged_meta.write_text(
+                    json.dumps({"title": "Updated Title For Watch"}),
+                    encoding="utf-8")
+                staged_meta.replace(new_ep / "publish.json")
+                wait_for_count(3)
 
-            (new_ep / "publish.json").unlink()
-            new_ep.rmdir()
-            th.join(timeout=5)
-            stop.set()
+                # Move out of root atomically so the watcher never polls
+                # between publish.json removal and directory removal.
+                new_ep.rename(Path(tmp) / "ep-watch-removed")
+                wait_for_count(4)
+            finally:
+                stop.set()
+                th.join(timeout=5)
 
-            kinds = [e["event"] for e in seen]
+            self.assertFalse(th.is_alive())
+            with seen_cond:
+                snapshot = list(seen)
+            kinds = [e["event"] for e in snapshot]
             self.assertEqual(kinds, [
                 "snapshot", "episode_added", "episode_updated", "episode_removed",
             ])
-            self.assertEqual(seen[1]["episode"]["id"], "ep-watch-new")
-            self.assertEqual(seen[2]["episode"]["title"], "Updated Title For Watch")
-            self.assertEqual(seen[3]["episode"]["id"], "ep-watch-new")
+            self.assertEqual(snapshot[1]["episode"]["id"], "ep-watch-new")
+            self.assertEqual(
+                snapshot[2]["episode"]["title"], "Updated Title For Watch")
+            self.assertEqual(snapshot[3]["episode"]["id"], "ep-watch-new")
 
     def test_cli_watch_once_ndjson(self):
         with tempfile.TemporaryDirectory() as tmp:
