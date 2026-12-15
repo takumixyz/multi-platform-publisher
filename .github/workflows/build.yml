@@ -1,4 +1,4 @@
-name: Build desktop (Windows + macOS + Linux)
+name: Build desktop (Windows + Linux)
 
 on:
   workflow_dispatch:
@@ -49,37 +49,6 @@ jobs:
         with:
           name: multi-platform-publisher-windows
           path: app/build/windows/x64/runner/Release/
-
-  macos:
-    runs-on: macos-15
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - name: Generate icons from SVG
-        run: |
-          pip install resvg-py pillow
-          python ../packaging/generate_icons.py
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: flutter config --enable-macos-desktop
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      - run: flutter build macos --release
-      - name: Zip .app
-        run: |
-          cd build/macos/Build/Products/Release
-          ditto -c -k --keepParent multi_platform_publisher.app multi-platform-publisher-macos.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: multi-platform-publisher-macos
-          path: app/build/macos/Build/Products/Release/multi-platform-publisher-macos.zip
 
   linux:
     runs-on: ubuntu-24.04

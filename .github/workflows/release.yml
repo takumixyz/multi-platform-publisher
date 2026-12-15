@@ -1,4 +1,4 @@
-name: Release (Windows + macOS + Linux)
+name: Release (Windows + Linux + Python)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g. 1.0.0); defaults to pubspec version'
+        description: 'Version (e.g. 0.1.2-rc); defaults to publisher.__version__'
         required: false
         type: string
 
@@ -97,37 +97,6 @@ jobs:
           name: windows-release
           path: dist/*
 
-  macos:
-    needs: version
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - name: Generate icons from SVG
-        run: |
-          pip install resvg-py pillow
-          python packaging/generate_icons.py
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: flutter config --enable-macos-desktop
-      - run: flutter pub get
-        working-directory: app
-      - run: flutter analyze
-        working-directory: app
-      - run: flutter test
-        working-directory: app
-      - run: flutter build macos --release
-        working-directory: app
-      - name: DMG + zip (ad-hoc signed)
-        run: bash packaging/macos/make-dmg.sh "${{ needs.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-release
-          path: dist/*
-
   linux:
     needs: version
     runs-on: ubuntu-24.04
@@ -171,7 +140,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: [version, python-tests, windows, macos, linux]
+    needs: [version, python-tests, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

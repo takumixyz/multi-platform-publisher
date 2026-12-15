@@ -1,0 +1,94 @@
+name: macOS (tests + build + release attach)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing tag to attach DMG/zip to (e.g. v0.1.2-rc); leave blank for build/test only'
+        required: false
+        default: ''
+        type: string
+      runner:
+        description: 'GitHub hosted macOS runner label'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "${{ github.workflow }}-${{ inputs.release_tag || github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  python-tests:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Install package
+        run: pip install --no-deps .
+      - name: Smoke-test CLI version
+        run: fama --version
+      - name: Smoke-test CLI platforms
+        run: fama platforms --json
+      - name: Smoke-test wheel web assets
+        run: python -c "import os, tempfile; os.chdir(tempfile.gettempdir()); from pathlib import Path; import publisher.server as s; s.WEB_DIR = Path('/nonexistent-web-dir'); data = s._read_web_asset('index.html'); assert data and b'<title>' in data"
+      - name: Smoke-test fallback skill script
+        run: python skills/fama/scripts/fama.py platforms
+
+  macos-build:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Generate icons from SVG
+        run: |
+          pip install resvg-py pillow
+          python packaging/generate_icons.py
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter config --enable-macos-desktop
+        working-directory: app
+      - run: flutter pub get
+        working-directory: app
+      - run: flutter analyze
+        working-directory: app
+      - run: flutter test
+        working-directory: app
+      - run: flutter build macos --release
+        working-directory: app
+      - name: DMG + zip (ad-hoc signed)
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            VERSION="$RELEASE_TAG"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="$(python3 -c 'import publisher; print(publisher.__version__)')"
+          fi
+          bash packaging/macos/make-dmg.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: dist/*
+      - name: Attach DMG and zip to release
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          prerelease: ${{ contains(inputs.release_tag, '-') }}
+          files: dist/*
