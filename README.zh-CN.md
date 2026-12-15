@@ -106,12 +106,13 @@ fama links ep01 get --json
 其他常用命令：`fama platforms [--fields] --json`、
 `fama validate|show|copy ep01 --json`、`fama batch-plan --all --json`、
 `fama override ep01 bilibili title="..." --json`、
+`fama browser status|set|install --json`、
 `fama selectors get|set|snapshots|inspect|test|apply ... --json`、`fama watch --json`、`fama history --json`、
 `fama check-login --all --json`、
 `fama init <目录> --json`、`fama schema [命令] --json`。
 完整约定见 [docs/cli.md](docs/cli.md)。
 
-**3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（22 个工具，
+**3. MCP。** 支持 MCP 的 agent 可以把同一套操作当工具调用（25 个工具，
 支持 `ToolAnnotations` 与 `notifications/progress`，fill 默认 dry-run，永不点击发布）：
 
 ```json
@@ -135,6 +136,7 @@ schema 见 `skills/fama/references/schema.md` 与
 **5. Agent 硬规则。**
 
 - 只填不发：永不点击发布或定时确认，永不声称已发布。
+- 零验证码绕过：永不破解、点击或自动重试滑块、点选、短信、2FA、扫码、Turnstile 或 Arkose 验证；遇挑战立即停止该平台，标记 `needs_human` 并将标签页切至前台交由人工处理。可选的「验证完成后自动继续」默认关闭，必须显式确认风险提示（`--accept-risk` / `accept_risk=true`）方可开启。
 - AI/内容披露是可选项：`declarations.ai_generated` 与各平台声明字段
   默认关/未设置，只有用户明确要求才设置，永不因此阻塞就绪。
 - 登录归用户：用户在朱雀打开的浏览器 profile 里自己扫码/OAuth 登录；
@@ -153,14 +155,18 @@ schema 见 `skills/fama/references/schema.md` 与
 机器模式不弹提示；真实 `fill --hold` 等 stdin EOF，应放后台会话运行，
 用户发布完再结束 stdin。
 
-自动填写需要 Playwright：
+自动填写需要 Playwright（在 Python ≥ 3.11 下可选安装反指纹引擎 Camoucat）：
 
 ```bash
 pip install -r requirements-optional.txt
 playwright install chromium
+# 可选反指纹引擎（需 Python >= 3.11；强制 telemetry=False，默认直通本机指纹）：
+pip install ".[camoucat]" && python -m camoucat fetch
+# 也可通过 CLI / Web 界面 / 桌面端设置一键安装：
+fama browser install --target camoucat
 ```
 
-首次打开先选择成品根目录（会记住，下次自动扫描）。点「填写」后在打开的浏览器里登录各平台。
+浏览器引擎默认配置为 `camoucat`（强制关闭遥测，默认 `passthrough` 直通模式，不提供代理/GeoIP/多号轮换），在 Python < 3.11 或未安装时自动回退至本机 `chrome`（绝不使用 Microsoft Edge）→ `chromium`。填写节奏默认 `safe`（最大并发 1、拟人停顿与同集团平台冷却）；本地 CDP（`--browser cdp --cdp-url ...`）仅允许回环地址（`127.0.0.1` / `localhost` / `[::1]`）且断开时不关闭用户标签页。首次打开先选择成品根目录（会记住，下次自动扫描）。点「填写」后在打开的浏览器里登录各平台。
 
 ## 文件夹约定
 
@@ -206,30 +212,28 @@ playwright install chromium
 
 | 平台 | id | 上传入口 | 封面 | 字数 |
 |---|---|---|---|---|
-| 抖音 | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | 标题 ≤55 |
-| 小红书 | xiaohongshu | creator.xiaohongshu.com/publish/publish | 3:4 | 标题 ≤20 |
-| 视频号 | shipinhao | channels.weixin.qq.com/platform/post/create | 3:4 | 短标题 ≤16 |
-| B站 | bilibili | member.bilibili.com/platform/upload/video/frame | 4:3 | 标题 ≤80 |
-| 快手 | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | 标题 ≤50 |
-| 微博 | weibo | studio.weibo.com | 16:9 | 正文 ≤2000 |
-| 知乎 | zhihu | zhihu.com/creator | 16:9 | 标题 ≤50 |
+| 抖音 | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | 标题 ≤55（建议 ≤30） |
+| 小红书 | xiaohongshu | creator.xiaohongshu.com/publish/publish?from=menu&target=video | 3:4 | 标题 ≤20 |
+| 视频号 | shipinhao | channels.weixin.qq.com/platform/post/create | 6:7 + 16:9 | 短标题 6–16，描述 ≤1000 |
+| B站 | bilibili | member.bilibili.com/platform/upload/video/frame | 16:9 + 4:3 | 标题 ≤80 |
+| 快手 | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | 作品描述 ≤2000 |
+| 微博 | weibo | creator.weibo.com | 16:9 | 正文 ≤2000 |
+| 知乎 | zhihu | www.zhihu.com/zvideo/upload | 16:9 | 标题 5–50 |
 | 西瓜视频 | xigua | studio.ixigua.com | 16:9 | 标题 ≤30 |
 | YouTube | youtube | studio.youtube.com | 16:9 | 标题 ≤100 |
 | TikTok | tiktok | tiktok.com/tiktokstudio/upload | 3:4 | 文案 ≤2200 |
-| X | x | x.com/compose/post | — | 正文 ≤280 |
-| Instagram | instagram | instagram.com | 3:4 | 说明 ≤2200 |
-| Facebook | facebook | business.facebook.com | 3:4 | — |
+| X | x | x.com/compose/post | — | 加权正文 ≤280 |
+| Instagram | instagram | instagram.com | 3:4 | 说明 ≤2200，话题 ≤5 |
+| Facebook | facebook | business.facebook.com | 3:4 | 标题 ≤255，Reels ≤2200 |
 
-各平台专属字段（标题/简介/封面之外）：合集/播放列表与位置（抖音、小红书、视频号、B站、快手、微博、西瓜、YouTube、TikTok、Facebook）、国内六类内容声明标签、B站话题/转载来源/字幕文件、视频号关联公众号文章、微博超话与投票、知乎领域与原创/转载、西瓜同步抖音、YouTube 类别/面向儿童/许可/字幕/章节校验、TikTok 评论/合拍/拼接开关与商业内容披露、X 长文拆串/替代文本/投票、Instagram 合作者邀请/@提及、Facebook 字幕与交叉发布。均为可选，按平台存入 `publish.json`，并按现行上限校验。AI/内容声明类字段均为可选项，默认不选；不主动选择则不做任何声明。调研记录见 `docs/platform-research-2026-12.md`。
+各平台专属字段（标题/简介/封面之外）：合集/播放列表与位置、国内与海外可见范围（`privacy`）、国内六类内容声明标签（含 B站/西瓜多选）、B站二级分区/粉丝动态/禁转/商业推广/话题/转载来源/字幕文件、视频号关联公众号文章与评论弹幕开关、微博频道/超话/投票、知乎绑定问题/领域/原创转载/来源、西瓜同步抖音标题、YouTube 类别/面向儿童/合成内容声明/付费推广/18+/首映/许可/字幕/章节校验、TikTok 评论/合拍/拼接/版权预检/自动字幕及双商业披露开关、X 加权字数/回复权限/社群/敏感标记/长文拆串/替代文本/投票、Instagram 合作者邀请（≤5）/定时/Trial Reel/隐藏点赞/@提及、Facebook 合作者/受众/商业披露/AI 标识/交叉发布。均为可选，按平台存入 `publish.json`，并配合 `media_probe` 与 `quota_guard` 执行预检。AI/内容声明类字段均为可选项，默认不选；不主动选择则不做任何声明。调研记录见 `docs/platform-research-2026-12.md`。
 
 ## 限制
 
 自动化填写/上传可能违反部分平台的使用条款，请自行评估风险；账号与内容后果由使用者自行承担。
 
-- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有页面快照（`~/.multi-platform-publisher/snapshots/`）；可按快照用 `fama selectors set` 将自定义选择器写入 `~/.multi-platform-publisher/selectors.json`（或修改 `publisher/platforms.py` 的 `selectors`）。
-- 微博、知乎、西瓜、Instagram、Facebook 的上传入口需首次使用时校准。
-- Flutter 版不做浏览器自动化：打开上传页后粘贴复制的文案。自动填写用 Python 版。
-- 登录在浏览器中完成。工具不保存密码与 Cookie；登录态在本地浏览器 profile（`~/.multi-platform-publisher/browser-profile/`）。
+- 自动填写的选择器未在真实账号上验证。平台页面改版后，填不上的步骤会报失败，日志里有脱敏页面快照（`~/.multi-platform-publisher/snapshots/`）；可按快照用 `fama selectors set` 将自定义选择器写入 `~/.multi-platform-publisher/selectors.json`（或修改 `publisher/platforms.py` 的 `selectors`）。
+- 登录在浏览器中完成。工具不保存密码与 Cookie；登录态保存在本地浏览器 profile（Chrome/Chromium 位于 `~/.multi-platform-publisher/browser-profile/`，Camoucat 位于 `~/.multi-platform-publisher/browser-profile-camoucat/`）。
 - 本地运行，界面只绑 `127.0.0.1`。
 
 ## 目录

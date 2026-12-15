@@ -1,1 +1,148 @@
-{"$id":"plan.schema.json","$schema":"https://json-schema.org/draft/2020-12/schema","description":"The data object of a successful plan operation (dry-run).","properties":{"checks":{"items":{"properties":{"detail":{"type":"string"},"label":{"type":"string"},"level":{"enum":["ok","warn","error"]}},"required":["level","label"],"type":"object"},"type":"array"},"episode":{"type":"object"},"links":{"type":"object"},"meta_error":{"type":["string","null"]},"meta_source":{"type":["string","null"]},"next_actions":{"items":{"type":"object"},"type":"array"},"platforms":{"additionalProperties":{"properties":{"already_linked":{"type":"boolean"},"issues":{"type":"array"},"preview":{"type":"string"},"ready":{"type":"boolean"},"resolved":{"type":"object"},"steps":{"items":{"properties":{"key":{"type":"string"},"kind":{"type":"string"},"label":{"type":"string"},"note":{"type":"string"},"status":{"enum":["done","skip","fail"]}},"required":["key","kind","status"],"type":"object"},"type":"array"},"upload_url":{"type":"string"}},"required":["ready","issues","steps","resolved","already_linked"],"type":"object"},"type":"object"},"root":{"type":"string"}},"required":["root","episode","platforms","checks","links","next_actions"],"title":"agent_api plan data","type":"object"}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan.schema.json",
+  "title": "agent_api plan data",
+  "description": "The data object of a successful plan operation (dry-run).",
+  "type": "object",
+  "properties": {
+    "root": {
+      "type": "string"
+    },
+    "episode": {
+      "type": "object"
+    },
+    "meta_source": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "meta_error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "media": {
+      "type": "object",
+      "description": "Optional ffprobe media summary from publisher.media_probe.probe_media"
+    },
+    "quota": {
+      "type": "object",
+      "description": "Optional preflight cooldown/burst/duplicate summary from publisher.quota_guard"
+    },
+    "platforms": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "boolean"
+          },
+          "issues": {
+            "type": "array"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "upload_url": {
+            "type": "string"
+          },
+          "resolved": {
+            "type": "object"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "done",
+                    "skip",
+                    "fail"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "kind",
+                "status"
+              ]
+            }
+          },
+          "already_linked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready",
+          "issues",
+          "steps",
+          "resolved",
+          "already_linked"
+        ]
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "enum": [
+              "ok",
+              "warn",
+              "error"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "label"
+        ]
+      }
+    },
+    "links": {
+      "type": "object"
+    },
+    "next_actions": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "root",
+    "episode",
+    "platforms",
+    "checks",
+    "links",
+    "next_actions"
+  ]
+}

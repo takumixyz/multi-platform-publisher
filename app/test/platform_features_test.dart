@@ -108,7 +108,7 @@ void main() {
       expect(fieldOf('x', 'alt_text').limit, 1000);
       expect(fieldOf('x', 'poll_options').maxItems, 4);
       expect(fieldOf('instagram', 'tags').maxItems, 5);
-      expect(fieldOf('instagram', 'collab').maxItems, 3);
+      expect(fieldOf('instagram', 'collab').maxItems, 5);
       expect(fieldOf('instagram', 'mentions').maxItems, 20);
       expect(fieldOf('facebook', 'tags').maxItems, 5);
     });
@@ -285,11 +285,13 @@ void main() {
       final empty = parsePublishJson('{"title":"t"}');
       expect(stepOf('instagram', empty, 'collab').status, 'skip');
 
-      final over = parsePublishJson('{"title":"t","collab":["a","b","c","d"]}');
+      final over = parsePublishJson(
+        '{"title":"t","collab":["a","b","c","d","e","f"]}',
+      );
       final fail = stepOf('instagram', over, 'collab');
       expect(fail.status, 'fail');
-      expect(fail.note, contains('4'));
-      expect(fail.note, contains('3'));
+      expect(fail.note, contains('6'));
+      expect(fail.note, contains('5'));
     });
 
     test('topics over platform max fail', () {
@@ -310,22 +312,32 @@ void main() {
   });
 
   group('poll', () {
-    test('x poll valid / too few / too many / option too long', () {
+    test('x poll valid / too few / too many / option too long / video conflict', () {
       Meta withPoll(List<String> opts) => parsePublishJson(
         '{"title":"t","description":"q?",'
         '"poll_options":[${opts.map((o) => '"$o"').join(',')}]}',
       );
-      expect(stepOf('x', withPoll(['a', 'b']), 'poll_options').status, 'done');
-      expect(stepOf('x', withPoll(['a']), 'poll_options').status, 'fail');
-      expect(
-        stepOf('x', withPoll(['a', 'b', 'c', 'd', 'e']), 'poll_options').status,
-        'fail',
+      final base = buildDemoEpisodes().first;
+      final textOnly = Episode(
+        id: base.id,
+        name: base.name,
+        path: base.path,
+        mtime: base.mtime,
+        covers: base.covers,
+        meta: base.meta,
       );
-      expect(
-        stepOf('x', withPoll(['a' * 26, 'b']), 'poll_options').status,
-        'fail',
-      );
-      expect(stepOf('x', withPoll([]), 'poll_options').status, 'skip');
+      StepResult xPoll(Episode ep, List<String> opts) => derivePlatformResult(
+        'x',
+        ep,
+        withPoll(opts),
+      ).steps.firstWhere((s) => s.step.key == 'poll_options');
+
+      expect(xPoll(textOnly, ['a', 'b']).status, 'done');
+      expect(xPoll(base, ['a', 'b']).status, 'fail'); // X forbids poll + video
+      expect(xPoll(textOnly, ['a']).status, 'fail');
+      expect(xPoll(textOnly, ['a', 'b', 'c', 'd', 'e']).status, 'fail');
+      expect(xPoll(textOnly, ['a' * 26, 'b']).status, 'fail');
+      expect(xPoll(textOnly, []).status, 'skip');
     });
 
     test('weibo poll allows 8, long options ok', () {

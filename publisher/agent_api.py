@@ -34,6 +34,7 @@ import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import calibrate, engine
 from .metadata import (clear_platform_override, load_meta,
@@ -56,6 +57,26 @@ ERR_INVALID_ARGUMENT = "invalid_argument"
 ERR_FILL_FAILED = "fill_failed"
 ERR_DUPLICATE = "already_filled"
 ERR_ALREADY_EXISTS = "already_exists"
+ERR_RISK_NOT_ACCEPTED = "risk_not_accepted"
+ERR_INSTALL_FAILED = "install_failed"
+
+_DEFAULT_ENGINES = ("camoucat", "chrome", "chromium", "cdp")
+_DEFAULT_IDENTITY_MODES = ("passthrough", "pinned", "rotate")
+_PACING_MODES = ("safe", "normal", "fast")
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_FORBIDDEN_BROWSER_KEYS = {"proxy", "geoip", "disable_coop"}
+
+ROTATE_IDENTITY_WARNING = (
+    "Camoucat identity mode 'rotate' changes browser fingerprint per session "
+    "and may trigger one-device-one-account (一机一号) risk control; "
+    "prefer 'passthrough' or 'pinned'."
+)
+AUTO_RESUME_RISK_WARNING = (
+    "Auto-resume after manual verification is enabled. Resuming automation "
+    "immediately after verification may be flagged as unusual behavior by "
+    "platforms (more challenges, rate limits, restrictions, or suspension). "
+    "Fama never solves CAPTCHAs; keeping this off is recommended."
+)
 
 
 class AgentError(Exception):
@@ -155,6 +176,306 @@ def _episode_summary(ep: dict, readiness=None) -> dict:
     return out
 
 
+def _browser_session_mod():
+    try:
+        from . import browser_session
+        return browser_session
+    except ImportError:
+        return None
+
+
+def _browser_install_mod():
+    try:
+        from . import browser_install
+        return browser_install
+    except ImportError:
+        return None
+
+
+def is_loopback_cdp_url(url: str) -> bool:
+    """Return True if url is empty or a loopback http(s)/ws(s) URL."""
+    s = str(url or "").strip()
+    if not s:
+        return True
+    mod = _browser_session_mod()
+    if mod is not None and callable(getattr(mod, "is_loopback_cdp_url", None)):
+        return bool(mod.is_loopback_cdp_url(s))
+    try:
+        parsed = urlparse(s)
+        _ = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https", "ws", "wss"):
+        return False
+    if parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").lower()
+    return host in _LOOPBACK_HOSTS
+
+
+def _valid_engines() -> tuple:
+    mod = _browser_session_mod()
+    return tuple(getattr(mod, "ENGINES", _DEFAULT_ENGINES)) if mod else _DEFAULT_ENGINES
+
+
+def _valid_identities() -> tuple:
+    mod = _browser_session_mod()
+    return (tuple(getattr(mod, "IDENTITY_MODES", _DEFAULT_IDENTITY_MODES))
+            if mod else _DEFAULT_IDENTITY_MODES)
+
+
+def validate_browser_params(*, engine_name=None, identity=None, pacing=None,
+                            cdp_url=None, auto_resume=None,
+                            accept_risk=False,
+                            allow_enable_auto_resume=True) -> dict:
+    """Validate browser settings / per-run overrides; raise AgentError on bad input."""
+    engines = _valid_engines()
+    identities = _valid_identities()
+    out = {}
+    if engine_name is not None:
+        if not isinstance(engine_name, str) or engine_name not in engines:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                f"Invalid browser engine: {engine_name!r}",
+                {"valid": list(engines)})
+        out["engine"] = engine_name
+    if identity is not None:
+        if not isinstance(identity, str) or identity not in identities:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                f"Invalid camoucat identity mode: {identity!r}",
+                {"valid": list(identities)})
+        out["identity"] = identity
+    if pacing is not None:
+        if not isinstance(pacing, str) or pacing not in _PACING_MODES:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                f"Invalid pacing profile: {pacing!r}",
+                {"valid": list(_PACING_MODES)})
+        out["pacing"] = pacing
+    if cdp_url is not None:
+        if not isinstance(cdp_url, str):
+            raise AgentError(ERR_INVALID_ARGUMENT, "cdp_url must be a string")
+        cleaned = cdp_url.strip()
+        if cleaned and not is_loopback_cdp_url(cleaned):
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                "cdp_url must be a loopback URL (127.0.0.1, localhost, or [::1])",
+                {"cdp_url": cleaned})
+        out["cdp_url"] = cleaned
+    if auto_resume is not None:
+        if not isinstance(auto_resume, bool):
+            raise AgentError(ERR_INVALID_ARGUMENT, "auto_resume must be a boolean")
+        if auto_resume:
+            if allow_enable_auto_resume:
+                if accept_risk is not True:
+                    raise AgentError(
+                        ERR_RISK_NOT_ACCEPTED,
+                        "Enabling auto-resume after manual verification requires "
+                        "explicit risk acceptance (accept_risk=True).",
+                        {"required": "accept_risk"})
+                out["auto_resume"] = True
+            # When allow_enable_auto_resume is False (per-run override),
+            # never forward auto_resume=True (C8: run overrides may only turn OFF).
+        else:
+            out["auto_resume"] = False
+    return out
+
+
+def normalize_browser_override(browser=None, *, identity=None, pacing=None,
+                               cdp_url=None, auto_resume=None) -> tuple[dict | None, list[str]]:
+    """Normalize flat flags or a browser dict into a C5 run['browser'] dict."""
+    warnings = []
+    engine_name = None
+    eff_identity = identity
+    eff_pacing = pacing
+    eff_cdp_url = cdp_url
+    eff_auto_resume = auto_resume
+
+    if browser is not None:
+        if isinstance(browser, str):
+            engine_name = browser
+        elif isinstance(browser, dict):
+            forbidden = sorted(k for k in browser if k in _FORBIDDEN_BROWSER_KEYS)
+            if forbidden:
+                raise AgentError(
+                    ERR_INVALID_ARGUMENT,
+                    f"Unsupported browser option(s): {', '.join(forbidden)}",
+                    {"unsupported": forbidden})
+            allowed = {"engine", "identity", "pacing", "cdp_url", "auto_resume"}
+            unknown = sorted(k for k in browser if k not in allowed)
+            if unknown:
+                raise AgentError(
+                    ERR_INVALID_ARGUMENT,
+                    f"Unknown browser override key(s): {', '.join(unknown)}",
+                    {"unknown": unknown, "valid": sorted(allowed)})
+            if "engine" in browser and browser["engine"] is not None:
+                engine_name = browser["engine"]
+            if "identity" in browser and browser["identity"] is not None and eff_identity is None:
+                eff_identity = browser["identity"]
+            if "pacing" in browser and browser["pacing"] is not None and eff_pacing is None:
+                eff_pacing = browser["pacing"]
+            if "cdp_url" in browser and browser["cdp_url"] is not None and eff_cdp_url is None:
+                eff_cdp_url = browser["cdp_url"]
+            if "auto_resume" in browser and browser["auto_resume"] is not None and eff_auto_resume is None:
+                eff_auto_resume = browser["auto_resume"]
+        else:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                "browser must be an engine string or a settings object")
+
+    if eff_auto_resume is True:
+        warnings.append(
+            "Per-run override cannot enable auto_resume; enable it in browser "
+            "settings with accept_risk=True.")
+
+    clean = validate_browser_params(
+        engine_name=engine_name,
+        identity=eff_identity,
+        pacing=eff_pacing,
+        cdp_url=eff_cdp_url,
+        auto_resume=eff_auto_resume,
+        allow_enable_auto_resume=False,
+    )
+    if clean.get("identity") == "rotate":
+        warnings.append(ROTATE_IDENTITY_WARNING)
+    return (clean or None), warnings
+
+
+def browser_status_data(overrides: dict | None = None) -> tuple[dict, list[str]]:
+    """Build C7/C8 browser status payload and advisory warnings."""
+    cfg = engine.load_config()
+    mod = _browser_session_mod()
+    if mod is not None:
+        settings_obj = mod.load_settings(overrides)
+        cam_status = mod.camoucat_status()
+        chrome_ok = bool(mod.chrome_available())
+        effective, fallback_reason = mod.resolve_engine(settings_obj)
+        settings_dict = {
+            "engine": settings_obj.engine,
+            "identity": settings_obj.identity,
+            "pacing": settings_obj.pacing,
+            "cdp_url": settings_obj.cdp_url,
+            "auto_resume": bool(getattr(settings_obj, "auto_resume", False)),
+        }
+    else:
+        ov = overrides or {}
+        eng = ov.get("engine") or cfg.get("browser_engine") or "camoucat"
+        if eng not in _DEFAULT_ENGINES:
+            eng = "camoucat"
+        ident = ov.get("identity") or cfg.get("camoucat_identity") or "passthrough"
+        if ident not in _DEFAULT_IDENTITY_MODES:
+            ident = "passthrough"
+        pac = ov.get("pacing") or cfg.get("pacing") or "safe"
+        if pac not in _PACING_MODES:
+            pac = "safe"
+        cdp = ov.get("cdp_url") if "cdp_url" in ov else (cfg.get("cdp_url") or "")
+        if not isinstance(cdp, str) or (cdp.strip() and not is_loopback_cdp_url(cdp)):
+            cdp = ""
+        auto_res = bool(cfg.get("auto_resume_after_verify", False))
+        if ov.get("auto_resume") is False:
+            auto_res = False
+        py_ok = sys.version_info >= (3, 11)
+        cam_status = {
+            "installed": False,
+            "browser_fetched": False,
+            "version": "",
+            "python_ok": py_ok,
+            "reason": "not_installed" if py_ok else "python_too_old",
+        }
+        chrome_ok = False
+        effective = "chromium" if eng == "camoucat" else eng
+        fallback_reason = (cam_status["reason"] if eng == "camoucat" else "")
+        settings_dict = {
+            "engine": eng,
+            "identity": ident,
+            "pacing": pac,
+            "cdp_url": cdp.strip(),
+            "auto_resume": auto_res,
+        }
+
+    warnings = []
+    if fallback_reason and effective != settings_dict["engine"]:
+        warnings.append(
+            f"Browser engine '{settings_dict['engine']}' falling back to "
+            f"'{effective}' ({fallback_reason}).")
+    if settings_dict["identity"] == "rotate" and settings_dict["engine"] == "camoucat":
+        warnings.append(ROTATE_IDENTITY_WARNING)
+    data = {
+        "settings": settings_dict,
+        "effective_engine": effective,
+        "fallback_reason": fallback_reason or "",
+        "camoucat": cam_status,
+        "chrome_available": chrome_ok,
+        "auto_resume_accepted_at": cfg.get("auto_resume_accepted_at") or "",
+    }
+    return data, warnings
+
+
+def preflight_media_and_quota(root_path: Path | None, ep: dict | None,
+                              platform_ids: list[str],
+                              lang: str = "en") -> dict:
+    """Collect media_probe and quota_guard warnings/info safely."""
+    out = {
+        "media": None,
+        "media_warnings": {},
+        "quota": {},
+        "warnings": [],
+    }
+    try:
+        from . import media_probe
+    except ImportError:
+        media_probe = None
+
+    if media_probe is not None and ep and ep.get("video"):
+        try:
+            media_info = media_probe.probe_media(ep["video"])
+            out["media"] = media_info
+            seen_global: set[str] = set()
+            for pid in platform_ids:
+                plat = PLATFORMS.get(pid)
+                if not plat:
+                    continue
+                findings = media_probe.check_media_against_platform(
+                    media_info, plat, lang=lang)
+                if findings:
+                    out["media_warnings"][pid] = findings
+                    for item in findings:
+                        code = item.get("code")
+                        if code in ("no_video_stream", "high_bit_depth"):
+                            if code in seen_global:
+                                continue
+                            seen_global.add(code)
+                        msg = item.get("detail") or item.get("label") or str(item)
+                        if msg not in out["warnings"]:
+                            out["warnings"].append(msg)
+        except Exception:
+            pass
+
+    try:
+        from . import quota_guard
+    except ImportError:
+        quota_guard = None
+
+    if quota_guard is not None and platform_ids:
+        try:
+            ep_id = ep["id"] if ep else None
+            m_hash = (quota_guard.compute_media_hash(ep.get("video"))
+                      if ep and ep.get("video") else None)
+            q_all = quota_guard.check_quota_for_platforms(
+                platform_ids, episode_id=ep_id, media_hash=m_hash,
+                root=root_path, lang=lang)
+            out["quota"] = q_all.get("by_platform") or {}
+            for item in (*(q_all.get("blockers") or []),
+                         *(q_all.get("warnings") or [])):
+                msg = item.get("detail") or item.get("label") or str(item)
+                if msg not in out["warnings"]:
+                    out["warnings"].append(msg)
+        except Exception:
+            pass
+    return out
+
+
 # ------------------------------------------------------------------ read
 
 def platforms(lang="en") -> dict:
@@ -198,7 +519,7 @@ def plan(root=None, episode_id=".", platform_ids=None, lang="en") -> dict:
         ep = _episode(root_path, episode_id)
         meta = load_meta(ep["path"], lang)
         readiness = platform_readiness(ep, meta, lang=lang)
-        checks = validate_episode(ep, ids, lang=lang)
+        checks = validate_episode(ep, ids, lang=lang, root=root_path)
         links = engine.load_links(ep["path"])
         per_platform = {}
         for pid in ids:
@@ -218,6 +539,15 @@ def plan(root=None, episode_id=".", platform_ids=None, lang="en") -> dict:
             warnings.append(
                 f"Already has published link(s): {', '.join(linked)}; "
                 "filling again may duplicate the post")
+        preflight = preflight_media_and_quota(root_path, ep, ids, lang=lang)
+        for pid in ids:
+            if pid in preflight["media_warnings"]:
+                per_platform[pid]["media_warnings"] = preflight["media_warnings"][pid]
+            if pid in preflight["quota"]:
+                per_platform[pid]["quota"] = preflight["quota"][pid]
+        for w in preflight["warnings"]:
+            if w not in warnings:
+                warnings.append(w)
         next_actions = []
         not_ready = [pid for pid in ids if not per_platform[pid]["ready"]]
         if not_ready:
@@ -236,6 +566,9 @@ def plan(root=None, episode_id=".", platform_ids=None, lang="en") -> dict:
             "platforms": per_platform,
             "checks": checks,
             "links": links,
+            "media": preflight["media"],
+            "media_warnings": preflight["media_warnings"],
+            "quota": preflight["quota"],
             "next_actions": next_actions,
         }, warnings)
     return _guard("plan", run)
@@ -249,7 +582,7 @@ def validate(root=None, episode_id=".", platform_ids=None, lang="en") -> dict:
         root_path = _root(root)
         ids = _platform_ids(platform_ids)
         ep = _episode(root_path, episode_id)
-        checks = validate_episode(ep, ids, lang=lang)
+        checks = validate_episode(ep, ids, lang=lang, root=root_path)
         counts = {"ok": 0, "warn": 0, "error": 0}
         for c in checks:
             counts[c["level"]] = counts.get(c["level"], 0) + 1
@@ -314,9 +647,19 @@ def doctor(root=None, lang="en") -> dict:
         def check(name, ok, detail):
             checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
+        b_status, b_warnings = browser_status_data()
+        cam = b_status["camoucat"]
         check("python", sys.version_info >= (3, 10),
               f"{_platform.python_version()} ({sys.executable})")
         check("playwright", pw_ok, pw_msg)
+        check("browser_engine", True,
+              f"configured={b_status['settings']['engine']} "
+              f"effective={b_status['effective_engine']}"
+              + (f" (fallback: {b_status['fallback_reason']})"
+                 if b_status["fallback_reason"] else ""))
+        check("camoucat",
+              bool(cam.get("installed") and cam.get("browser_fetched")),
+              cam.get("reason") or (cam.get("version") or "ready"))
         check("ffprobe", shutil.which("ffprobe") is not None,
               shutil.which("ffprobe") or "not found (duration probe off)")
         check("app_home", home.is_dir() or os.access(home.parent, os.W_OK),
@@ -332,9 +675,10 @@ def doctor(root=None, lang="en") -> dict:
             "healthy": all(c["ok"] for c in checks
                            if c["name"] in ("python", "root")),
             "fill_ready": pw_ok,
+            "browser": b_status,
             "config": {"root": cfg.get("root", "")},
             "app_home": str(home),
-        })
+        }, b_warnings)
     return _guard("doctor", run)
 
 
@@ -700,16 +1044,127 @@ load_agent_runs = _load_agent_runs
 record_agent_run = _record_agent_run
 
 
+def browser_status(lang="en") -> dict:
+    """Inspect persisted browser settings, effective engine, and Camoucat status."""
+    _lang(lang)
+
+    def run():
+        data, warnings = browser_status_data()
+        return _ok("browser_status", data, warnings)
+    return _guard("browser_status", run)
+
+
+def browser_set(engine_name=None, identity=None, pacing=None, cdp_url=None,
+                auto_resume=None, accept_risk=False, lang="en",
+                **extra) -> dict:
+    """Persist browser engine settings in config.json.
+
+    Accepts ``engine`` (preferred, matching MCP/HTTP/C7) or ``engine_name``.
+    Enabling ``auto_resume=True`` requires ``accept_risk=True`` (C8).
+    """
+    _lang(lang)
+
+    def run():
+        eng_val = extra.pop("engine", None)
+        if eng_val is not None and engine_name is not None:
+            raise AgentError(ERR_INVALID_ARGUMENT,
+                             "Pass engine or engine_name, not both")
+        if extra:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                f"Unknown browser_set argument(s): {', '.join(sorted(extra))}")
+        chosen_engine = eng_val if eng_val is not None else engine_name
+        clean = validate_browser_params(
+            engine_name=chosen_engine,
+            identity=identity,
+            pacing=pacing,
+            cdp_url=cdp_url,
+            auto_resume=auto_resume,
+            accept_risk=accept_risk,
+            allow_enable_auto_resume=True,
+        )
+        if not clean:
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                "Provide at least one of engine, identity, pacing, cdp_url, or auto_resume")
+        cfg = engine.load_config()
+        if "engine" in clean:
+            cfg["browser_engine"] = clean["engine"]
+        if "identity" in clean:
+            cfg["camoucat_identity"] = clean["identity"]
+        if "pacing" in clean:
+            cfg["pacing"] = clean["pacing"]
+        if "cdp_url" in clean:
+            cfg["cdp_url"] = clean["cdp_url"]
+        if "auto_resume" in clean:
+            cfg["auto_resume_after_verify"] = clean["auto_resume"]
+            if clean["auto_resume"]:
+                cfg["auto_resume_accepted_at"] = (
+                    datetime.now().astimezone().isoformat(timespec="seconds"))
+        engine.save_config(cfg)
+        data, warnings = browser_status_data()
+        if clean.get("identity") == "rotate" and ROTATE_IDENTITY_WARNING not in warnings:
+            warnings.append(ROTATE_IDENTITY_WARNING)
+        if clean.get("auto_resume") is True:
+            warnings.append(AUTO_RESUME_RISK_WARNING)
+        return _ok("browser_set", data, warnings)
+    return _guard("browser_set", run)
+
+
+def browser_install(target="camoucat", python_exe=None,
+                    _on_progress=None) -> dict:
+    """Install Camoucat package and browser binary (requires Python >= 3.11)."""
+    def run():
+        if target != "camoucat":
+            raise AgentError(
+                ERR_INVALID_ARGUMENT,
+                f"Unsupported browser install target: {target!r}",
+                {"valid": ["camoucat"]})
+        mod = _browser_install_mod()
+        if mod is None:
+            raise AgentError(
+                ERR_INSTALL_FAILED,
+                "browser_install module is unavailable",
+                {"target": target})
+        tick = [0]
+
+        def on_progress(msg):
+            if _on_progress is not None:
+                tick[0] += 1
+                _on_progress(tick[0], None, str(msg))
+
+        res = mod.install_camoucat(
+            python_exe=python_exe,
+            on_progress=on_progress if _on_progress is not None else None)
+        if not res.get("ok"):
+            err_msg = res.get("error") or "Camoucat installation failed"
+            raise AgentError(
+                ERR_INSTALL_FAILED,
+                err_msg,
+                {"target": target, "error": err_msg,
+                 "steps": res.get("steps") or [], "result": res})
+        status_data, warnings = browser_status_data()
+        return _ok("browser_install", {
+            "target": target,
+            "ok": True,
+            "steps": res.get("steps") or [],
+            "error": "",
+            "browser": status_data,
+        }, warnings)
+    return _guard("browser_install", run)
+
+
 def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
          parallel=True, debug=True, lang="en", idempotency_key=None,
-         force=False, _on_progress=None) -> dict:
+         force=False, browser=None, identity=None, pacing=None,
+         cdp_url=None, auto_resume=None, _on_progress=None) -> dict:
     """Fill upload forms. Dry-run by default: returns the plan and
     what would be filled, touching nothing.
 
     Real fill (dry_run=False) opens the resident browser, fills each
     platform's form and leaves pages open for the human to review and
-    click Publish — this API never publishes. With an
-    idempotency_key, a repeat call returns the recorded result
+    click Publish — this API never publishes and never solves CAPTCHAs.
+    With an idempotency_key, a repeat call returns the recorded result
     instead of filling again (pass force=True to override).
     """
     lang = _lang(lang)
@@ -717,10 +1172,18 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
     def run():
         root_path = _root(root)
         ids = _platform_ids(platform_ids)
+        browser_override, browser_warnings = normalize_browser_override(
+            browser, identity=identity, pacing=pacing,
+            cdp_url=cdp_url, auto_resume=auto_resume)
+        b_status, status_warnings = browser_status_data(browser_override)
         ep = _episode(root_path, episode_id)
         planned = plan(str(root_path), ep["id"], ids, lang)
         if not planned["ok"]:
             return planned
+        combined_warnings = list(planned["warnings"])
+        for w in (*browser_warnings, *status_warnings):
+            if w not in combined_warnings:
+                combined_warnings.append(w)
         if dry_run:
             return _ok("fill", {
                 "dry_run": True,
@@ -729,8 +1192,9 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
                           if planned["data"]["platforms"][pid]["ready"]],
                 "not_ready": [pid for pid in ids
                               if not planned["data"]["platforms"][pid]["ready"]],
+                "browser": b_status,
                 "plan": planned["data"],
-            }, planned["warnings"])
+            }, combined_warnings)
         if idempotency_key and not force:
             prior = _load_agent_runs(root_path).get(idempotency_key)
             if prior:
@@ -742,20 +1206,38 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
         from . import filler
         run_record = engine.new_run("fill", "fill", ep, ids,
                                     parallel=parallel, debug=debug, lang=lang)
+        if browser_override:
+            run_record["browser"] = dict(browser_override)
         if _on_progress is not None:
             filler.run_real_fill(run_record, root_path, ep, on_progress=_on_progress)
         else:
             filler.run_real_fill(run_record, root_path, ep)
+        plat_results = []
+        needs_human = []
+        for p in run_record["platforms"]:
+            entry = {
+                "id": p["id"],
+                "status_key": p["status_key"],
+                "steps": p["steps"],
+            }
+            if p.get("challenge"):
+                entry["challenge"] = p["challenge"]
+            if p.get("status_key") == "needs_human":
+                needs_human.append(p["id"])
+            plat_results.append(entry)
+        if needs_human:
+            combined_warnings.append(
+                f"Manual human verification required for: {', '.join(needs_human)}. "
+                "Complete the challenge in the opened browser tab; Fama never bypasses challenges.")
         summary = {
             "dry_run": False,
             "run_id": run_record["id"],
             "status": run_record["status"],
             "started_at": run_record["started_at"],
             "finished_at": run_record["finished_at"],
-            "platforms": [{
-                "id": p["id"], "status_key": p["status_key"],
-                "steps": p["steps"],
-            } for p in run_record["platforms"]],
+            "browser": run_record.get("browser_info") or b_status,
+            "needs_human_platforms": needs_human,
+            "platforms": plat_results,
             "log": run_record["log"],
             "note": "Pages stay open; a human reviews and clicks Publish.",
         }
@@ -770,11 +1252,12 @@ def fill(root=None, episode_id=".", platform_ids=None, dry_run=True,
             return _err("fill", AgentError(
                 ERR_FILL_FAILED, "Fill run failed; see log",
                 {"result": summary}))
-        return _ok("fill", summary, planned["warnings"])
+        return _ok("fill", summary, combined_warnings)
     return _guard("fill", run)
 
 
-def check_login(platform_ids=None, lang="en", _on_progress=None) -> dict:
+def check_login(platform_ids=None, lang="en", browser=None, identity=None,
+                pacing=None, cdp_url=None, _on_progress=None) -> dict:
     """Heuristic sign-in check per platform (opens upload pages in
     the resident browser). logged_in is True/False/None(unknown) —
     never a fabricated verdict."""
@@ -782,9 +1265,13 @@ def check_login(platform_ids=None, lang="en", _on_progress=None) -> dict:
 
     def run():
         ids = _platform_ids(platform_ids)
+        browser_override, warnings = normalize_browser_override(
+            browser, identity=identity, pacing=pacing, cdp_url=cdp_url)
         from . import filler
         run_record = {"log": [], "login_results": {},
                       "status": "running", "lang": lang}
+        if browser_override:
+            run_record["browser"] = dict(browser_override)
         if _on_progress is not None:
             filler.check_login(run_record, ids, on_progress=_on_progress)
         else:
@@ -794,7 +1281,7 @@ def check_login(platform_ids=None, lang="en", _on_progress=None) -> dict:
             "results": {pid: run_record["login_results"].get(pid)
                         for pid in ids},
             "log": run_record["log"],
-        })
+        }, warnings)
     return _guard("check_login", run)
 
 
@@ -819,6 +1306,9 @@ OPERATIONS = {
     "selectors_snapshots": selectors_snapshots,
     "selectors_inspect": selectors_inspect,
     "selectors_test": selectors_test,
+    "browser_status": browser_status,
+    "browser_set": browser_set,
+    "browser_install": browser_install,
     "fill": fill,
     "check_login": check_login,
 }

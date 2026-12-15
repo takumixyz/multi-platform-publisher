@@ -1,209 +1,299 @@
 # Platform fields and limits
 
-Generated from `publisher/platforms.py` (2026-12-13). Limits are character
+Generated from publisher/platforms.py (2026-12-15). Limits are character
 counts for text fields and item counts for chips; blank = unchecked.
+All optional fields default unset/off (keeping platform defaults); AI
+disclosures are strictly opt-in.
 
-| id | name | upload URL |
-|---|---|---|
-| `douyin` | Douyin | https://creator.douyin.com/creator-micro/content/upload |
-| `xiaohongshu` | Xiaohongshu | https://creator.xiaohongshu.com/publish/publish?source=official |
-| `shipinhao` | WeChat Channels | https://channels.weixin.qq.com/platform/post/create |
-| `bilibili` | Bilibili | https://member.bilibili.com/platform/upload/video/frame |
-| `kuaishou` | Kuaishou | https://cp.kuaishou.com/article/publish/video |
-| `weibo` | Weibo | https://studio.weibo.com |
-| `zhihu` | Zhihu | https://www.zhihu.com/creator |
-| `xigua` | Xigua Video | https://studio.ixigua.com |
-| `youtube` | YouTube | https://studio.youtube.com |
-| `tiktok` | TikTok | https://www.tiktok.com/tiktokstudio/upload |
-| `x` | X | https://x.com/compose/post |
-| `instagram` | Instagram | https://www.instagram.com |
-| `facebook` | Facebook | https://business.facebook.com |
+| id | name | upload URL | title / body cap | covers | media preflight |
+|---|---|---|---|---|---|
+| douyin | Douyin | https://creator.douyin.com/creator-micro/content/upload | title <= 55 | 4:3, 3:4 (flexible) | <= 8 GB, <= 60 min |
+| xiaohongshu | Xiaohongshu | https://creator.xiaohongshu.com/publish/publish?from=menu&target=video | title <= 20 | 3:4 | <= 10 GB, <= 15 min |
+| shipinhao | WeChat Channels | https://channels.weixin.qq.com/platform/post/create | title <= 16 | 6:7, 16:9 (flexible) | <= 2 GB, <= 60 min |
+| bilibili | Bilibili | https://member.bilibili.com/platform/upload/video/frame | title <= 80 | 16:9, 4:3 | <= 16 GB, <= 600 min, filename <= 80 |
+| kuaishou | Kuaishou | https://cp.kuaishou.com/article/publish/video | title <= 2000 | 3:4 (flexible) | <= 8 GB, <= 30 min |
+| weibo | Weibo | https://creator.weibo.com | body <= 2000 | 16:9 (flexible) | <= 2 GB |
+| zhihu | Zhihu | https://www.zhihu.com/zvideo/upload | title <= 50 | 16:9 (flexible) | <= 20 GB, <= 240 min |
+| xigua | Xigua Video | https://studio.ixigua.com | title <= 30 | 16:9 | <= 10 GB |
+| youtube | YouTube | https://studio.youtube.com | title <= 100 | 16:9 | <= 256 GB, <= 720 min |
+| tiktok | TikTok | https://www.tiktok.com/tiktokstudio/upload | body <= 2200 | 3:4 (flexible) | <= 4 GB, <= 60 min |
+| x | X | https://x.com/compose/post | body <= 280 | - | <= 16 GB, <= 240 min, no HEVC/H265 |
+| instagram | Instagram | https://www.instagram.com | body <= 2200 | 3:4 (flexible) | <= 4 GB, <= 3 min |
+| facebook | Facebook | https://business.facebook.com | title <= 255, body <= 2200 | 3:4 (flexible) | <= 4 GB |
 
-## Douyin (`douyin`)
+## Douyin (douyin)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 55 |
-| `description` | textarea | 1000 |
-| `tags` | chips | 5 |
-| `cover` | cover |  |
-| `collection` | text |  |
-| `location` | text |  |
-| `declaration` | select |  |
-| `declarations.ai_generated` | toggle |  |
-| `save_permission` | select |  |
-| `chapters` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 55 |
+| description | textarea | copy | 1000 |
+| tags | chips | copy | 5 |
+| cover | cover | cover |  |
+| collection | text | copy |  |
+| location | text | copy |  |
+| collab | chips | copy | 5 |
+| mentions | chips | copy |  |
+| privacy | select | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
+| save_permission | select | declaration |  |
+| chapters | toggle | declaration |  |
+| sync_toutiao | toggle | declaration |  |
+| sync_xigua | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Xiaohongshu (`xiaohongshu`)
+## Xiaohongshu (xiaohongshu)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 20 |
-| `description` | textarea | 1000 |
-| `tags` | chips | 10 |
-| `collection` | text |  |
-| `location` | text |  |
-| `mentions` | chips |  |
-| `declaration` | select |  |
-| `declarations.original` | toggle |  |
-| `cover` | cover |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 20 |
+| description | textarea | copy | 1000 |
+| tags | chips | copy | 10 |
+| collection | text | copy |  |
+| location | text | copy |  |
+| mentions | chips | copy |  |
+| collab | chips | copy |  |
+| privacy | select | declaration |  |
+| save_permission | select | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
+| declarations.original | toggle | declaration |  |
+| cover | cover | cover |  |
+| schedule | datetime | schedule |  |
 
-## WeChat Channels (`shipinhao`)
+## WeChat Channels (shipinhao)
 
-| field | type | limit |
-|---|---|---|
-| `short_title` | text | 16 |
-| `description` | textarea |  |
-| `tags` | chips |  |
-| `cover` | cover |  |
-| `collection` | text |  |
-| `location` | text |  |
-| `linked_article` | text |  |
-| `declaration` | select |  |
-| `declarations.original` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| short_title | text | copy | 16 |
+| description | textarea | copy | 1000 |
+| tags | chips | copy |  |
+| cover | cover | cover |  |
+| collection | text | copy |  |
+| location | text | copy |  |
+| linked_article | text | copy |  |
+| privacy | select | declaration |  |
+| allow_comments | toggle | declaration |  |
+| allow_danmaku | toggle | declaration |  |
+| save_permission | select | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
+| declarations.original | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Bilibili (`bilibili`)
+## Bilibili (bilibili)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 80 |
-| `type` | select |  |
-| `category` | select |  |
-| `tags` | chips | 10 |
-| `description` | textarea | 2000 |
-| `cover` | cover |  |
-| `collection` | text |  |
-| `topic` | text |  |
-| `source` | text |  |
-| `subtitles` | text |  |
-| `audience_subtitles` | toggle |  |
-| `declaration` | select |  |
-| `declarations.ai_generated` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 80 |
+| type | select | copy |  |
+| category | select | copy |  |
+| sub_category | text | copy |  |
+| tags | chips | copy | 10 |
+| description | textarea | copy | 2000 |
+| dynamic | textarea | copy | 233 |
+| cover | cover | cover |  |
+| collection | text | copy |  |
+| topic | text | copy |  |
+| source | text | copy |  |
+| subtitles | text | copy |  |
+| audience_subtitles | toggle | declaration |  |
+| privacy | select | declaration |  |
+| no_reprint | toggle | declaration |  |
+| commercial | toggle | declaration |  |
+| allow_comments | toggle | declaration |  |
+| allow_danmaku | toggle | declaration |  |
+| declaration | select | declaration |  |
+| content_declarations | chips | declaration | 6 |
+| declarations.ai_generated | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Kuaishou (`kuaishou`)
+## Kuaishou (kuaishou)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 50 |
-| `tags` | chips | 4 |
-| `cover` | cover |  |
-| `collection` | text |  |
-| `location` | text |  |
-| `declaration` | select |  |
-| `declarations.original` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 2000 |
+| description | textarea | copy | 2000 |
+| tags | chips | copy | 4 |
+| cover | cover | cover |  |
+| domain | text | copy |  |
+| collection | text | copy |  |
+| location | text | copy |  |
+| collab | chips | copy |  |
+| privacy | select | declaration |  |
+| allow_comments | toggle | declaration |  |
+| save_permission | select | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
+| declarations.original | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Weibo (`weibo`)
+## Weibo (weibo)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 30 |
-| `description` | textarea | 2000 |
-| `tags` | chips |  |
-| `cover` | cover |  |
-| `super_topic` | text |  |
-| `collection` | text |  |
-| `location` | text |  |
-| `poll_options` | chips | 8 |
-| `declaration` | select |  |
-| `declarations.original` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 30 |
+| description | textarea | copy | 2000 |
+| tags | chips | copy |  |
+| cover | cover | cover |  |
+| channel | text | copy |  |
+| super_topic | text | copy |  |
+| collection | text | copy |  |
+| location | text | copy |  |
+| poll_options | chips | copy | 8 |
+| privacy | select | declaration |  |
+| allow_comments | toggle | declaration |  |
+| allow_repost | toggle | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
+| declarations.original | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Zhihu (`zhihu`)
+## Zhihu (zhihu)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 50 |
-| `description` | textarea | 300 |
-| `tags` | chips |  |
-| `cover` | cover |  |
-| `domain` | text |  |
-| `originality` | select |  |
-| `declaration` | select |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 50 |
+| description | textarea | copy | 300 |
+| tags | chips | copy |  |
+| cover | cover | cover |  |
+| domain | text | copy |  |
+| bind_question | text | copy |  |
+| source | text | copy |  |
+| originality | select | declaration |  |
+| privacy | select | declaration |  |
+| commercial | toggle | declaration |  |
+| allow_comments | toggle | declaration |  |
+| save_permission | select | declaration |  |
+| declaration | select | declaration |  |
+| declarations.ai_generated | toggle | declaration |  |
 
-## Xigua Video (`xigua`)
+## Xigua Video (xigua)
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 30 |
-| `description` | textarea |  |
-| `category` | select |  |
-| `tags` | chips | 5 |
-| `cover` | cover |  |
-| `collection` | text |  |
-| `declarations.original` | toggle |  |
-| `sync_douyin` | toggle |  |
-| `schedule` | datetime |  |
+> Note: Merged into Douyin Creator Center; open, then tap “Publish video”
 
-## YouTube (`youtube`)
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 30 |
+| description | textarea | copy |  |
+| category | select | copy |  |
+| tags | chips | copy | 5 |
+| cover | cover | cover |  |
+| collection | text | copy |  |
+| douyin_title | text | copy | 30 |
+| privacy | select | declaration |  |
+| content_declarations | chips | declaration | 3 |
+| declarations.ai_generated | toggle | declaration |  |
+| declarations.original | toggle | declaration |  |
+| sync_douyin | toggle | declaration |  |
+| sync_toutiao | toggle | declaration |  |
+| commercial | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-| field | type | limit |
-|---|---|---|
-| `title` | text | 100 |
-| `description` | textarea | 5000 |
-| `tags` | chips |  |
-| `cover` | cover |  |
-| `playlist` | text |  |
-| `yt_category` | select |  |
-| `made_for_kids` | select |  |
-| `license` | select |  |
-| `subtitles` | text |  |
-| `privacy` | select |  |
-| `schedule` | datetime |  |
+## YouTube (youtube)
 
-## TikTok (`tiktok`)
+> Note: Create → Upload video
 
-| field | type | limit |
-|---|---|---|
-| `description` | textarea | 2200 |
-| `tags` | chips | 5 |
-| `cover` | cover |  |
-| `playlist` | text |  |
-| `allow_comments` | select |  |
-| `allow_duet` | select |  |
-| `allow_stitch` | select |  |
-| `branded_content` | select |  |
-| `ai_label` | toggle |  |
-| `privacy` | select |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 100 |
+| description | textarea | copy | 5000 |
+| tags | chips | copy |  |
+| cover | cover | cover |  |
+| playlist | text | copy |  |
+| yt_category | select | copy |  |
+| language | text | copy |  |
+| subtitles | text | copy |  |
+| made_for_kids | select | declaration |  |
+| age_restricted | toggle | declaration |  |
+| altered_content | toggle | declaration |  |
+| paid_promotion | toggle | declaration |  |
+| auto_chapters | toggle | declaration |  |
+| allow_remix | select | declaration |  |
+| comments_mode | select | declaration |  |
+| license | select | declaration |  |
+| privacy | select | declaration |  |
+| premiere | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-## X (`x`)
+## TikTok (tiktok)
 
-| field | type | limit |
-|---|---|---|
-| `description` | textarea | 280 |
-| `alt_text` | textarea | 1000 |
-| `poll_options` | chips | 4 |
-| `poll_duration` | select |  |
-| `thread` | toggle |  |
-| `schedule` | datetime |  |
+| field | type | section | limit |
+|---|---|---|---|
+| description | textarea | copy | 2200 |
+| tags | chips | copy | 5 |
+| cover | cover | cover |  |
+| playlist | text | copy |  |
+| location | text | copy |  |
+| allow_comments | toggle | declaration |  |
+| allow_duet | toggle | declaration |  |
+| allow_stitch | toggle | declaration |  |
+| brand_organic | toggle | declaration |  |
+| branded_content | toggle | declaration |  |
+| ai_label | toggle | declaration |  |
+| copyright_check | toggle | declaration |  |
+| auto_captions | toggle | declaration |  |
+| privacy | select | declaration |  |
+| schedule | datetime | schedule |  |
 
-## Instagram (`instagram`)
+## X (x)
 
-| field | type | limit |
-|---|---|---|
-| `description` | textarea | 2200 |
-| `tags` | chips | 5 |
-| `cover` | cover |  |
-| `collab` | chips | 3 |
-| `location` | text |  |
-| `mentions` | chips | 20 |
-| `ai_label` | toggle |  |
+> Note: Use studio.x.com for long videos and custom thumbnails
 
-## Facebook (`facebook`)
+| field | type | section | limit |
+|---|---|---|---|
+| description | textarea | copy | 280 |
+| alt_text | textarea | copy | 1000 |
+| poll_options | chips | copy | 4 |
+| poll_duration | select | copy |  |
+| community | text | copy |  |
+| video_title | text | copy |  |
+| subtitles | text | copy |  |
+| reply_setting | select | declaration |  |
+| sensitive_media | toggle | declaration |  |
+| thread | toggle | declaration |  |
+| schedule | datetime | schedule |  |
 
-| field | type | limit |
-|---|---|---|
-| `title` | text |  |
-| `description` | textarea |  |
-| `tags` | chips | 5 |
-| `cover` | cover |  |
-| `playlist` | text |  |
-| `subtitles` | text |  |
-| `crosspost` | toggle |  |
-| `schedule` | datetime |  |
+## Instagram (instagram)
 
+> Note: Create → Post/Reel (use business.facebook.com for desktop scheduling)
+
+| field | type | section | limit |
+|---|---|---|---|
+| description | textarea | copy | 2200 |
+| tags | chips | copy | 5 |
+| cover | cover | cover |  |
+| collab | chips | copy | 5 |
+| location | text | copy |  |
+| mentions | chips | copy | 20 |
+| alt_text | textarea | copy | 1000 |
+| trial_reel | toggle | declaration |  |
+| hide_likes | toggle | declaration |  |
+| turn_off_comments | toggle | declaration |  |
+| paid_partnership | toggle | declaration |  |
+| crosspost | toggle | declaration |  |
+| allow_remix | select | declaration |  |
+| share_to_feed | toggle | declaration |  |
+| ai_label | toggle | declaration |  |
+| schedule | datetime | schedule |  |
+
+## Facebook (facebook)
+
+> Note: Content → Create Reel/post (videos unified as Reels; supports Save as Draft)
+
+| field | type | section | limit |
+|---|---|---|---|
+| title | text | copy | 255 |
+| description | textarea | copy | 2200 |
+| tags | chips | copy | 5 |
+| cover | cover | cover |  |
+| playlist | text | copy |  |
+| subtitles | text | copy |  |
+| collab | chips | copy |  |
+| restricted_audience | select | declaration |  |
+| branded_content | toggle | declaration |  |
+| ai_label | toggle | declaration |  |
+| auto_captions | toggle | declaration |  |
+| allow_remix | select | declaration |  |
+| crosspost | toggle | declaration |  |
+| schedule | datetime | schedule |  |

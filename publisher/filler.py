@@ -1,4 +1,4 @@
-"""Fill engine (Playwright, optional dependency).
+"""Fill engine (Playwright / Camoucat, optional dependency).
 
 Honest note: this layer is best-effort. Platform upload pages change
 their DOM often, so selectors need a first calibration on your own
@@ -8,11 +8,17 @@ snapshot path (screenshot + HTML excerpt) so you can fix the selectors
 in platforms.py from the snapshot.
 
 Hard rules:
-- Fill only; never click the final publish button (click_text has a
-  publish-wording blacklist).
+- Fill only; never click the final publish button (every click and fill
+  helper passes through _is_safe_to_click / is_publish_action_text).
+- Never solve, click into, or bypass any CAPTCHA, slider, SMS, 2FA, QR,
+  Turnstile, or Arkose challenge; on detection stop that platform
+  immediately, bring the tab to front, capture one redacted snapshot,
+  mark `needs_human`, and record a per-platform cooldown.
+- Never launch or attach to unsupported browsers; only Camoucat, Google
+  Chrome, Chromium, and loopback CDP are supported.
 - You sign in yourself in the opened browser (QR/OAuth); the tool stores
-  no passwords or cookies, login state lives only in the Playwright
-  persistent profile directory.
+  no passwords or cookies, login state lives only in the persistent
+  browser profile directory.
 - One step failing does not sink the whole platform; a missing element
   is reported as skipped/failed, never as a fake success.
 """
@@ -22,11 +28,21 @@ import asyncio
 import os
 import re
 import threading
+import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from .engine import app_home, load_selector_overrides, make_log, profile_dir
-from .i18n import localize_label, pick, status_text
+from . import challenge, pacing
+from .engine import app_home, load_config, load_selector_overrides, make_log, profile_dir
+from .i18n import (
+    AUTO_RESUME_WAIT_EN,
+    AUTO_RESUME_WAIT_ZH,
+    localize_label,
+    pick,
+    status_text,
+)
 from .metadata import load_meta, resolve_for_platform
 from .platforms import CRITICAL_KINDS, PLATFORMS, derive_step
 
@@ -50,13 +66,36 @@ _EN_PUBLISH_PATTERNS = (
     re.compile(r"\bconfirm\s+schedule\b", re.I),
     re.compile(r"\bsave\s+and\s+publish\b", re.I),
 )
+_FORBIDDEN_TESTIDS = frozenset({
+    "tweetbutton",
+    "tweetbuttoninline",
+    "publish-button",
+    "publish_button",
+    "submit-button",
+    "submit_button",
+    "schedule-confirm",
+    "confirm-schedule",
+})
 
 _PRIVACY_CANDIDATES = {
     "公开": ["公开", "Public", "Everyone"],
     "不公开": ["不公开", "Unlisted"],
     "私享": ["私享", "Private"],
     "好友可见": ["好友可见", "Friends"],
-    "仅自己可见": ["仅自己可见", "Only me", "Private"],
+    "互关好友可见": ["互关好友可见", "互关好友", "Mutual friends", "Friends"],
+    "好友圈": ["好友圈", "Close friends"],
+    "粉丝可见": ["粉丝可见", "仅粉丝可见", "Followers"],
+    "仅粉丝可见": ["仅粉丝可见", "粉丝可见", "Followers"],
+    "仅关注者可见": ["仅关注者可见", "关注者", "Followers"],
+    "部分可见": ["部分可见", "部分好友可见"],
+    "部分好友可见": ["部分好友可见", "部分可见"],
+    "仅自己可见": ["仅自己可见", "Only me", "Only you", "Private"],
+}
+
+_DEFAULT_PRIVACY_LABELS = ("隐私", "谁可以看", "Privacy")
+_PLATFORM_DEFAULT_PRIVACY_LABELS = {
+    "youtube": ("隐私", "谁可以看", "Privacy", "Visibility", "公开范围"),
+    "tiktok": ("隐私", "谁可以看", "Privacy", "Who can watch"),
 }
 
 
@@ -89,26 +128,150 @@ def playwright_status(lang="zh"):
     return True, pick(lang, "Playwright 已安装", "Playwright installed")
 
 
+# ---------------------------------------------------------------- browser session (C2/C5/C8)
+
+@dataclass
+class _FallbackBrowserSettings:
+    """C2/C8-compatible settings fallback used only if browser_session is unavailable."""
+    engine: str = "camoucat"
+    identity: str = "passthrough"
+    pacing: str = "safe"
+    cdp_url: str = ""
+    humanize: bool = True
+    auto_resume: bool = False
+
+
+def _browser_session_mod():
+    try:
+        from . import browser_session
+        return browser_session
+    except ImportError:
+        return None
+
+
+def _load_browser_settings(overrides: dict | None = None):
+    """Load BrowserSettings via C2 `browser_session.load_settings` (with safe fallback).
+
+    Enforces C8 invariant: run-level `overrides["auto_resume"]` may only turn
+    auto_resume OFF, never ON (enabling is only via persisted config).
+    """
+    bs = _browser_session_mod()
+    cfg = load_config()
+    persisted_auto_resume = bool(cfg.get("auto_resume_after_verify", False))
+
+    clean_overrides = dict(overrides) if isinstance(overrides, dict) else None
+    if clean_overrides is not None and "auto_resume" in clean_overrides:
+        if bool(clean_overrides["auto_resume"]):
+            # C8: run overrides may NEVER turn auto_resume ON.
+            clean_overrides["auto_resume"] = persisted_auto_resume
+
+    if bs is not None and hasattr(bs, "load_settings"):
+        settings = bs.load_settings(clean_overrides)
+        # Double-enforce C8 invariant regardless of browser_session version.
+        if hasattr(settings, "auto_resume"):
+            eff_ar = bool(getattr(settings, "auto_resume", False)) and persisted_auto_resume
+            if clean_overrides is not None and clean_overrides.get("auto_resume") is False:
+                eff_ar = False
+            try:
+                settings.auto_resume = eff_ar
+            except Exception:
+                pass
+        return settings
+
+    # Minimal C2/C8 fallback if browser_session has not been imported yet.
+    valid_engines = ("camoucat", "chrome", "chromium", "cdp")
+    valid_ids = ("passthrough", "pinned", "rotate")
+    valid_pacing = pacing.PACING_MODES
+
+    engine = str(cfg.get("browser_engine") or "camoucat").strip().lower()
+    identity = str(cfg.get("camoucat_identity") or "passthrough").strip().lower()
+    pace = str(cfg.get("pacing") or "safe").strip().lower()
+    cdp_url = str(cfg.get("cdp_url") or "").strip()
+    humanize = bool(cfg.get("humanize", True))
+    auto_resume = persisted_auto_resume
+
+    if clean_overrides:
+        if clean_overrides.get("engine"):
+            engine = str(clean_overrides["engine"]).strip().lower()
+        if clean_overrides.get("identity"):
+            identity = str(clean_overrides["identity"]).strip().lower()
+        if clean_overrides.get("pacing"):
+            pace = str(clean_overrides["pacing"]).strip().lower()
+        if "cdp_url" in clean_overrides and clean_overrides["cdp_url"] is not None:
+            cdp_url = str(clean_overrides["cdp_url"]).strip()
+        if "humanize" in clean_overrides and clean_overrides["humanize"] is not None:
+            humanize = bool(clean_overrides["humanize"])
+        if clean_overrides.get("auto_resume") is False:
+            auto_resume = False
+
+    if engine not in valid_engines:
+        engine = "camoucat"
+    if identity not in valid_ids:
+        identity = "passthrough"
+    if pace not in valid_pacing:
+        pace = "safe"
+
+    return _FallbackBrowserSettings(
+        engine=engine,
+        identity=identity,
+        pacing=pace,
+        cdp_url=cdp_url,
+        humanize=humanize,
+        auto_resume=auto_resume,
+    )
+
+
+def _settings_signature(settings) -> tuple:
+    """Browser-launch signature; changing any element triggers clean relaunch."""
+    return (
+        str(getattr(settings, "engine", "camoucat") or "camoucat").lower(),
+        str(getattr(settings, "identity", "passthrough") or "passthrough").lower(),
+        str(getattr(settings, "cdp_url", "") or "").strip(),
+        bool(getattr(settings, "humanize", True)),
+    )
+
+
 class _BrowserSession:
     """Resident browser session: pages stay open after filling so you can
-    review and click publish yourself."""
+    review and click publish yourself.
+
+    Wired to `publisher.browser_session.launch_context(pw, settings)`. Tracks
+    active launch settings signature; if engine/identity/cdp_url changes
+    between runs, cleanly closes/disconnects the previous session before
+    relaunching (for CDP where `owns_context=False`, `close()` only
+    disconnects and never closes user tabs).
+    """
 
     def __init__(self):
         self._loop = None
         self._thread = None
         self._pw = None
         self._context = None
+        self._launched = None
+        self._owns_context: bool = True
+        self._active_signature = None
+        self._pending_settings = None
+        self.active_settings = None
+        self.effective_engine: str = "chromium"
+        self.launch_info: dict = {}
         self.pages = {}          # platform_id -> page
         self._ready = threading.Event()
         self._error = None
 
+    @property
+    def owns_context(self) -> bool:
+        return self._owns_context
+
     def _on_context_closed(self, *_args):
         self._context = None
+        self._launched = None
+        self._active_signature = None
         self.pages.clear()
 
     def ensure_started(self):
         if self._thread and self._thread.is_alive():
             return self._error
+        self._error = None
         self._ready.clear()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
@@ -118,32 +281,89 @@ class _BrowserSession:
     def _run_loop(self):
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        try:
-            self._loop.run_until_complete(self._launch())
-        except Exception as exc:  # launch failures must reach the caller too
-            self._error = f"Browser failed to start / 浏览器启动失败：{exc}"
         self._ready.set()
-        if not self._error:
-            self._loop.run_forever()
+        self._loop.run_forever()
+
+    async def _close_active(self):
+        """Close or disconnect the active session without closing user CDP tabs."""
+        launched = self._launched
+        ctx = self._context
+        owns = self._owns_context
+        self._launched = None
+        self._context = None
+        self._active_signature = None
+        self._owns_context = True
+        self.pages.clear()
+        if launched is not None and callable(getattr(launched, "close", None)):
+            try:
+                await launched.close()
+            except Exception:
+                pass
+            return
+        if ctx is not None and owns and callable(getattr(ctx, "close", None)):
+            try:
+                await ctx.close()
+            except Exception:
+                pass
 
     async def _launch(self):
+        settings = self._pending_settings
+        if settings is None:
+            settings = _load_browser_settings(None)
         if self._pw is None:
             from playwright.async_api import async_playwright
             self._pw = await async_playwright().start()
-        self._context = await self._pw.chromium.launch_persistent_context(
-            str(profile_dir()), headless=False,
-            viewport={"width": 1280, "height": 900})
+
+        bs = _browser_session_mod()
+        if bs is not None and hasattr(bs, "launch_context"):
+            launched = await bs.launch_context(self._pw, settings)
+            self._launched = launched
+            self._context = launched.context
+            self._owns_context = bool(getattr(launched, "owns_context", True))
+            self.effective_engine = str(getattr(launched, "engine", settings.engine) or settings.engine)
+            self.launch_info = dict(getattr(launched, "info", None) or {})
+        else:
+            # Hardened Chromium fallback (never Edge, no --enable-automation, no fixed viewport)
+            self._launched = None
+            self._context = await self._pw.chromium.launch_persistent_context(
+                str(profile_dir()),
+                headless=False,
+                no_viewport=True,
+                ignore_default_args=["--enable-automation"],
+            )
+            self._owns_context = True
+            self.effective_engine = "chromium"
+            self.launch_info = {
+                "requested_engine": getattr(settings, "engine", "chromium"),
+                "effective_engine": "chromium",
+                "fallback_reason": "browser_session_unavailable",
+            }
+        self.active_settings = settings
+        self._active_signature = _settings_signature(settings)
         if hasattr(self._context, "on"):
             self._context.on("close", self._on_context_closed)
 
-    async def ensure_context(self):
+    async def ensure_context(self, settings=None):
+        """Return active browser context, relaunching if launch settings changed."""
+        if settings is not None:
+            new_sig = _settings_signature(settings)
+            if (
+                self._context is not None
+                and self._active_signature is not None
+                and new_sig != self._active_signature
+            ):
+                await self._close_active()
+            self._pending_settings = settings
         if self._context is None:
-            await self._launch()
+            try:
+                await self._launch()
+            finally:
+                self._pending_settings = None
         return self._context
 
     def submit(self, coro_factory):
         """Run a coroutine on the browser thread and block for its result
-    (called from the server thread)."""
+        (called from the server thread)."""
         err = self.ensure_started()
         if err:
             raise RuntimeError(err)
@@ -157,7 +377,7 @@ SESSION = _BrowserSession()
 # ---------------------------------------------------------------- page helpers
 
 async def _snapshot(page, platform_id: str, step_key: str, lang="zh") -> str:
-    """On failure, save a page snapshot (screenshot + HTML) and return a
+    """On failure, save a redacted page snapshot (screenshot + HTML) and return a
     note for the log."""
     try:
         snap_dir = app_home() / "snapshots"
@@ -166,7 +386,9 @@ async def _snapshot(page, platform_id: str, step_key: str, lang="zh") -> str:
         base = snap_dir / f"{platform_id}-{step_key}-{stamp}"
         await page.screenshot(path=str(base) + ".png")
         html = await page.content()
-        Path(str(base) + ".html").write_text(html[:200_000], encoding="utf-8")
+        Path(str(base) + ".html").write_text(
+            challenge.redact_html(html, max_chars=200_000), encoding="utf-8"
+        )
         return pick(lang, f"（页面快照：{base}.png / .html，照着它校准选择器）",
                     f" (page snapshot: {base}.png / .html; calibrate selectors from it)")
     except Exception as exc:
@@ -204,7 +426,7 @@ async def _locator_labels(loc) -> list[str]:
             val = None
         if val and str(val).strip():
             labels.append(str(val).strip())
-    for attr in ("aria-label", "value"):
+    for attr in ("aria-label", "value", "title"):
         val = await _read_attr(loc, attr)
         if val and str(val).strip():
             labels.append(str(val).strip())
@@ -212,6 +434,9 @@ async def _locator_labels(loc) -> list[str]:
 
 
 async def _is_safe_to_click(loc, *, allow_schedule_toggle: bool = False) -> bool:
+    testid = await _read_attr(loc, "data-testid")
+    if testid and str(testid).strip().lower() in _FORBIDDEN_TESTIDS:
+        return False
     for lbl in await _locator_labels(loc):
         if is_publish_action_text(lbl, allow_schedule_toggle=allow_schedule_toggle):
             return False
@@ -265,21 +490,170 @@ async def _click_text(page, texts, timeout=3000, *, allow_schedule_toggle: bool 
     return False
 
 
-async def _fill_first(page, selectors, text, timeout=4000) -> bool:
+async def _click_first(page, selectors, timeout=3000, *,
+                       allow_schedule_toggle: bool = False) -> bool:
     for sel in selectors:
         try:
             loc = page.locator(sel).first
+            if not await _is_safe_to_click(
+                    loc, allow_schedule_toggle=allow_schedule_toggle):
+                continue
+            await loc.click(timeout=timeout)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+async def _fill_first(page, selectors, text, timeout=4000, *,
+                      pacing_ctrl=None) -> bool:
+    """Safely focus and fill the first matching input selector.
+
+    ALWAYS checks `_is_safe_to_click(loc)` before clicking or filling.
+    Uses `pacing_ctrl.type_text` when a PacingController is active.
+    """
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if not await _is_safe_to_click(loc):
+                continue
+            if pacing_ctrl is not None:
+                if await pacing_ctrl.type_text(page, loc, text, timeout=timeout):
+                    return True
+                continue
             await loc.click(timeout=timeout)
             await loc.fill(text, timeout=timeout)
             return True
         except Exception:
             try:
                 loc = page.locator(sel).first
+                if not await _is_safe_to_click(loc):
+                    continue
+                kb = getattr(page, "keyboard", None)
+                if kb is None or not callable(getattr(kb, "insert_text", None)):
+                    continue
                 await loc.click(timeout=timeout)
-                await page.keyboard.insert_text(text)
+                await kb.insert_text(text)
                 return True
             except Exception:
                 continue
+    return False
+
+
+async def _set_toggle_first(page, selectors, *, desired: bool = True,
+                            timeout: int = 3000,
+                            allow_schedule_toggle: bool = False) -> tuple[str | None, str]:
+    """State-aware toggle setter: inspects aria-checked / checked / data-state /
+    CSS classes BEFORE clicking so already-matching toggles are never inverted.
+
+    Returns ("already" | "clicked" | None, matched_selector).
+    """
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if not await _is_safe_to_click(
+                loc, allow_schedule_toggle=allow_schedule_toggle
+            ):
+                continue
+            current = await pacing.read_toggle_state(loc)
+            if current is not None:
+                if current == desired:
+                    return "already", sel
+                await loc.click(timeout=timeout)
+                return "clicked", sel
+            await loc.click(timeout=timeout)
+            return "clicked", sel
+        except Exception:
+            continue
+    return None, ""
+
+
+async def _select_via_selectors(
+    page,
+    selectors,
+    option_texts,
+    *,
+    timeout: int = 3000,
+    pacing_ctrl=None,
+    allow_direct_click: bool = False,
+) -> bool:
+    """Select an option using calibrated selectors without calling `.fill()` on
+    non-input `<button>` / `<div>` / `<span>` elements."""
+    options = [str(x) for x in option_texts if str(x).strip()]
+    if not options:
+        return False
+
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if not await _is_safe_to_click(loc):
+                continue
+            ctrl_kind = await pacing.classify_control_kind(loc, sel)
+
+            if ctrl_kind == "native_select":
+                sel_fn = getattr(loc, "select_option", None)
+                if callable(sel_fn):
+                    for opt in options:
+                        try:
+                            await sel_fn(label=opt, timeout=timeout)
+                            return True
+                        except TypeError:
+                            try:
+                                await sel_fn(label=opt)
+                                return True
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+                        try:
+                            await sel_fn(value=opt, timeout=timeout)
+                            return True
+                        except TypeError:
+                            try:
+                                await sel_fn(value=opt)
+                                return True
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+                continue
+
+            if ctrl_kind == "text_input":
+                if await _fill_first(page, [sel], options[0], timeout=timeout,
+                                     pacing_ctrl=pacing_ctrl):
+                    return True
+                continue
+
+            if ctrl_kind == "toggle":
+                res, _ = await _set_toggle_first(page, [sel], desired=True, timeout=timeout)
+                if res is not None:
+                    return True
+                continue
+
+            # Non-input clickable (<button>, <div>, <span>, combobox, etc.):
+            # NEVER call .fill() on it!
+            labels = await _locator_labels(loc)
+            await loc.click(timeout=timeout)
+            # If the selector already pointed directly at the target option:
+            if any(
+                opt.lower() in lbl.lower()
+                for opt in options
+                for lbl in labels
+            ):
+                return True
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.3, 0.7)
+            else:
+                await page.wait_for_timeout(600)
+            if await _click_text(page, options, timeout=timeout):
+                return True
+            if allow_direct_click:
+                haspopup = await _read_attr(loc, "aria-haspopup")
+                role = (await _read_attr(loc, "role") or "").strip().lower()
+                if not haspopup and role != "combobox":
+                    return True
+        except Exception:
+            continue
     return False
 
 
@@ -349,16 +723,43 @@ async def _looks_logged_out(page, platform) -> bool:
     return classify_login(page.url, text, platform.login_markers) is True
 
 
+class _ChallengeDetected(Exception):
+    """Internal signal raised when upload polling hits a runtime challenge."""
+
+    def __init__(self, hit: challenge.ChallengeHit):
+        super().__init__(hit.kind)
+        self.hit = hit
+
+
 # ---------------------------------------------------------------- fill one platform
 
-async def _fill_platform(page, platform, episode, meta, log, debug, lang="zh",
-                         steps_out=None, on_step=None):
+async def _fill_platform(
+    page,
+    platform,
+    episode,
+    meta,
+    log,
+    debug,
+    lang="zh",
+    steps_out=None,
+    on_step=None,
+    *,
+    pacing_ctrl=None,
+    card=None,
+    auto_resume: bool = False,
+    resume_poll_s: float = challenge.AUTO_RESUME_POLL_S,
+    resume_timeout_s: float = challenge.AUTO_RESUME_TIMEOUT_S,
+    resume_sleep=asyncio.sleep,
+    resume_clock=time.monotonic,
+    resume_rng=None,
+):
     """Fill one platform in one page; return step results. Never publishes."""
     resolved = resolve_for_platform(meta, platform.id)
     results = steps_out if steps_out is not None else []
     results.clear()
 
     pname = platform.localized_name(lang)
+    resume_count = 0
 
     def record(step, status, note=""):
         label = localize_label(step.label, lang)
@@ -374,39 +775,185 @@ async def _fill_platform(page, platform, episode, meta, log, debug, lang="zh",
             except Exception:
                 pass
 
+    async def handle_challenge(hit: challenge.ChallengeHit, remaining_steps) -> bool:
+        """Stop automation on challenge hit.
+
+        Returns True ONLY if C8 opt-in auto_resume is enabled, the challenge
+        kind is eligible, resume_count < AUTO_RESUME_MAX, and read-only
+        polling confirms the challenge cleared and form anchor appeared.
+        Otherwise marks needs_human + skip remaining + cooldown and returns False.
+        """
+        nonlocal resume_count
+        snap = await challenge.capture_redacted_snapshot(page, platform.id, hit.kind)
+        hit.snapshot = snap
+        await pacing.bring_page_to_front(page)
+
+        if card is not None:
+            card["status_key"] = "needs_human"
+            card["status"] = status_text("needs_human", lang)
+            card["challenge"] = hit.to_card_dict()
+
+        log(
+            pick(
+                lang,
+                f"需要人工处理（{hit.kind}）：{hit.detail}",
+                f"Needs human ({hit.kind}): {hit.detail}",
+            ),
+            pname,
+        )
+
+        if challenge.can_auto_resume(
+            hit.kind, auto_resume=bool(auto_resume), resume_count=resume_count
+        ):
+            if card is not None:
+                card["waiting"] = True
+                card["challenge"]["waiting"] = True
+                card["challenge"]["timeout_s"] = int(resume_timeout_s)
+                card["challenge"]["wait_started_at"] = (
+                    datetime.now().astimezone().isoformat(timespec="seconds")
+                )
+            log(
+                pick(lang, AUTO_RESUME_WAIT_ZH, AUTO_RESUME_WAIT_EN),
+                pname,
+            )
+            resumed = await challenge.wait_for_manual_verification(
+                page,
+                platform,
+                lang=lang,
+                poll_s=resume_poll_s,
+                timeout_s=resume_timeout_s,
+                sleep=resume_sleep,
+                clock=resume_clock,
+                rng=resume_rng,
+            )
+            if resumed:
+                resume_count += 1
+                if card is not None:
+                    card["status_key"] = "running"
+                    card["status"] = status_text("running", lang)
+                    card.pop("waiting", None)
+                    card.pop("challenge", None)
+                log(
+                    pick(
+                        lang,
+                        "手动验证完成，已自动继续填写 (resumed after manual verification)",
+                        "Resumed after manual verification",
+                    ),
+                    pname,
+                )
+                return True
+            # Timed out or hit a non-resumable challenge while waiting.
+            if card is not None:
+                card.pop("waiting", None)
+                if isinstance(card.get("challenge"), dict):
+                    card["challenge"].pop("waiting", None)
+
+        cooldown_until = challenge.record_cooldown(
+            platform.id, hit.kind, detail=hit.detail
+        )
+        if card is not None:
+            card["status_key"] = "needs_human"
+            card["status"] = status_text("needs_human", lang)
+            card.pop("waiting", None)
+            if isinstance(card.get("challenge"), dict):
+                card["challenge"].pop("waiting", None)
+            card["cooldown_until"] = cooldown_until
+
+        skip_note = pick(
+            lang,
+            f"需要人工处理（{hit.kind}），已暂停并切至前台（冷却至 {cooldown_until}）",
+            f"Needs human ({hit.kind}); paused in front tab (cooldown until {cooldown_until})",
+        )
+        for rem_step in remaining_steps:
+            record(rem_step, "skip", skip_note)
+        return False
+
     log(pick(lang, f"打开上传页 {platform.upload_url}",
              f"Opening upload page {platform.upload_url}"), pname)
+    await pacing.bring_page_to_front(page)
     try:
         await page.goto(platform.upload_url, wait_until="domcontentloaded", timeout=60000)
-        await page.wait_for_timeout(2500)
+        if pacing_ctrl is not None:
+            await pacing_ctrl.pause(1.5, 2.8)
+        else:
+            await page.wait_for_timeout(2500)
     except Exception as exc:
         for step in platform.steps:
             record(step, "fail", pick(lang, f"上传页打不开：{exc}",
                                       f"Could not open upload page: {exc}"))
         return results
 
-    if await _looks_logged_out(page, platform):
-        note = pick(lang, "看起来还没登录（登录墙）：请在这个浏览器里扫码/登录后点「重试」",
-                    "Looks signed out (sign-in wall): sign in in this browser, then retry")
-        for step in platform.steps:
-            record(step, "fail", note)
-        return results
+    # Probe point (a): after page open / navigation
+    hit = await challenge.detect(page, platform, lang=lang)
+    if hit is not None:
+        if not await handle_challenge(hit, platform.steps):
+            return results
 
-    for step in platform.steps:
+    critical_probe_kinds = set(CRITICAL_KINDS) | {"description"}
+
+    async def probe_fn():
+        return await challenge.detect(page, platform, lang=lang)
+
+    steps = list(platform.steps)
+    for idx, step in enumerate(steps):
         # Data-level pre-checks shared with readiness derivation: missing
         # fields/files skip/fail directly, without touching the page
         pre_status, pre_note = derive_step(platform, step, episode, resolved, lang=lang)
         if pre_status in ("skip", "fail"):
             record(step, pre_status, pre_note)
             continue
-        try:
-            ok, note = await _do_step(page, platform, step, episode, resolved, lang)
-        except Exception as exc:
-            ok, note = False, pick(lang, f"填写出错：{exc}", f"Fill error: {exc}")
+
+        # Probe point (c): before critical form fields
+        if step.kind in critical_probe_kinds:
+            hit = await challenge.detect(page, platform, lang=lang)
+            if hit is not None:
+                if not await handle_challenge(hit, steps[idx:]):
+                    return results
+
+        if pacing_ctrl is not None and idx > 0:
+            await pacing_ctrl.before_step(page)
+
+        retried_after_resume = False
+        while True:
+            try:
+                ok, note = await _do_step(
+                    page,
+                    platform,
+                    step,
+                    episode,
+                    resolved,
+                    lang,
+                    pacing_ctrl=pacing_ctrl,
+                    probe_challenge=probe_fn if step.kind == "upload" else None,
+                )
+            except _ChallengeDetected as sig:
+                # Probe point (b): challenge detected during upload-ready polling
+                if not await handle_challenge(sig.hit, steps[idx:]):
+                    return results
+                # User resolved mid-upload challenge; file was already selected.
+                fname = os.path.basename(episode.get("video") or "")
+                ok = True
+                note = pick(
+                    lang,
+                    f"已选择 {fname}（人工验证完成后继续）",
+                    f"Selected {fname} (resumed after manual verification)",
+                )
+                break
+            except Exception as exc:
+                ok, note = False, pick(lang, f"填写出错：{exc}", f"Fill error: {exc}")
+
+            if ok is False:
+                # Probe point (d): before capturing failure snapshots
+                hit = await challenge.detect(page, platform, lang=lang)
+                if hit is not None:
+                    if not await handle_challenge(hit, steps[idx:]):
+                        return results
+                    if not retried_after_resume:
+                        retried_after_resume = True
+                        continue
+            break
+
         if ok is None:
-            # Generic optional step with no control/selector: report skipped
-            # and ask for manual completion; not a failure, never a fake
-            # success (see _do_generic_step)
             record(step, "skip", note or pick(
                 lang, "需在平台页面手动完成",
                 "Do this manually on the upload page"))
@@ -424,22 +971,26 @@ GENERIC_KINDS = {"opt_text", "opt_select", "opt_toggle", "opt_chips",
                  "reminder", "poll", "thread", "yt_chapters"}
 
 
-async def _click_first(page, selectors, timeout=3000, *,
-                       allow_schedule_toggle: bool = False) -> bool:
-    for sel in selectors:
-        try:
-            loc = page.locator(sel).first
-            if not await _is_safe_to_click(
-                    loc, allow_schedule_toggle=allow_schedule_toggle):
-                continue
-            await loc.click(timeout=timeout)
-            return True
-        except Exception:
-            continue
-    return False
+def _topic_format_for(platform) -> str:
+    fmt = getattr(platform, "topic_format", None)
+    if fmt and "{tag}" in str(fmt):
+        return str(fmt)
+    if getattr(platform, "id", "") == "weibo":
+        return "#{tag}#"
+    return " #{tag}"
 
 
-async def _do_generic_step(page, platform, step, meta, lang="zh"):
+def _privacy_labels_for(platform) -> list[str]:
+    labels = getattr(platform, "privacy_labels", None)
+    if labels:
+        return [str(x) for x in labels if str(x).strip()]
+    return list(_PLATFORM_DEFAULT_PRIVACY_LABELS.get(
+        getattr(platform, "id", ""), _DEFAULT_PRIVACY_LABELS
+    ))
+
+
+async def _do_generic_step(page, platform, step, meta, lang="zh", *,
+                           pacing_ctrl=None):
     """Best-effort fill for a generic optional step -> (True/None, note).
 
     Only selectors declared in platform.selectors[step.key] (plus user
@@ -456,8 +1007,6 @@ async def _do_generic_step(page, platform, step, meta, lang="zh"):
         return None, pick(lang, "需在平台页面手动完成",
                           "Do this manually on the upload page")
     if kind == "yt_chapters":
-        # Chapter timestamps went in with the description; YouTube generates
-        # chapters from them, but whether they took effect needs a check
         return None, pick(
             lang, "章节时间戳已在说明中，发布后检查章节是否生效；未生效需在平台页面手动完成",
             "Chapter timestamps are in the description; check after "
@@ -484,22 +1033,31 @@ async def _do_generic_step(page, platform, step, meta, lang="zh"):
         return None, manual
 
     if kind == "opt_text":
-        if await _fill_first(page, selectors, str(value or "")):
+        if await _fill_first(page, selectors, str(value or ""),
+                             pacing_ctrl=pacing_ctrl):
             return True, str(value)
         return None, manual + pick(lang, "（页面上没找到对应输入框）", " (no matching input on the page)")
 
     if kind == "opt_select":
         text = str(value or "")
-        if await _fill_first(page, selectors, text):
+        if await _select_via_selectors(
+            page, selectors, [text], pacing_ctrl=pacing_ctrl
+        ):
             return True, text
-        if await _click_first(page, selectors):
-            await page.wait_for_timeout(600)
-            if await _click_text(page, [text]):
-                return True, text
         return None, manual + pick(lang, "（页面上没找到对应选项）", " (no matching option on the page)")
 
     if kind == "opt_toggle":
-        if await _click_first(page, selectors):
+        desired = bool(value) if isinstance(value, bool) else (
+            str(value).strip().lower() not in ("false", "0", "no", "off", "否", "关闭")
+        )
+        outcome, _ = await _set_toggle_first(page, selectors, desired=desired)
+        if outcome == "already":
+            return True, pick(
+                lang,
+                "已处于目标状态（未重复点击）",
+                "Already in desired state (not clicked again)",
+            )
+        if outcome == "clicked":
             return True, pick(lang, "已开启（检查开关状态）",
                               "On (check the switch state)")
         return None, manual + pick(lang, "（页面上没找到对应开关）", " (no matching switch on the page)")
@@ -510,11 +1068,16 @@ async def _do_generic_step(page, platform, step, meta, lang="zh"):
         for selector in selectors:
             try:
                 loc = page.locator(selector).first
+                if not await _is_safe_to_click(loc):
+                    continue
                 await loc.click(timeout=3000)
                 for item in items:
                     await page.keyboard.insert_text(item)
                     await page.keyboard.press("Enter")
-                    await page.wait_for_timeout(300)
+                    if pacing_ctrl is not None:
+                        await pacing_ctrl.pause(0.2, 0.5)
+                    else:
+                        await page.wait_for_timeout(300)
                 return True, pick(lang, "、".join(items) + "（检查已添加）",
                                   ", ".join(items) + " (check they were added)")
             except Exception:
@@ -524,7 +1087,8 @@ async def _do_generic_step(page, platform, step, meta, lang="zh"):
     return None, manual
 
 
-async def _do_step(page, platform, step, episode, meta, lang="zh"):
+async def _do_step(page, platform, step, episode, meta, lang="zh", *,
+                   pacing_ctrl=None, probe_challenge=None):
     """Actually fill one step on the page -> (success?, note).
 
     True = filled, False = failed, None = skipped, needs manual
@@ -534,23 +1098,57 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
     kind = step.kind
 
     if kind in GENERIC_KINDS:
-        return await _do_generic_step(page, platform, step, meta, lang)
+        return await _do_generic_step(
+            page, platform, step, meta, lang, pacing_ctrl=pacing_ctrl
+        )
 
     if kind == "upload":
         upload_sels = _selectors_for(platform, "upload")
-        if await _set_file(page, episode["video"], "video", upload_sels):
-            await page.wait_for_timeout(3000)
+        selected = await _set_file(page, episode["video"], "video", upload_sels)
+        if not selected:
+            # Some platforms only show the file input after an upload click
+            await _click_text(page, ["上传视频", "选择视频", "Upload video", "Select video"])
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.8, 1.6)
+            else:
+                await page.wait_for_timeout(1500)
+            selected = await _set_file(page, episode["video"], "video", upload_sels)
+        if not selected:
+            return False, pick(lang, "没找到视频文件选择框（input[type=file]）",
+                               "No video file input found (input[type=file])")
+
+        fname = os.path.basename(episode["video"])
+        # Poll upload readiness driven by C6 `platform.upload_ready`
+        # (NEVER calls wait_for_load_state("networkidle")).
+        poll_kwargs: dict[str, Any] = {
+            "profile": pacing_ctrl.profile if pacing_ctrl is not None else "safe",
+            "probe_challenge": probe_challenge,
+        }
+        if pacing_ctrl is not None:
+            poll_kwargs["sleep"] = pacing_ctrl._sleep
+            poll_kwargs["clock"] = pacing_ctrl._clock
+        elif not callable(getattr(page, "inner_text", None)) and not getattr(page, "url", ""):
+            # Bare fake page without inner_text/url in standalone unit tests:
+            # run a single readiness/challenge check without hanging.
+            poll_kwargs["timeout"] = 0.0
+        poll_res = await pacing.wait_for_upload_ready(page, platform, **poll_kwargs)
+        if poll_res.status == "challenge" and poll_res.challenge is not None:
+            raise _ChallengeDetected(poll_res.challenge)
+        if poll_res.status == "error":
+            return False, pick(
+                lang,
+                f"视频上传出错（{poll_res.detail}），请检查视频规格或手动重试",
+                f"Video upload error ({poll_res.detail}); check file specs or retry manually",
+            )
+        if poll_res.status == "ready":
             return True, pick(
-                lang, f"已选择 {os.path.basename(episode['video'])}，等待平台处理中",
-                f"Selected {os.path.basename(episode['video'])}; waiting for the platform to process it")
-        # Some platforms only show the file input after an upload click
-        await _click_text(page, ["上传视频", "选择视频", "Upload video", "Select video"])
-        await page.wait_for_timeout(1500)
-        if await _set_file(page, episode["video"], "video", upload_sels):
-            return True, pick(lang, f"已选择 {os.path.basename(episode['video'])}",
-                              f"Selected {os.path.basename(episode['video'])}")
-        return False, pick(lang, "没找到视频文件选择框（input[type=file]）",
-                           "No video file input found (input[type=file])")
+                lang,
+                f"已选择 {fname}，上传就绪",
+                f"Selected {fname}; upload ready",
+            )
+        return True, pick(
+            lang, f"已选择 {fname}，等待平台处理中",
+            f"Selected {fname}; waiting for the platform to process it")
 
     if kind in ("title", "short_title"):
         text = (meta.get("short_title") or meta.get("title")) if kind == "short_title" \
@@ -558,7 +1156,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         selectors = _selectors_for(platform, kind, "title") + \
             ["input[placeholder*='标题']", "input[placeholder*='Title']",
              "textarea[placeholder*='标题']"]
-        if await _fill_first(page, selectors, text or ""):
+        if await _fill_first(page, selectors, text or "", pacing_ctrl=pacing_ctrl):
             return True, ""
         return False, pick(lang, "没找到标题输入框", "No title input found")
 
@@ -566,7 +1164,7 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         text = (meta.get("description") or "").strip() or (meta.get("title") or "")
         selectors = _selectors_for(platform, kind, "description", "body") + \
             ["div[contenteditable]", "textarea"]
-        if await _fill_first(page, selectors, text):
+        if await _fill_first(page, selectors, text, pacing_ctrl=pacing_ctrl):
             return True, ""
         return False, pick(lang, "没找到简介/正文输入框",
                            "No description/text input found")
@@ -574,21 +1172,31 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
     if kind in ("tags", "topics"):
         tags = meta.get("tags") or []
         if kind == "topics":
-            # Topics usually go straight into the body/description box: type each
-        # #topic and press Enter to pick the first suggestion
+            topic_fmt = _topic_format_for(platform)
             selectors = _selectors_for(platform, "topics", "body", "description") + \
                 ["div[contenteditable]", "textarea"]
             for selector in selectors:
                 try:
                     loc = page.locator(selector).first
+                    if not await _is_safe_to_click(loc):
+                        continue
                     await loc.click(timeout=3000)
+                    formatted_tags = []
                     for tag in tags:
-                        await page.keyboard.insert_text(f" #{tag}")
-                        await page.wait_for_timeout(600)
+                        clean_tag = str(tag).strip().strip("#")
+                        if not clean_tag:
+                            continue
+                        rendered = topic_fmt.format(tag=clean_tag)
+                        formatted_tags.append(rendered.strip())
+                        await page.keyboard.insert_text(rendered)
+                        if pacing_ctrl is not None:
+                            await pacing_ctrl.pause(0.45, 0.9)
+                        else:
+                            await page.wait_for_timeout(600)
                         await page.keyboard.press("Enter")
                     return True, pick(
-                        lang, "、".join("#" + t for t in tags) + "（检查话题已挂上）",
-                        ", ".join("#" + t for t in tags) + " (check topics attached)")
+                        lang, "、".join(formatted_tags) + "（检查话题已挂上）",
+                        ", ".join(formatted_tags) + " (check topics attached)")
                 except Exception:
                     continue
             return False, pick(lang, "没找到可输入话题的正文框",
@@ -598,11 +1206,16 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         for selector in selectors:
             try:
                 loc = page.locator(selector).first
+                if not await _is_safe_to_click(loc):
+                    continue
                 await loc.click(timeout=3000)
                 for tag in tags:
-                    await page.keyboard.insert_text(tag)
+                    await page.keyboard.insert_text(str(tag))
                     await page.keyboard.press("Enter")
-                    await page.wait_for_timeout(300)
+                    if pacing_ctrl is not None:
+                        await pacing_ctrl.pause(0.2, 0.45)
+                    else:
+                        await page.wait_for_timeout(300)
                 return True, pick(lang, "、".join(tags), ", ".join(tags))
             except Exception:
                 continue
@@ -616,13 +1229,18 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
             if not path:
                 missing.append(ratio)
                 continue
-            # The cover entry often needs an edit/upload-cover click first
             await _click_text(page, ["编辑封面", "上传封面", "更换封面", "自定义封面",
                                      "Upload thumbnail", "封面"], timeout=2000)
-            await page.wait_for_timeout(800)
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.5, 1.0)
+            else:
+                await page.wait_for_timeout(800)
             if await _set_file(page, path, "image", _selectors_for(platform, "cover")):
                 done.append(ratio.replace("x", ":"))
-                await page.wait_for_timeout(1200)
+                if pacing_ctrl is not None:
+                    await pacing_ctrl.pause(0.8, 1.5)
+                else:
+                    await page.wait_for_timeout(1200)
                 await _click_text(page, ["确定", "完成", "保存", "Done", "Save"], timeout=2000)
             else:
                 missing.append(ratio)
@@ -637,6 +1255,12 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
                            "No cover upload entry found")
 
     if kind == "type":
+        sels = _selectors_for(platform, "type")
+        if sels and await _select_via_selectors(
+            page, sels, [meta["type"]], pacing_ctrl=pacing_ctrl,
+            allow_direct_click=True,
+        ):
+            return True, localize_label(meta["type"], lang)
         if await _click_text(page, [meta["type"]]):
             return True, localize_label(meta["type"], lang)
         return False, pick(
@@ -645,8 +1269,16 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
             f"(the new upload page may have dropped type)")
 
     if kind == "category":
+        sels = _selectors_for(platform, "category")
+        if sels and await _select_via_selectors(
+            page, sels, [meta["category"]], pacing_ctrl=pacing_ctrl
+        ):
+            return True, localize_label(meta["category"], lang)
         if await _click_text(page, ["分区", "分类", "Category"]):
-            await page.wait_for_timeout(800)
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.5, 1.0)
+            else:
+                await page.wait_for_timeout(800)
             if await _click_text(page, [meta["category"]]):
                 return True, localize_label(meta["category"], lang)
         return False, pick(
@@ -658,27 +1290,53 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
         if not decl.get("ai_generated"):
             return True, pick(lang, "未设置 AI 声明（可选），保留平台默认",
                               "AI declaration not set (optional); keeping platform default")
-        if await _click_text(page, ["AI 生成", "人工智能生成", "含 AI", "AI-generated"]):
+        sels = _selectors_for(platform, "decl_ai")
+        if sels:
+            outcome, _ = await _set_toggle_first(page, sels, desired=True)
+            if outcome is not None:
+                return True, pick(lang, "已标注 AI 生成",
+                                  "AI-generated content declared")
+        if await _click_text(page, [
+            "内容由AI生成", "含有AI生成内容", "AI 生成", "人工智能生成",
+            "含 AI", "AI-generated", "Altered content",
+        ]):
             return True, pick(lang, "已标注 AI 生成",
                               "AI-generated content declared")
         return False, pick(lang, "没找到 AI 生成声明选项，请手动标注",
                            "No AI declaration option found; declare it manually")
 
     if kind == "decl_original":
+        sels = _selectors_for(platform, "decl_original")
+        if sels:
+            outcome, _ = await _set_toggle_first(page, sels, desired=True)
+            if outcome is not None:
+                return True, pick(lang, "已声明原创", "Declared original")
         if await _click_text(page, ["原创", "声明原创", "自制"]):
             return True, pick(lang, "已声明原创", "Declared original")
         return False, pick(lang, "没找到原创声明开关，请手动勾选",
                            "No original-declaration switch found; check it manually")
 
     if kind == "save_permission":
+        sels = _selectors_for(platform, "save_permission")
+        if sels and await _select_via_selectors(
+            page, sels, [meta["save_permission"]], pacing_ctrl=pacing_ctrl
+        ):
+            return True, localize_label(meta["save_permission"], lang)
         if await _click_text(page, ["保存权限", "允许保存", "不允许保存"]):
-            await page.wait_for_timeout(600)
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.4, 0.8)
+            else:
+                await page.wait_for_timeout(600)
             if await _click_text(page, [meta["save_permission"]]):
                 return True, localize_label(meta["save_permission"], lang)
         return False, pick(lang, "没找到保存权限设置，保留平台默认",
                            "No save-permission setting found; keeping platform default")
 
     if kind == "chapters":
+        sels = _selectors_for(platform, "chapters")
+        if sels and await _click_first(page, sels):
+            return True, pick(lang, "已点「智能生成」",
+                              "Clicked “Auto-generate”")
         if await _click_text(page, ["智能生成", "生成章节"]):
             return True, pick(lang, "已点「智能生成」",
                               "Clicked “Auto-generate”")
@@ -687,27 +1345,85 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
 
     if kind == "privacy":
         candidates = _PRIVACY_CANDIDATES.get(meta["privacy"], [meta["privacy"]])
-        if await _click_text(page, ["隐私", "谁可以看", "Privacy"]):
-            await page.wait_for_timeout(600)
+        sels = _selectors_for(platform, "privacy")
+        if sels and await _select_via_selectors(
+            page, sels, candidates, pacing_ctrl=pacing_ctrl
+        ):
+            return True, localize_label(meta["privacy"], lang)
+        trigger_labels = _privacy_labels_for(platform)
+        if await _click_text(page, trigger_labels):
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.4, 0.8)
+            else:
+                await page.wait_for_timeout(600)
             if await _click_text(page, candidates):
                 return True, localize_label(meta["privacy"], lang)
         return False, pick(lang, "没找到隐私，保留平台默认",
                            "No privacy setting found; keeping platform default")
 
     if kind == "schedule":
-        if await _click_text(page, ["定时发布", "定时", "Schedule"],
-                             allow_schedule_toggle=True):
-            await page.wait_for_timeout(800)
-            # Datetime inputs vary wildly per platform: fill if possible,
-        # report honestly if not
+        sched_sels = _selectors_for(platform, "schedule")
+        input_only_sels = _selectors_for(platform, "schedule_input")
+        toggle_opened = False
+        direct_input_sels: list[str] = list(input_only_sels)
+
+        # Check calibrated schedule selectors first (with strict safety gate)
+        for sel in sched_sels:
+            try:
+                loc = page.locator(sel).first
+                if not await _is_safe_to_click(loc, allow_schedule_toggle=True):
+                    continue
+                ctrl_kind = await pacing.classify_control_kind(loc, sel)
+                if ctrl_kind == "text_input":
+                    if sel not in direct_input_sels:
+                        direct_input_sels.append(sel)
+                    toggle_opened = True
+                    continue
+                state = await pacing.read_toggle_state(loc)
+                if state is True:
+                    toggle_opened = True
+                    break
+                await loc.click(timeout=3000)
+                toggle_opened = True
+                break
+            except Exception:
+                continue
+
+        if not toggle_opened:
+            toggle_opened = await _click_text(
+                page, ["定时发布", "定时", "Schedule"], allow_schedule_toggle=True
+            )
+
+        if toggle_opened:
+            if pacing_ctrl is not None:
+                await pacing_ctrl.pause(0.5, 1.0)
+            else:
+                await page.wait_for_timeout(800)
             raw = str(meta.get("schedule") or "")
             m = re.search(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", raw)
             if m:
-                for selector in ("input[type='datetime-local']", "input[placeholder*='日期']",
-                                 "input[placeholder*='时间']"):
+                dt_val = f"{m.group(1)}T{m.group(2)}"
+                fallback_inputs = (
+                    "input[type='datetime-local']",
+                    "input[placeholder*='日期']",
+                    "input[placeholder*='时间']",
+                )
+                all_inputs = list(direct_input_sels)
+                for s in fallback_inputs:
+                    if s not in all_inputs:
+                        all_inputs.append(s)
+                for selector in all_inputs:
                     try:
-                        await page.locator(selector).first.fill(
-                            f"{m.group(1)}T{m.group(2)}", timeout=2500)
+                        loc = page.locator(selector).first
+                        # Never fill/click a confirm-schedule or publish button!
+                        if not await _is_safe_to_click(
+                            loc, allow_schedule_toggle=False
+                        ):
+                            continue
+                        ctrl_kind = await pacing.classify_control_kind(loc, selector)
+                        if ctrl_kind != "text_input":
+                            continue
+                        await loc.fill(dt_val, timeout=2500)
                         return True, pick(
                             lang, f"定时 {m.group(1)} {m.group(2)}（检查）",
                             f"Scheduled {m.group(1)} {m.group(2)} (check)")
@@ -724,10 +1440,37 @@ async def _do_step(page, platform, step, episode, meta, lang="zh"):
 
 # ---------------------------------------------------------------- public entry points (server thread, blocking)
 
+def _record_browser_info(run: dict, settings, log, lang: str) -> None:
+    eff = SESSION.effective_engine
+    info = dict(SESSION.launch_info or {})
+    req = str(getattr(settings, "engine", eff) or eff)
+    reason = str(info.get("fallback_reason") or "")
+    run["browser_info"] = {
+        **info,
+        "requested_engine": req,
+        "effective_engine": eff,
+        "identity": getattr(settings, "identity", "passthrough"),
+        "pacing": getattr(settings, "pacing", "safe"),
+        "fallback_reason": reason,
+    }
+    if reason and eff != req:
+        log(pick(
+            lang,
+            f"浏览器引擎：{eff}（从 {req} 回退：{reason}）",
+            f"Browser engine: {eff} (fallback from {req}: {reason})",
+        ))
+    else:
+        log(pick(
+            lang,
+            f"浏览器引擎：{eff}（节流模式：{getattr(settings, 'pacing', 'safe')}）",
+            f"Browser engine: {eff} (pacing: {getattr(settings, 'pacing', 'safe')})",
+        ))
+
+
 def run_real_fill(run: dict, root, episode: dict,
                   on_progress=None, meta_override=None) -> None:
-    """Fill: parallel = many tabs at once, serial = one by one. Pages stay
-    open afterwards."""
+    """Fill platforms with browser-session settings, pacing concurrency cap,
+    and runtime challenge circuit-breaker. Pages stay open afterwards."""
     from .engine import _finish_run
     lang = run.get("lang") or "zh"
     log = make_log(run)
@@ -753,6 +1496,13 @@ def run_real_fill(run: dict, root, episode: dict,
         _emit_progress(1, 1, message)
         return
     meta = meta_override if meta_override is not None else load_meta(episode["path"], lang)
+    settings = _load_browser_settings(run.get("browser"))
+    profile = pacing.get_profile(getattr(settings, "pacing", "safe"))
+    max_conc = pacing.effective_concurrency(
+        profile, requested_parallel=bool(run.get("parallel", True))
+    )
+    auto_resume = bool(getattr(settings, "auto_resume", False))
+
     log(pick(lang, "填写中，不点击发布。",
              "Filling; Publish is never clicked."))
 
@@ -772,28 +1522,63 @@ def run_real_fill(run: dict, root, episode: dict,
                        f"{pname}: {entry.get('label', entry.get('key', ''))} ({entry.get('status', '')})")
 
     async def job():
-        ctx = await SESSION.ensure_context()
+        ctx = await SESSION.ensure_context(settings)
+        _record_browser_info(run, settings, log, lang)
+
+        controller = pacing.PacingController(
+            profile=profile,
+            engine=SESSION.effective_engine,
+            humanize=bool(getattr(settings, "humanize", True)),
+        )
+        sem = asyncio.Semaphore(max_conc)
 
         async def one(card):
             platform = PLATFORMS[card["id"]]
-            page = SESSION.pages.get(card["id"])
-            if page is None or page.is_closed():
-                page = await ctx.new_page()
-                SESSION.pages[card["id"]] = page
-            steps = card.setdefault("steps", [])
-            await _fill_platform(
-                page, platform, episode, meta, log, run["debug"], lang,
-                steps_out=steps, on_step=on_step)
-            critical = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
-                           for s in card["steps"])
-            card["status_key"] = "failed" if critical else "pending"
-            card["status"] = status_text(card["status_key"], lang)
-            log(pick(lang,
-                     f"完成：{card['status']}。页面保持打开，检查无误后请你自己点发布。",
-                     f"Done: {card['status']}. The page stays open; "
-                     f"click Publish yourself after checking."),
-                platform.localized_name(lang))
-        if run["parallel"]:
+            async with sem:
+                page = SESSION.pages.get(card["id"])
+                if page is None or page.is_closed():
+                    page = await ctx.new_page()
+                    SESSION.pages[card["id"]] = page
+                await controller.before_platform(platform.id, page)
+                steps = card.setdefault("steps", [])
+                try:
+                    await _fill_platform(
+                        page,
+                        platform,
+                        episode,
+                        meta,
+                        log,
+                        run["debug"],
+                        lang,
+                        steps_out=steps,
+                        on_step=on_step,
+                        pacing_ctrl=controller,
+                        card=card,
+                        auto_resume=auto_resume,
+                    )
+                finally:
+                    controller.mark_platform_done(platform.id)
+
+                if card.get("status_key") == "needs_human":
+                    card["status"] = status_text("needs_human", lang)
+                    log(pick(
+                        lang,
+                        f"已暂停：{card['status']}。请在前台浏览器标签页处理后重试。",
+                        f"Paused: {card['status']}. Handle it in the front tab, then retry.",
+                    ), platform.localized_name(lang))
+                    return
+
+                critical = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
+                               for s in card["steps"])
+                card["status_key"] = "failed" if critical else "pending"
+                card["status"] = status_text(card["status_key"], lang)
+                log(pick(lang,
+                         f"完成：{card['status']}。页面保持打开，检查无误后请你自己点发布。",
+                         f"Done: {card['status']}. The page stays open; "
+                         f"click Publish yourself after checking."),
+                    platform.localized_name(lang))
+
+        if max_conc > 1:
             await asyncio.gather(*(one(c) for c in run["platforms"]))
         else:
             for card in run["platforms"]:
@@ -811,16 +1596,59 @@ def run_real_fill(run: dict, root, episode: dict,
 
 
 def retry_platform_real(run: dict, root, episode: dict, platform_id: str,
-                        meta_override=None) -> None:
+                        meta_override=None, *,
+                        ignore_cooldown: bool = False) -> None:
+    """Retry filling one platform.
+
+    Refuses while a per-platform `cooldown_until` is still active unless the
+    cooldown has expired or the caller explicitly passes `ignore_cooldown=True`.
+    """
+    lang = run.get("lang") or "zh"
+    log = make_log(run)
+    cards = [c for c in run["platforms"] if c["id"] == platform_id]
+    primary_card = cards[0] if cards else None
+
+    if not ignore_cooldown:
+        active = challenge.get_active_cooldown(platform_id, card=primary_card)
+        if active is not None:
+            rem = active["remaining_seconds"]
+            until = active["cooldown_until"]
+            msg = pick(
+                lang,
+                f"平台处于风控冷却期（剩余 {rem} 秒，至 {until}），已拒绝重试；请等待冷却结束后再试",
+                f"Platform is in cooldown ({rem}s remaining until {until}); retry refused until cooldown expires",
+            )
+            pname = PLATFORMS[platform_id].localized_name(lang) if platform_id in PLATFORMS else platform_id
+            log(msg, pname)
+            for card in cards:
+                card["status_key"] = "needs_human"
+                card["status"] = status_text("needs_human", lang)
+                card["cooldown_until"] = until
+                card["retry_refused"] = {
+                    "reason": "cooldown_active",
+                    "cooldown_until": until,
+                    "remaining_seconds": rem,
+                    "message": msg,
+                }
+            run["status"] = "error"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            return
+
     sub = dict(run)
-    sub["platforms"] = [c for c in run["platforms"] if c["id"] == platform_id]
+    sub["platforms"] = cards
     for card in sub["platforms"]:
         card["status_key"] = "running"
-        card["status"] = status_text("running", run.get("lang") or "zh")
+        card["status"] = status_text("running", lang)
         card["steps"] = []
+        card.pop("retry_refused", None)
+        card.pop("challenge", None)
+        card.pop("waiting", None)
+        card.pop("cooldown_until", None)
     run_real_fill(sub, root, episode, meta_override=meta_override)
     run["status"] = sub["status"]
     run["finished_at"] = sub.get("finished_at")
+    if "browser_info" in sub:
+        run["browser_info"] = sub["browser_info"]
 
 
 def check_login(run: dict, platform_ids, on_progress=None) -> None:
@@ -845,16 +1673,19 @@ def check_login(run: dict, platform_ids, on_progress=None) -> None:
         _emit_progress(1, 1, message)
         return
 
+    settings = _load_browser_settings(run.get("browser"))
     total = max(1, len(platform_ids))
 
     async def job():
-        ctx = await SESSION.ensure_context()
+        ctx = await SESSION.ensure_context(settings)
+        _record_browser_info(run, settings, log, lang)
         for idx, pid in enumerate(platform_ids, start=1):
             platform = PLATFORMS[pid]
             page = SESSION.pages.get(pid)
             if page is None or page.is_closed():
                 page = await ctx.new_page()
                 SESSION.pages[pid] = page
+            await pacing.bring_page_to_front(page)
             try:
                 await page.goto(platform.upload_url,
                                 wait_until="domcontentloaded", timeout=60000)
@@ -864,19 +1695,24 @@ def check_login(run: dict, platform_ids, on_progress=None) -> None:
                 except Exception:
                     text = ""
                 verdict = classify_login(page.url, text, platform.login_markers)
+                hit = await challenge.detect(page, platform, lang=lang)
                 notes = {True: pick(lang, "疑似未登录：请在打开的浏览器里扫码/登录",
                                     "Probably signed out: sign in in the opened browser"),
                          False: pick(lang, "看起来已登录（启发式判断，以页面实际为准）",
                                      "Looks signed in (heuristic; trust the page itself)"),
                          None: pick(lang, "登录状态未知", "Sign-in state unknown")}
-                run["login_results"][pid] = {
+                entry = {
                     "logged_in": None if verdict is None else not verdict,
                     "note": notes[verdict],
-                    "url": page.url,
+                    "url": challenge.redact_url(page.url),
                 }
-                log(notes[verdict], platform.localized_name(lang))
+                if hit is not None and hit.kind != "login_wall":
+                    entry["challenge"] = hit.kind
+                    entry["note"] = f"{entry['note']} ({hit.detail})"
+                run["login_results"][pid] = entry
+                log(entry["note"], platform.localized_name(lang))
                 _emit_progress(idx, total,
-                               f"{platform.localized_name(lang)}: {notes[verdict]}")
+                               f"{platform.localized_name(lang)}: {entry['note']}")
             except Exception as exc:
                 note = pick(lang, f"页面打不开：{exc}",
                             f"Could not open page: {exc}")

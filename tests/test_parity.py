@@ -205,8 +205,26 @@ class TestCrossLayerParity(unittest.TestCase):
             agent_api.ERR_FILL_FAILED,
             agent_api.ERR_DUPLICATE,
             agent_api.ERR_ALREADY_EXISTS,
+            agent_api.ERR_RISK_NOT_ACCEPTED,
+            agent_api.ERR_INSTALL_FAILED,
         }
         self.assertEqual(enum_codes, py_codes)
+
+    def test_mcp_tool_count_and_envelope_defs(self):
+        from publisher import mcp_server
+        self.assertEqual(len(mcp_server.TOOLS), 25)
+        self.assertEqual(
+            set(mcp_server._TOOL_TO_OPERATION.values()),
+            set(agent_api.OPERATIONS.keys()),
+        )
+        schema = json.loads(
+            (ROOT / "docs" / "schemas" / "envelope.schema.json").read_text(encoding="utf-8"))
+        defs = schema.get("$defs") or {}
+        self.assertIn("needs_human", defs["platform_status_key"]["enum"])
+        self.assertIn("challenge", defs)
+        self.assertIn("browser_settings", defs)
+        self.assertIn("browser_status", defs)
+        self.assertIn("auto_resume", defs["browser_settings"]["properties"])
 
     def test_versions_consistent_across_repo(self):
         from publisher import __version__, mcp_server

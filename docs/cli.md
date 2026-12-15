@@ -45,8 +45,8 @@ additive fields may appear, existing fields keep their meaning.
 | 2 | usage error (bad platform id, bad pair, invalid stdin JSON) |
 | 3 | not found (episode, workspace root, config key) |
 | 4 | validation: validate errors, plan not fully ready, signed-out/unknown login, migration rejected |
-| 5 | environment: Playwright missing, doctor unhealthy |
-| 6 | fill finished with failed platforms |
+| 5 | environment: Playwright missing, doctor unhealthy, browser install failed (e.g. Python < 3.11) |
+| 6 | fill finished with failed or `needs_human` platforms |
 
 ## Commands
 
@@ -60,7 +60,10 @@ additive fields may appear, existing fields keep their meaning.
 | `fama copy <episode> [--platforms …\|--all]` | resolved copy bundle per platform (title/body/tags/fields/plain text) |
 | `fama batch-plan [root] [--platforms …\|--all]` | readiness summary across all episodes in root |
 | `fama override <episode> <platform> [k=v …] [--stdin] [--clear k] [--reset]` | write or clear per-platform overrides in `publish.json` |
-| `fama fill <episode> [--platforms …\|--all] [--dry-run] [--serial] [--hold] [--idempotency-key K] [--force]` | fill forms in a real browser; never publishes |
+| `fama fill <episode> [--platforms …\|--all] [--dry-run] [--serial] [--hold] [--idempotency-key K] [--force] [--browser camoucat\|chrome\|chromium\|cdp] [--identity passthrough\|pinned\|rotate] [--pacing safe\|normal\|fast] [--cdp-url URL] [--no-auto-resume]` | fill forms in a real browser; never publishes, never solves CAPTCHAs |
+| `fama browser status` | show persisted browser engine settings, effective engine after fallback, Camoucat status, Chrome availability |
+| `fama browser set [--engine …] [--identity …] [--pacing …] [--cdp-url URL] [--auto-resume on\|off] [--accept-risk]` | persist browser settings (`--auto-resume on` requires `--accept-risk`; `cdp-url` loopback only) |
+| `fama browser install [--target camoucat] [--python PATH]` | install Camoucat + fetch browser binary (requires Python ≥ 3.11; telemetry always off) |
 | `fama links <episode> get` | published links |
 | `fama links <episode> set [platform=url …] [--stdin] [--clear id]` | record/clear published links |
 | `fama check-login [--platforms …\|--all]` | heuristic sign-in state (`logged_in: true/false/null`) |
@@ -127,6 +130,9 @@ Notes for agents:
   `fama selectors inspect <snapshot>` parses HTML offline, `fama selectors apply --write`
   writes top ranked safe candidates, and `fama selectors test <platform>` probes
   the signed-in upload page (requires Playwright, exit 5 if missing).
+- **Browser engine & anti-fingerprint defaults**: `browser_engine` defaults to `camoucat` (anti-fingerprint Firefox via Camoucat, `telemetry=False` always, `identity="passthrough"` default, no proxy/geoip/multi-account). Because Camoucat requires Python ≥ 3.11 plus a fetched browser binary, it automatically falls back to `chrome` (system Google Chrome, never Microsoft Edge) → `chromium` when unavailable (`fama browser status --json` reports `effective_engine` and `fallback_reason`). Use `fama browser install --target camoucat` on Python ≥ 3.11 or switch with `fama browser set --engine chrome`. CDP (`--browser cdp --cdp-url ...`) accepts loopback URLs only (`127.0.0.1`, `localhost`, `[::1]`) and never closes user tabs.
+- **Pacing & challenge circuit-breaker**: `pacing` defaults to `safe` (max concurrency 1; `normal`=2, `fast`=3) with human-like delays and platform-family cooldowns. If a platform presents a login wall, CAPTCHA/slider/Turnstile/Arkose, SMS/2FA, QR verification, rate limit, or unsupported-browser gate, Fama stops that platform immediately without solving or retrying, brings the tab to front, captures one redacted snapshot, and reports `status_key: "needs_human"` with `challenge: {kind, detail, snapshot}` (exit code `6`).
+- **Auto-resume after manual verification (opt-in, default off)**: `fama browser set --auto-resume on --accept-risk` enables passive read-only polling after a human manually completes a verifiable challenge (`waiting: true`, never clicking/typing inside challenges, never auto-resuming on `rate_limit`/`account_restricted`/`browser_unsupported`). Enabling without `--accept-risk` fails with exit code `2` (`risk_not_accepted`); keeping it off is recommended. Per-run `--no-auto-resume` can only turn it off.
 - `fama watch [root] --json` streams one `fama.watch/v1` NDJSON envelope per
   event (`snapshot`, `episode_added`, `episode_updated`, `episode_removed`) and
   never triggers browser fills.

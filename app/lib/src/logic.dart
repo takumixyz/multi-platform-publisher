@@ -29,20 +29,58 @@ const stringMetaKeys = [
   'yt_category',
   'made_for_kids',
   'license',
-  'allow_comments',
-  'allow_duet',
-  'allow_stitch',
-  'branded_content',
   'alt_text',
   'poll_duration',
+  'sub_category',
+  'dynamic',
+  'channel',
+  'bind_question',
+  'douyin_title',
+  'language',
+  'allow_remix',
+  'comments_mode',
+  'community',
+  'video_title',
+  'reply_setting',
+  'restricted_audience',
 ];
-const listMetaKeys = ['tags', 'mentions', 'collab', 'poll_options'];
+const listMetaKeys = [
+  'tags',
+  'mentions',
+  'collab',
+  'poll_options',
+  'content_declarations',
+];
 const boolMetaKeys = [
   'audience_subtitles',
   'sync_douyin',
   'ai_label',
   'crosspost',
   'thread',
+  'allow_comments',
+  'allow_duet',
+  'allow_stitch',
+  'brand_organic',
+  'branded_content',
+  'sync_toutiao',
+  'sync_xigua',
+  'allow_danmaku',
+  'allow_repost',
+  'no_reprint',
+  'commercial',
+  'altered_content',
+  'paid_promotion',
+  'age_restricted',
+  'premiere',
+  'auto_chapters',
+  'copyright_check',
+  'auto_captions',
+  'sensitive_media',
+  'trial_reel',
+  'hide_likes',
+  'turn_off_comments',
+  'paid_partnership',
+  'share_to_feed',
 ];
 
 Meta emptyMeta([String? source]) => {
@@ -71,11 +109,11 @@ List<String> cleanTags(dynamic raw) {
 }
 
 /// Clean a list metadata value; mentions/collab strip '@',
-/// poll_options splits only on commas/newlines (spaces allowed).
+/// poll_options and content_declarations split only on commas/newlines (spaces allowed).
 List<String> cleanListFor(String key, dynamic raw) {
   if (key == 'tags') return cleanTags(raw);
   if (raw == null) return [];
-  final sep = key == 'poll_options'
+  final sep = (key == 'poll_options' || key == 'content_declarations')
       ? RegExp(r'[,，、\n]+')
       : RegExp(r'[,，、\s]+');
   final rawItems = raw is List
@@ -92,14 +130,78 @@ List<String> cleanListFor(String key, dynamic raw) {
   return out;
 }
 
+const _brandOrganicLegacy = {
+  '自己的品牌',
+  'your brand',
+  'your own brand',
+  'brand_organic',
+};
+const _brandPaidLegacy = {
+  '付费合作',
+  'paid partnership',
+  'branded content',
+  '品牌内容',
+  '品牌内容 / 付费合作',
+};
+
 bool asBool(dynamic raw, [bool dflt = false]) {
   if (raw is bool) return raw;
   if (raw == null) return dflt;
-  final s = '$raw'.trim();
-  if ({'是', 'true', 'yes', 'y', '1', '有', '声明', '原创'}.contains(s)) return true;
-  if ({'否', 'false', 'no', 'n', '0', '无', '不声明', '非原创', ''}.contains(s))
+  final s = '$raw'.trim().toLowerCase();
+  if (const {
+    '是',
+    'true',
+    'yes',
+    'y',
+    '1',
+    '有',
+    '声明',
+    '原创',
+    '允许',
+    'allow',
+    'on',
+    '开启',
+  }.contains(s)) {
+    return true;
+  }
+  if (const {
+    '否',
+    'false',
+    'no',
+    'n',
+    '0',
+    '无',
+    '不声明',
+    '非原创',
+    '不允许',
+    'disallow',
+    'off',
+    '关闭',
+    '',
+  }.contains(s)) {
     return false;
+  }
   return dflt;
+}
+
+void _applyBrandedContent(
+  Map<String, dynamic> target,
+  dynamic val, {
+  bool hasExplicitOrganic = false,
+}) {
+  if (val is bool) {
+    target['branded_content'] = val;
+    return;
+  }
+  final s = '${val ?? ''}'.trim().toLowerCase();
+  if (_brandOrganicLegacy.contains(s)) {
+    if (!hasExplicitOrganic) target['brand_organic'] = true;
+    target['branded_content'] = false;
+  } else if (_brandPaidLegacy.contains(s)) {
+    target['branded_content'] = true;
+  } else {
+    target['branded_content'] = asBool(val);
+  }
 }
 
 const _platformIds = {
@@ -128,7 +230,15 @@ Meta normalizeMeta(dynamic raw, String? source) {
     meta[k] = cleanListFor(k, raw[k]);
   }
   for (final k in boolMetaKeys) {
-    if (raw.containsKey(k)) meta[k] = asBool(raw[k]);
+    if (k == 'branded_content' && raw.containsKey(k)) {
+      _applyBrandedContent(
+        meta,
+        raw[k],
+        hasExplicitOrganic: raw.containsKey('brand_organic'),
+      );
+    } else if (raw.containsKey(k)) {
+      meta[k] = asBool(raw[k]);
+    }
   }
   final sched = raw['schedule'];
   meta['schedule'] = (sched == null || '$sched'.trim().isEmpty)
@@ -190,19 +300,8 @@ const _keyAliases = {
   '标题': 'title',
   'title': 'title',
   'Title': 'title',
-  'Short title': 'short_title',
-  'Description': 'description',
-  'Tags': 'tags',
-  'Topics': 'tags',
-  'Schedule': 'schedule',
-  'Category': 'category',
-  'Type': 'type',
-  'Save permission': 'save_permission',
-  'Chapters': 'chapters',
-  'Privacy': 'privacy',
-  'Original': 'original',
-  'AI-generated': 'ai_generated',
   '短标题': 'short_title',
+  'Short title': 'short_title',
   'short title': 'short_title',
   'short_title': 'short_title',
   '简介': 'description',
@@ -210,34 +309,257 @@ const _keyAliases = {
   '正文': 'description',
   '说明': 'description',
   '文案': 'description',
+  'Description': 'description',
   'description': 'description',
   '标签': 'tags',
   '话题': 'tags',
+  'Tags': 'tags',
+  'Topics': 'tags',
   'tags': 'tags',
   'topics': 'tags',
   '定时': 'schedule',
   '定时发布': 'schedule',
+  'Schedule': 'schedule',
   'schedule': 'schedule',
   '分区': 'category',
+  'Category': 'category',
   'category': 'category',
+  '二级分区': 'sub_category',
+  '子分区': 'sub_category',
+  'tid': 'sub_category',
+  '二级分区 / tid': 'sub_category',
+  'sub category': 'sub_category',
+  'sub_category': 'sub_category',
   '类型': 'type',
+  'Type': 'type',
   'type': 'type',
   '保存权限': 'save_permission',
+  'Save permission': 'save_permission',
   'save permission': 'save_permission',
   'save_permission': 'save_permission',
   '视频章节': 'chapters',
   '章节': 'chapters',
+  'Chapters': 'chapters',
   'chapters': 'chapters',
   '隐私': 'privacy',
   '隐私设置': 'privacy',
+  '公开范围': 'privacy',
+  '可见范围': 'privacy',
+  '谁可以看': 'privacy',
+  'visibility': 'privacy',
+  'Privacy': 'privacy',
   'privacy': 'privacy',
   '原创': 'original',
   '原创声明': 'original',
+  'Original': 'original',
   'original': 'original',
   'ai生成': 'ai_generated',
   'AI生成': 'ai_generated',
+  'AI-generated': 'ai_generated',
   'ai-generated': 'ai_generated',
   'ai_generated': 'ai_generated',
+  '合集': 'collection',
+  'collection': 'collection',
+  '位置': 'location',
+  'location': 'location',
+  '自主声明': 'declaration',
+  '创作声明': 'declaration',
+  '内容声明': 'declaration',
+  '作者声明': 'declaration',
+  '视频标注': 'declaration',
+  '内容类型声明': 'declaration',
+  'content declaration': 'declaration',
+  'declaration': 'declaration',
+  '创作声明（多选）': 'content_declarations',
+  '自主声明（多选）': 'content_declarations',
+  '多选声明': 'content_declarations',
+  'content declarations': 'content_declarations',
+  'content_declarations': 'content_declarations',
+  '关联公众号文章': 'linked_article',
+  '扩展链接': 'linked_article',
+  'linked article': 'linked_article',
+  'linked_article': 'linked_article',
+  '话题活动': 'topic',
+  'topic': 'topic',
+  '转载来源': 'source',
+  'source (repost)': 'source',
+  'source': 'source',
+  '字幕': 'subtitles',
+  '字幕文件': 'subtitles',
+  'subtitles': 'subtitles',
+  '允许观众投稿字幕': 'audience_subtitles',
+  'audience subtitles': 'audience_subtitles',
+  'audience_subtitles': 'audience_subtitles',
+  '超话': 'super_topic',
+  'super topic': 'super_topic',
+  'super_topic': 'super_topic',
+  '领域': 'domain',
+  '所属领域': 'domain',
+  'domain': 'domain',
+  '原创/转载': 'originality',
+  'original or repost': 'originality',
+  'originality': 'originality',
+  '播放列表': 'playlist',
+  'playlist': 'playlist',
+  '类别': 'yt_category',
+  'yt_category': 'yt_category',
+  '面向儿童': 'made_for_kids',
+  'made for kids': 'made_for_kids',
+  'made_for_kids': 'made_for_kids',
+  '许可': 'license',
+  'license': 'license',
+  '允许评论': 'allow_comments',
+  'allow comments': 'allow_comments',
+  'allow_comments': 'allow_comments',
+  '允许合拍': 'allow_duet',
+  'allow duet': 'allow_duet',
+  'allow_duet': 'allow_duet',
+  '允许拼接': 'allow_stitch',
+  'allow stitch': 'allow_stitch',
+  'allow_stitch': 'allow_stitch',
+  '允许弹幕': 'allow_danmaku',
+  'allow danmaku': 'allow_danmaku',
+  'allow_danmaku': 'allow_danmaku',
+  '允许转发': 'allow_repost',
+  'allow repost': 'allow_repost',
+  'allow_repost': 'allow_repost',
+  '宣传自己的品牌': 'brand_organic',
+  'your brand': 'brand_organic',
+  'brand organic': 'brand_organic',
+  'brand_organic': 'brand_organic',
+  '商业内容披露': 'branded_content',
+  '品牌内容 / 付费合作': 'branded_content',
+  'branded content': 'branded_content',
+  'branded_content': 'branded_content',
+  'ai标签': 'ai_label',
+  'ai生成标签': 'ai_label',
+  'ai label': 'ai_label',
+  'ai-generated label': 'ai_label',
+  'ai_label': 'ai_label',
+  '图片替代文本': 'alt_text',
+  '替代文本': 'alt_text',
+  'alt text': 'alt_text',
+  'alt_text': 'alt_text',
+  '投票选项': 'poll_options',
+  'poll options': 'poll_options',
+  'poll_options': 'poll_options',
+  '投票时长': 'poll_duration',
+  'poll duration': 'poll_duration',
+  'poll_duration': 'poll_duration',
+  '长文拆串': 'thread',
+  'post as thread': 'thread',
+  'thread': 'thread',
+  '合作者': 'collab',
+  '合作者邀请': 'collab',
+  'collaborators': 'collab',
+  'collab': 'collab',
+  '@用户': 'mentions',
+  '@提及': 'mentions',
+  'mentions': 'mentions',
+  '同步到抖音': 'sync_douyin',
+  'sync to douyin': 'sync_douyin',
+  'sync_douyin': 'sync_douyin',
+  '同步至今日头条': 'sync_toutiao',
+  '同步到头条': 'sync_toutiao',
+  'sync to toutiao': 'sync_toutiao',
+  'sync_toutiao': 'sync_toutiao',
+  '同步至西瓜视频': 'sync_xigua',
+  '同步到西瓜': 'sync_xigua',
+  'sync to xigua': 'sync_xigua',
+  'sync_xigua': 'sync_xigua',
+  '跨平台发布': 'crosspost',
+  '跨平台发布/交叉发布': 'crosspost',
+  '同步分享到 facebook': 'crosspost',
+  'crosspost': 'crosspost',
+  '粉丝动态': 'dynamic',
+  'dynamic': 'dynamic',
+  '未经作者授权禁止转载': 'no_reprint',
+  '禁止转载': 'no_reprint',
+  'no reprint': 'no_reprint',
+  'no_reprint': 'no_reprint',
+  '商业推广': 'commercial',
+  '商业推广声明': 'commercial',
+  'commercial': 'commercial',
+  '视频频道': 'channel',
+  '频道': 'channel',
+  'channel': 'channel',
+  '绑定问题': 'bind_question',
+  'bind question': 'bind_question',
+  'bind_question': 'bind_question',
+  '同步抖音专属标题': 'douyin_title',
+  '抖音版标题': 'douyin_title',
+  'douyin title': 'douyin_title',
+  'douyin_title': 'douyin_title',
+  '视频语言': 'language',
+  '语言': 'language',
+  'language': 'language',
+  '修改或合成的内容': 'altered_content',
+  'altered content': 'altered_content',
+  'altered_content': 'altered_content',
+  'contains_synthetic_media': 'altered_content',
+  '包含付费宣传内容': 'paid_promotion',
+  '付费宣传': 'paid_promotion',
+  'paid promotion': 'paid_promotion',
+  'paid_promotion': 'paid_promotion',
+  '年龄限制': 'age_restricted',
+  '年龄限制 (18+)': 'age_restricted',
+  'age restricted': 'age_restricted',
+  'age_restricted': 'age_restricted',
+  '设为首映': 'premiere',
+  '首映': 'premiere',
+  'premiere': 'premiere',
+  '允许自动生成章节': 'auto_chapters',
+  '自动章节': 'auto_chapters',
+  'auto chapters': 'auto_chapters',
+  'auto_chapters': 'auto_chapters',
+  'shorts 混剪权限': 'allow_remix',
+  '允许混剪/二创': 'allow_remix',
+  '允许混剪': 'allow_remix',
+  'allow remix': 'allow_remix',
+  'allow_remix': 'allow_remix',
+  '评论设置': 'comments_mode',
+  'comments mode': 'comments_mode',
+  'comments_mode': 'comments_mode',
+  '版权预检': 'copyright_check',
+  'copyright check': 'copyright_check',
+  'copyright_check': 'copyright_check',
+  '自动字幕': 'auto_captions',
+  'auto captions': 'auto_captions',
+  'auto_captions': 'auto_captions',
+  '社群': 'community',
+  'community': 'community',
+  'media studio 标题': 'video_title',
+  'video title': 'video_title',
+  'video_title': 'video_title',
+  '谁可以回复': 'reply_setting',
+  '回复权限': 'reply_setting',
+  'reply setting': 'reply_setting',
+  'reply_setting': 'reply_setting',
+  '敏感媒体标记': 'sensitive_media',
+  '敏感媒体': 'sensitive_media',
+  'sensitive media': 'sensitive_media',
+  'sensitive_media': 'sensitive_media',
+  '试播 reels': 'trial_reel',
+  '试播': 'trial_reel',
+  'trial reel': 'trial_reel',
+  'trial_reel': 'trial_reel',
+  '隐藏点赞和播放数': 'hide_likes',
+  '隐藏点赞': 'hide_likes',
+  'hide likes': 'hide_likes',
+  'hide_likes': 'hide_likes',
+  '关闭评论': 'turn_off_comments',
+  'turn off comments': 'turn_off_comments',
+  'turn_off_comments': 'turn_off_comments',
+  '付费合作标签': 'paid_partnership',
+  'paid partnership': 'paid_partnership',
+  'paid_partnership': 'paid_partnership',
+  '同时显示在个人主页网格': 'share_to_feed',
+  'share to feed': 'share_to_feed',
+  'share_to_feed': 'share_to_feed',
+  '受众限制': 'restricted_audience',
+  'restricted audience': 'restricted_audience',
+  'restricted_audience': 'restricted_audience',
+  'x_char_limit': 'x_char_limit',
 };
 const _platformSections = {
   '抖音': 'douyin',
@@ -370,7 +692,15 @@ Meta resolveForPlatform(Meta meta, String platformId) {
     out[k] = cleanListFor(k, out[k]);
   }
   for (final k in boolMetaKeys) {
-    out[k] = asBool(out[k]);
+    if (k == 'branded_content' && meta.containsKey(k)) {
+      _applyBrandedContent(
+        out,
+        meta[k],
+        hasExplicitOrganic: meta.containsKey('brand_organic'),
+      );
+    } else {
+      out[k] = asBool(out[k]);
+    }
   }
   out['declarations'] = Map<String, dynamic>.from(
     (meta['declarations'] as Map?) ?? {},
@@ -380,6 +710,12 @@ Meta resolveForPlatform(Meta meta, String platformId) {
   override.forEach((key, val) {
     if (listMetaKeys.contains(key)) {
       out['$key'] = cleanListFor('$key', val);
+    } else if (key == 'branded_content') {
+      _applyBrandedContent(
+        out,
+        val,
+        hasExplicitOrganic: override.containsKey('brand_organic'),
+      );
     } else if (boolMetaKeys.contains(key)) {
       out['$key'] = asBool(val);
     } else if (key == 'declarations' && val is Map) {
@@ -452,7 +788,7 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
     );
   }
   String? fallback;
-  for (final r in ['4x3', '3x4', '16x9', 'any']) {
+  for (final r in ['4x3', '3x4', '16x9', '6x7', 'any']) {
     if (ep.covers[r] != null) {
       fallback = r;
       break;
@@ -469,6 +805,66 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
   }
   final names = missing.map((r) => 'cover-$r.jpg').join(' / ');
   return ('fail', loc.t('note.coverMissing', {'names': names}));
+}
+
+final _xUrlRe = RegExp(r'https?://[^\s\u3000]+', caseSensitive: false);
+const _xUrlTrailPunct = '.,;:!?)"\'）】》。，！？；：';
+const _privatePrivacyValues = {
+  '仅自己可见',
+  '私密',
+  '私享',
+  'private',
+  'only you',
+  'only me',
+  'self_only',
+};
+
+int _xRuneWeight(int cp) {
+  if ((cp >= 0x0000 && cp <= 0x10FF) ||
+      (cp >= 0x2000 && cp <= 0x200D) ||
+      (cp >= 0x2010 && cp <= 0x201F) ||
+      (cp >= 0x2032 && cp <= 0x2037)) {
+    return 1;
+  }
+  return 2;
+}
+
+/// X (Twitter) weighted character length:
+/// CJK/full-width/Emoji = 2, any http(s) URL with a domain = 23, Latin = 1.
+int xWeightedLen(String text) {
+  if (text.isEmpty) return 0;
+  var total = 0;
+  var pos = 0;
+  for (final m in _xUrlRe.allMatches(text)) {
+    for (final cp in text.substring(pos, m.start).runes) {
+      total += _xRuneWeight(cp);
+    }
+    final url = m.group(0)!;
+    var end = url.length;
+    while (end > 0 && _xUrlTrailPunct.contains(url[end - 1])) {
+      end--;
+    }
+    final trimmed = url.substring(0, end);
+    final trail = url.substring(end);
+    final sepIdx = trimmed.indexOf('://');
+    final hostPart = sepIdx >= 0 ? trimmed.substring(sepIdx + 3) : '';
+    final hostOnly = hostPart.split('/').first;
+    if (hostPart.isNotEmpty && hostOnly.contains('.')) {
+      total += 23;
+      for (final cp in trail.runes) {
+        total += _xRuneWeight(cp);
+      }
+    } else {
+      for (final cp in url.runes) {
+        total += _xRuneWeight(cp);
+      }
+    }
+    pos = m.end;
+  }
+  for (final cp in text.substring(pos).runes) {
+    total += _xRuneWeight(cp);
+  }
+  return total;
 }
 
 /// Port of Python derive_step: data-driven, never unconditional success.
@@ -494,6 +890,9 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       if (t.isEmpty) {
         return ('fail', loc.t('note.noTitle'));
       }
+      if (p.id == 'zhihu' && t.length < 5) {
+        return ('fail', loc.t('note.zhihuTitleMin', {'n': t.length}));
+      }
       if (p.titleLimit > 0 && t.length > p.titleLimit) {
         return (
           'fail',
@@ -505,6 +904,9 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       final short = str('short_title');
       final text = short.isNotEmpty ? short : str('title');
       if (text.isEmpty) return ('fail', loc.t('note.noTitle'));
+      if (text.length < 6) {
+        return ('fail', loc.t('note.shortTitleMin', {'n': text.length}));
+      }
       if (p.titleLimit > 0 && text.length > p.titleLimit) {
         return (
           'fail',
@@ -516,9 +918,19 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       }
       return ('done', short.isNotEmpty ? '' : loc.t('note.useTitleAsShort'));
     case 'description':
-      return str('description').isNotEmpty
-          ? ('done', '')
-          : ('skip', loc.t('note.noDescription'));
+      final desc = str('description');
+      if (desc.isEmpty) return ('skip', loc.t('note.noDescription'));
+      if (step.limit > 0 && desc.length > step.limit) {
+        return (
+          'fail',
+          loc.t('note.fieldOver', {
+            'label': loc.t(step.labelKey, step.labelParams),
+            'n': desc.length,
+            'limit': step.limit,
+          }),
+        );
+      }
+      return ('done', '');
     case 'body':
       var body = str('description');
       var note = '';
@@ -527,21 +939,31 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
         note = loc.t('note.noBodyUseTitle');
       }
       if (body.isEmpty) return ('fail', loc.t('note.noBody'));
-      final limit = p.id == 'x'
-          ? (meta['x_char_limit'] as int? ?? 280)
-          : p.bodyLimit;
-      if (limit > 0 && body.length > limit) {
+      final int limit;
+      final int bodyLen;
+      if (p.id == 'x') {
+        limit = meta['x_char_limit'] as int? ?? 280;
+        bodyLen = xWeightedLen(body);
+      } else {
+        if (p.bodyLimit > 0 && step.limit > 0) {
+          limit = p.bodyLimit < step.limit ? p.bodyLimit : step.limit;
+        } else {
+          limit = p.bodyLimit > 0 ? p.bodyLimit : step.limit;
+        }
+        bodyLen = body.length;
+      }
+      if (limit > 0 && bodyLen > limit) {
         if (p.id == 'x' && asBool(meta['thread'])) {
           return (
             'done',
             loc.t('note.threadSplit', {
-              'n': (body.length + limit - 1) ~/ limit,
+              'n': (bodyLen + limit - 1) ~/ limit,
             }),
           );
         }
         return (
           'fail',
-          loc.t('note.bodyOver', {'n': body.length, 'limit': limit}),
+          loc.t('note.bodyOver', {'n': bodyLen, 'limit': limit}),
         );
       }
       return ('done', note);
@@ -554,11 +976,21 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           loc.t('note.overItems', {'n': tags.length, 'max': step.maxItems}),
         );
       }
+      if (p.id == 'youtube' && step.kind == 'tags' && tags.isNotEmpty) {
+        final totalChars = tags.join(',').length;
+        if (totalChars > 500) {
+          return ('fail', loc.t('note.ytTagsOver', {'n': totalChars}));
+        }
+      }
       if (tags.isNotEmpty) {
         return (
           'done',
           tags
-              .map((t) => step.kind == 'topics' ? '#$t' : t)
+              .map(
+                (t) => step.kind == 'topics'
+                    ? (p.id == 'weibo' ? '#$t#' : '#$t')
+                    : t,
+              )
               .join(loc.t('joiner')),
         );
       }
@@ -610,21 +1042,60 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
           '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
       if (!dt.isAfter(now))
         return ('fail', loc.t('note.scheduleExpired', {'time': label}));
+      final delta = dt.difference(now);
+      if (p.id == 'tiktok') {
+        if (delta < const Duration(minutes: 15)) {
+          return ('fail', loc.t('note.tiktokScheduleMin'));
+        }
+        if (delta > const Duration(days: 10)) {
+          return ('fail', loc.t('note.tiktokScheduleMax'));
+        }
+      } else if (p.id == 'instagram' && delta > const Duration(days: 75)) {
+        return ('fail', loc.t('note.instagramScheduleMax'));
+      }
       return ('done', loc.t('note.scheduleAt', {'time': label}));
     case 'opt_text':
       final v = str(step.key);
-      return v.isNotEmpty ? ('done', v) : ('skip', loc.t('note.keepDefault'));
+      if (v.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      if (step.limit > 0 && v.length > step.limit) {
+        return (
+          'fail',
+          loc.t('note.fieldOver', {
+            'label': loc.t(step.labelKey, step.labelParams),
+            'n': v.length,
+            'limit': step.limit,
+          }),
+        );
+      }
+      return ('done', v);
     case 'opt_select':
       final v = str(step.key);
       if (v.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      if (step.limit > 0 && v.length > step.limit) {
+        return (
+          'fail',
+          loc.t('note.fieldOver', {
+            'label': loc.t(step.labelKey, step.labelParams),
+            'n': v.length,
+            'limit': step.limit,
+          }),
+        );
+      }
       var label = loc.t('ytcat.$v');
       if (label == 'ytcat.$v') label = loc.optionLabel(v);
       if (label == 'opt.$v') label = v;
       return ('done', label);
     case 'opt_toggle':
-      return asBool(meta[step.key])
-          ? ('done', loc.t('note.on'))
-          : ('skip', loc.t('note.keepDefault'));
+      if (!asBool(meta[step.key])) {
+        return ('skip', loc.t('note.keepDefault'));
+      }
+      if (p.id == 'tiktok' && step.key == 'branded_content') {
+        final priv = str('privacy').toLowerCase();
+        if (_privatePrivacyValues.contains(priv)) {
+          return ('fail', loc.t('note.tiktokBrandedPrivate'));
+        }
+      }
+      return ('done', loc.t('note.on'));
     case 'opt_chips':
       final items = cleanListFor(step.key, meta[step.key]);
       if (items.isEmpty) return ('skip', loc.t('note.keepDefault'));
@@ -643,11 +1114,15 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
     case 'poll':
       final items = cleanListFor('poll_options', meta['poll_options']);
       if (items.isEmpty) return ('skip', loc.t('note.keepDefault'));
+      if (p.id == 'x' && ep.videoName != null) {
+        return ('fail', loc.t('note.xPollWithVideo'));
+      }
       final max = step.maxItems > 0 ? step.maxItems : items.length;
+      final itemLimit = step.limit > 0 ? step.limit : (p.id == 'x' ? 25 : 0);
       final ok =
           items.length >= 2 &&
           items.length <= max &&
-          (p.id != 'x' || items.every((t) => t.length <= 25));
+          (itemLimit == 0 || items.every((t) => t.length <= itemLimit));
       return ok
           ? ('done', loc.t('note.pollOk', {'n': items.length}))
           : ('fail', loc.t('note.pollBad', {'n': items.length, 'max': max}));
@@ -658,10 +1133,11 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
       var body = str('description');
       if (body.isEmpty) body = str('title');
       final limit = meta['x_char_limit'] as int? ?? p.bodyLimit;
-      if (limit > 0 && body.length > limit) {
+      final bodyLen = xWeightedLen(body);
+      if (limit > 0 && bodyLen > limit) {
         return (
           'done',
-          loc.t('note.threadSplit', {'n': (body.length + limit - 1) ~/ limit}),
+          loc.t('note.threadSplit', {'n': (bodyLen + limit - 1) ~/ limit}),
         );
       }
       return ('done', loc.t('note.on'));
@@ -672,23 +1148,25 @@ String _base(String? p) => (p ?? '').split(RegExp(r'[/\\]')).last;
 
 /// YouTube chapters: timestamp lines in the description must start
 /// at 00:00, number at least 3, ascend with gaps of 10s or more.
+/// Accepts optional leading markdown list bullets (-, *, •).
 (String, String) _ytChaptersStep(S loc, String description) {
-  final anyTs = RegExp(r'\d{1,2}:\d{2}(?::\d{2})?');
-  if (!anyTs.hasMatch(description)) {
-    return ('skip', loc.t('note.chaptersNone'));
-  }
-  final lineTs = RegExp(r'^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?=\s|$)');
+  final lineTs = RegExp(
+    r'^\s*[-*•]?\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?=\s|$|[-–—:：])',
+  );
   final secs = <int>[];
   for (final line in description.split('\n')) {
     final m = lineTs.firstMatch(line);
     if (m == null) continue;
-    final a = int.parse(m.group(1)!);
-    final b = int.parse(m.group(2)!);
-    final c = m.group(3) == null ? null : int.parse(m.group(3)!);
-    if (b >= 60 || (c != null && c >= 60)) {
+    final hours = m.group(1) == null ? 0 : int.parse(m.group(1)!);
+    final minutes = int.parse(m.group(2)!);
+    final seconds = int.parse(m.group(3)!);
+    if (minutes >= 60 || seconds >= 60) {
       return ('fail', loc.t('note.chaptersBad'));
     }
-    secs.add(c == null ? a * 60 + b : a * 3600 + b * 60 + c);
+    secs.add(hours * 3600 + minutes * 60 + seconds);
+  }
+  if (secs.isEmpty) {
+    return ('skip', loc.t('note.chaptersNone'));
   }
   var ok = secs.length >= 3 && secs.first == 0;
   for (var i = 1; ok && i < secs.length; i++) {
@@ -758,7 +1236,7 @@ String? classifyCover(String filename) {
   if (!{'.jpg', '.jpeg', '.png', '.webp'}.contains(ext)) return null;
   final stem = filename.substring(0, dot).trim();
   final m = RegExp(
-    r'^(?:封面|cover)[-_ ]?(4x3|3x4|16x9|4:3|3:4|16:9)?$',
+    r'^(?:封面|cover)[-_ ]?(4x3|3x4|16x9|6x7|4:3|3:4|16:9|6:7)?$',
     caseSensitive: false,
   ).firstMatch(stem);
   if (m == null) return null;

@@ -9,6 +9,10 @@ const state = {
   detailPid: null, detailValues: null, detailInitial: null,
   drafts: {},              // pid -> {values, initial} unsaved drafts (kept across platform switches)
   fillToastShownFor: null,
+  browser: null,           // GET /api/browser payload
+  installRunId: null,
+  installPollTimer: null,
+  waitingSince: {},        // `${runId}:${pid}` -> epoch ms when challenge waiting started
 };
 
 
@@ -83,6 +87,57 @@ const I18N = {
     sectionCover: "Cover", sectionDecl: "Declarations", sectionSchedule: "Schedule",
     selectedCheck: "✓ Selected", maxItems: "{label}: max {n}",
     statusRunning: "Filling", statusPending: "Ready to publish", statusFailed: "Failed",
+    statusNeedsHuman: "Needs human",
+    browserEngineTitle: "Browser engine", browserEngine: "Engine",
+    engineCamoucat: "Camoucat (default)", engineChrome: "Google Chrome",
+    engineChromium: "Playwright Chromium", engineCdp: "Local CDP (loopback)",
+    cdpUrl: "CDP URL", cdpUrlHint: "Loopback only: 127.0.0.1, localhost, or [::1]",
+    camoucatIdentity: "Camoucat identity",
+    camoucatIdentityHint: "Real host profile by default; telemetry always off, no proxy",
+    identityPassthrough: "Passthrough", identityPinned: "Pinned", identityRotate: "Rotate",
+    identityRotateWarn: "Warning: rotating device identity across sessions can trigger one-device-per-account risk control. Prefer Passthrough or Pinned.",
+    pacingLabel: "Pacing", pacingHint: "Controls concurrency and human-like pauses (Safe=1, Normal=2, Fast=3)",
+    pacingSafe: "Safe", pacingNormal: "Normal", pacingFast: "Fast",
+    browserEffective: "Effective engine: {engine}",
+    browserFallbackBanner: "Configured engine ({configured}) is unavailable ({reason}); falling back to {effective}.",
+    fallback_python_too_old: "requires Python >= 3.11",
+    fallback_not_installed: "Camoucat not installed",
+    fallback_browser_not_fetched: "Camoucat browser binary not fetched",
+    fallback_chrome_not_found: "Google Chrome not found",
+    installCamoucat: "Install Camoucat now", installingCamoucat: "Installing…",
+    installProgress: "Install log", installCamoucatDone: "Camoucat installed",
+    installCamoucatFail: "Camoucat install failed: {error}",
+    camoucatReady: "Installed & fetched ({version})",
+    camoucatNotInstalled: "Not installed (requires Python >= 3.11)",
+    camoucatBrowserMissing: "Package installed; browser binary not fetched",
+    camoucatPythonTooOld: "Current Python < 3.11; switch to Python 3.11+ to install",
+    browserSettingsBtn: "Browser settings",
+    autoResumeLabel: "Auto-resume after manual verification",
+    autoResumeSub: "Off by default (recommended). Requires risk confirmation.",
+    autoResumeRiskTitle: "Enable auto-resume after verification?",
+    autoResumeRiskBody: "When enabled, Fama automatically continues filling after you manually complete a CAPTCHA or sign-in check. Risk warning: resuming automation immediately after verification may be flagged as unusual behavior by platforms, leading to more frequent challenges, rate limiting, feature restrictions, or account suspension. Fama does not and cannot solve any CAPTCHA for you. You assume all account and content risks. Keeping this off is recommended.",
+    autoResumeRiskConfirm: "I understand, enable",
+    autoResumeEnabled: "Auto-resume enabled", autoResumeDisabled: "Auto-resume disabled",
+    waitingAutoResume: "Waiting for you to finish verification (will continue automatically)",
+    waitingCountdown: "Remaining {time}",
+    viewTab: "View tab", retryAfterVerify: "Retry after verifying",
+    challengeActionHint: "Complete this verification manually in the opened browser tab, then retry. Fama never solves or bypasses challenges.",
+    challengeBrowserUnsupportedHint: "This site rejected the current browser engine. Switch Engine to Google Chrome in Settings and retry.",
+    challengeSnapshot: "Redacted snapshot: {name}",
+    challengeKind_login_wall: "Sign-in required",
+    challengeKind_google_insecure_browser: "Google browser check",
+    challengeKind_captcha_slider: "Slider verification",
+    challengeKind_captcha_click: "Click CAPTCHA",
+    challengeKind_captcha_turnstile: "Turnstile check",
+    challengeKind_captcha_arkose: "Arkose challenge",
+    challengeKind_sms_or_2fa: "SMS / 2FA verification",
+    challengeKind_qr_verify: "QR verification",
+    challengeKind_rate_limit: "Rate limited",
+    challengeKind_account_restricted: "Account restricted",
+    challengeKind_browser_unsupported: "Browser unsupported",
+    fillSummaryNeedsHuman: "{ok} ready, {nh} need human verification, {bad} failed",
+    preflightWarningsTitle: "Preflight warnings",
+    sectionOptions: "Options", sectionInteraction: "Interaction", sectionPrivacy: "Privacy", sectionSettings: "Settings",
     calibTitle: "Selector calibration", calibSnapshots: "Failure snapshots",
     calibHint: "Inspect saved snapshots to propose and save safe CSS selectors.",
     calibNone: "No failure snapshots saved yet.", calibInspect: "Inspect",
@@ -160,6 +215,57 @@ const I18N = {
     sectionCover: "封面", sectionDecl: "声明", sectionSchedule: "定时",
     selectedCheck: "✓ 已选", maxItems: "{label}最多 {n} 个",
     statusRunning: "填写中", statusPending: "待发布", statusFailed: "失败",
+    statusNeedsHuman: "需要人工处理",
+    browserEngineTitle: "浏览器引擎", browserEngine: "引擎",
+    engineCamoucat: "Camoucat（默认）", engineChrome: "Google Chrome",
+    engineChromium: "Playwright Chromium", engineCdp: "本地 CDP（仅回环）",
+    cdpUrl: "CDP 地址", cdpUrlHint: "仅允许本机回环地址：127.0.0.1、localhost 或 [::1]",
+    camoucatIdentity: "Camoucat 设备指纹模式",
+    camoucatIdentityHint: "默认直通本机环境；遥测强制关闭，无代理功能",
+    identityPassthrough: "直通本机", identityPinned: "固定指纹", identityRotate: "每次轮换",
+    identityRotateWarn: "警告：频繁轮换设备指纹可能触发平台「一机一号」风控，导致额外验证或限流。建议保持「直通本机」或「固定指纹」。",
+    pacingLabel: "填写节奏", pacingHint: "控制最大并发与拟人停顿（安全=1、普通=2、快速=3）",
+    pacingSafe: "安全", pacingNormal: "普通", pacingFast: "快速",
+    browserEffective: "当前生效引擎：{engine}",
+    browserFallbackBanner: "已选引擎（{configured}）当前不可用（{reason}），已自动回退至 {effective}。",
+    fallback_python_too_old: "需要 Python >= 3.11",
+    fallback_not_installed: "未安装 Camoucat",
+    fallback_browser_not_fetched: "未下载 Camoucat 浏览器内核",
+    fallback_chrome_not_found: "未检测到本机 Google Chrome",
+    installCamoucat: "立即安装 Camoucat", installingCamoucat: "安装中…",
+    installProgress: "安装日志", installCamoucatDone: "Camoucat 安装完成",
+    installCamoucatFail: "Camoucat 安装失败：{error}",
+    camoucatReady: "已安装并就绪（{version}）",
+    camoucatNotInstalled: "未安装（需要 Python >= 3.11）",
+    camoucatBrowserMissing: "包已安装，浏览器内核尚未下载",
+    camoucatPythonTooOld: "当前 Python < 3.11，请切换至 Python 3.11+ 后安装",
+    browserSettingsBtn: "浏览器设置",
+    autoResumeLabel: "验证完成后自动继续填写",
+    autoResumeSub: "默认关闭（建议保持关闭），开启需确认风险提示。",
+    autoResumeRiskTitle: "确认开启验证后自动继续？",
+    autoResumeRiskBody: "开启后，你手动完成验证码/登录验证后，朱雀会自动继续填写。风险提示：验证刚通过就立刻继续自动化操作，可能被平台判定为异常行为，导致更频繁的验证、限流、功能受限甚至封号；朱雀不会也不能替你完成任何验证码。账号与内容风险由你自行承担。建议保持关闭。",
+    autoResumeRiskConfirm: "我已知晓风险，开启",
+    autoResumeEnabled: "已开启验证后自动继续", autoResumeDisabled: "已关闭验证后自动继续",
+    waitingAutoResume: "等待你完成验证（完成后自动继续）",
+    waitingCountdown: "剩余 {time}",
+    viewTab: "查看标签页", retryAfterVerify: "验证后重试",
+    challengeActionHint: "请在打开的浏览器标签页中手动完成验证后再点击重试。朱雀绝不代过或绕过验证码。",
+    challengeBrowserUnsupportedHint: "当前站点提示不支持此浏览器引擎，请在设置中切换为 Google Chrome 后重试。",
+    challengeSnapshot: "已脱敏快照：{name}",
+    challengeKind_login_wall: "需要登录",
+    challengeKind_google_insecure_browser: "Google 浏览器安全拦截",
+    challengeKind_captcha_slider: "滑块验证",
+    challengeKind_captcha_click: "点选验证",
+    challengeKind_captcha_turnstile: "Turnstile 人机校验",
+    challengeKind_captcha_arkose: "Arkose 验证",
+    challengeKind_sms_or_2fa: "短信 / 二次验证",
+    challengeKind_qr_verify: "扫码验证",
+    challengeKind_rate_limit: "操作过于频繁 / 限流",
+    challengeKind_account_restricted: "账号受限",
+    challengeKind_browser_unsupported: "浏览器不受支持",
+    fillSummaryNeedsHuman: "{ok} 个待发布，{nh} 个需人工处理，{bad} 个失败",
+    preflightWarningsTitle: "预检提醒",
+    sectionOptions: "选项", sectionInteraction: "互动", sectionPrivacy: "可见性", sectionSettings: "设置",
     calibTitle: "选择器校准", calibSnapshots: "失败快照",
     calibHint: "检查本地保存的页面快照，生成并保存安全的 CSS 选择器。",
     calibNone: "暂无失败快照。", calibInspect: "解析",
@@ -199,11 +305,41 @@ const t = (key, params = {}) => {
 const loc = (obj, base) => (obj && (obj[base + "_" + lang] || obj[base])) || "";
 const pName = (p) => loc(p, "name");
 const categoryLabel = (v) => (lang === "en" ? (CATEGORY_EN[v] || v) : v);
-const STATUS_KEY_BY_TEXT = { "填写中": "running", "待发布": "pending", "失败": "failed",
-  "Filling": "running", "Ready to publish": "pending", "Failed": "failed" };
+const STATUS_KEY_BY_TEXT = {
+  "填写中": "running", "待发布": "pending", "失败": "failed", "需要人工处理": "needs_human",
+  "Filling": "running", "Ready to publish": "pending", "Failed": "failed", "Needs human": "needs_human",
+};
+const STATUS_I18N_KEY = {
+  running: "statusRunning",
+  pending: "statusPending",
+  failed: "statusFailed",
+  needs_human: "statusNeedsHuman",
+};
 const statusLabel = (card) => {
   const key = card.status_key || STATUS_KEY_BY_TEXT[card.status];
-  return key ? t("status" + key[0].toUpperCase() + key.slice(1)) : (card.status || "");
+  return (key && STATUS_I18N_KEY[key]) ? t(STATUS_I18N_KEY[key]) : (card.status || "");
+};
+const ENGINE_LABEL_KEY = {
+  camoucat: "engineCamoucat",
+  chrome: "engineChrome",
+  chromium: "engineChromium",
+  cdp: "engineCdp",
+};
+const engineLabel = (id) => (ENGINE_LABEL_KEY[id] ? t(ENGINE_LABEL_KEY[id]) : String(id || ""));
+const fallbackReasonLabel = (reason) => {
+  if (!reason) return "";
+  const k = "fallback_" + reason;
+  return (I18N[lang] && I18N[lang][k]) || (I18N.en && I18N.en[k]) || reason;
+};
+const challengeKindLabel = (kind) => {
+  const k = "challengeKind_" + kind;
+  return (I18N[lang] && I18N[lang][k]) || (I18N.en && I18N.en[k]) || String(kind || "");
+};
+const fmtCountdown = (sec) => {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 };
 function applyStaticI18n() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
@@ -301,6 +437,7 @@ function renderState(data) {
   $("playwright-note").textContent = pw.available
     ? t("pwNote")
     : (pw.message || "");
+  if (data.browser) renderBrowserStatus(data.browser);
   if (!state.episodes.find((e) => e.id === state.selectedId)) {
     state.selectedId = state.episodes.length ? state.episodes[0].id : null;
   }
@@ -647,7 +784,14 @@ $("btn-validate").addEventListener("click", async () => {
     { episode_id: state.selectedId, platforms: selectedPlatforms() });
   if (!data.ok) return toastError(data.message);
   const mark = { ok: "✓", warn: "!", error: "✗" };
-  $("validate-result").innerHTML = '<div class="checks">' + data.checks.map((c) => `
+  const checkDetails = new Set((data.checks || []).map((c) => c.detail || ""));
+  const pf = (data.preflight_warnings || []).filter((w) => !checkDetails.has(w));
+  const pfHtml = pf.length
+    ? `<div class="preflight-warnings"><strong>${esc(t("preflightWarningsTitle"))}</strong>` +
+      pf.map((w) => `<div class="preflight-item"><span>!</span><span>${esc(w)}</span></div>`).join("") +
+      "</div>"
+    : "";
+  $("validate-result").innerHTML = pfHtml + '<div class="checks">' + data.checks.map((c) => `
     <div class="item"><span class="mark-${c.level}">${mark[c.level]}</span>
       <div class="min0"><strong>${esc(c.label)}</strong>
       ${c.detail ? `<div class="detail">${esc(c.detail)}</div>` : ""}</div></div>`).join("") + "</div>";
@@ -668,13 +812,77 @@ function renderRun(run) {
   $("progress-state").textContent =
     run.status === "running" ? t("filling") : t("finishedAt", { time });
   $("btn-fill").disabled = run.status === "running";
+  const runWarnEl = $("run-warnings");
+  if (runWarnEl) {
+    const rWarnings = run.warnings || [];
+    if (rWarnings.length) {
+      runWarnEl.classList.remove("hidden");
+      runWarnEl.innerHTML = rWarnings.map((w) =>
+        `<div class="preflight-item"><span>!</span><span>${esc(w)}</span></div>`).join("");
+    } else {
+      runWarnEl.classList.add("hidden");
+      runWarnEl.innerHTML = "";
+    }
+  }
   const mark = { done: "✓", skip: "–", fail: "✗" };
   $("progress-cards").innerHTML = run.platforms.map((card) => {
     const p = state.platforms.find((x) => x.id === card.id) || { id: card.id, name: card.name };
     const skey = card.status_key || STATUS_KEY_BY_TEXT[card.status];
     const cls = skey === "pending" ? "done"
               : skey === "failed" ? "failed"
+              : skey === "needs_human" ? "needs-human"
               : skey === "running" ? "running" : "";
+    const ch = card.challenge || null;
+    const waitKey = `${run.id}:${card.id}`;
+    let challengeHtml = "";
+    if (skey === "needs_human" || ch) {
+      const kind = (ch && ch.kind) || "";
+      const detail = (ch && ch.detail) || "";
+      const snap = (ch && ch.snapshot) || "";
+      const waiting = !!(card.waiting || (ch && ch.waiting));
+      let waitingHtml = "";
+      if (waiting) {
+        const timeoutS = Number((ch && ch.timeout_s) || 600);
+        const startedMs = ch && ch.wait_started_at ? Date.parse(ch.wait_started_at) : NaN;
+        if (!Number.isNaN(startedMs)) {
+          state.waitingSince[waitKey] = startedMs;
+        } else if (!state.waitingSince[waitKey]) {
+          state.waitingSince[waitKey] = Date.now();
+        }
+        const elapsed = (Date.now() - state.waitingSince[waitKey]) / 1000;
+        const remain = (ch && typeof ch.wait_remaining_s === "number")
+          ? ch.wait_remaining_s
+          : Math.max(0, timeoutS - elapsed);
+        waitingHtml = `<div class="challenge-waiting">
+          <span>${esc(t("waitingAutoResume"))}</span>
+          <code>${esc(t("waitingCountdown", { time: fmtCountdown(remain) }))}</code>
+        </div>`;
+      } else {
+        delete state.waitingSince[waitKey];
+      }
+      const refusedMsg = card.retry_refused && card.retry_refused.message
+        ? `<div class="challenge-detail">${esc(card.retry_refused.message)}</div>`
+        : "";
+      const hint = kind === "browser_unsupported"
+        ? t("challengeBrowserUnsupportedHint")
+        : t("challengeActionHint");
+      challengeHtml = `<div class="challenge-box">
+        <div class="challenge-head">
+          ${kind ? `<span class="challenge-kind">${esc(challengeKindLabel(kind))}</span>` : ""}
+        </div>
+        ${waitingHtml}
+        ${detail ? `<div class="challenge-detail">${esc(detail)}</div>` : ""}
+        ${refusedMsg}
+        ${snap ? `<div class="challenge-snap">${esc(t("challengeSnapshot", { name: snap }))}</div>` : ""}
+        <div class="challenge-hint">${esc(hint)}</div>
+        <div class="challenge-actions">
+          <button class="btn outline small" data-view="${esc(card.id)}">${esc(t("viewTab"))}</button>
+          <button class="btn primary small" data-retry="${esc(card.id)}">${esc(t("retryAfterVerify"))}</button>
+        </div>
+      </div>`;
+    } else {
+      delete state.waitingSince[waitKey];
+    }
     return `
     <div class="platform-card ${cls}">
       <div class="head">
@@ -686,6 +894,7 @@ function renderRun(run) {
           <button class="btn ghost small" data-retry="${esc(card.id)}">${t("retry")}</button>
         </span>
       </div>
+      ${challengeHtml}
       <div class="steps">${card.steps.map((s) => `
         <div class="step ${s.status}">
           <span class="mark">${mark[s.status]}</span>
@@ -728,9 +937,14 @@ function renderRun(run) {
     state.fillToastShownFor = run.id + run.finished_at;
     const keyOf = (c) => c.status_key || STATUS_KEY_BY_TEXT[c.status];
     const ok = run.platforms.filter((c) => keyOf(c) === "pending").length;
+    const nh = run.platforms.filter((c) => keyOf(c) === "needs_human").length;
     const bad = run.platforms.filter((c) => keyOf(c) === "failed").length;
-    toast(bad ? t("fillSummaryBad", { ok, bad }) : t("fillSummaryOk", { ok }),
-          bad ? "error" : "success", 7000);
+    if (nh) {
+      toast(t("fillSummaryNeedsHuman", { ok, nh, bad }), "error", 8000);
+    } else {
+      toast(bad ? t("fillSummaryBad", { ok, bad }) : t("fillSummaryOk", { ok }),
+            bad ? "error" : "success", 7000);
+    }
   }
 }
 
@@ -756,9 +970,18 @@ $("btn-fill").addEventListener("click", async () => {
   const platforms = selectedPlatforms();
   if (!platforms.length) return toastError(t("noPlatformToast"));
   if (!confirm(t("fillConfirm"))) return;
+  const browserPayload = state.browser && state.browser.settings
+    ? {
+        engine: state.browser.settings.engine,
+        identity: state.browser.settings.identity,
+        pacing: state.browser.settings.pacing,
+        cdp_url: state.browser.settings.cdp_url || "",
+      }
+    : undefined;
   const data = await api("/api/fill", {
     episode_id: state.selectedId, platforms,
     parallel: state.parallel, debug: $("opt-debug").checked,
+    ...(browserPayload ? { browser: browserPayload } : {}),
   });
   if (!data.ok) return toastError(data.message);
   showSheetSection("progress-section");
@@ -989,18 +1212,46 @@ function fieldHtml(p, f) {
 
 /* Fields grouped macOS Settings-style, inset grouped */
 function groupedFieldsHtml(p) {
-  const bucket = (f) =>
-    f.type === "cover" ? "sectionCover"
-    : f.type === "datetime" ? "sectionSchedule"
-    : (f.type === "toggle" || f.key.startsWith("declarations") ||
-       ["privacy", "save_permission", "chapters"].includes(f.key)) ? "sectionDecl"
-    : "sectionCopy";
-  const order = ["sectionCopy", "sectionCover", "sectionDecl", "sectionSchedule"];
-  return order.map((titleKey) => {
+  const sectionKeyMap = {
+    copy: "sectionCopy",
+    cover: "sectionCover",
+    declarations: "sectionDecl",
+    decl: "sectionDecl",
+    declaration: "sectionDecl",
+    privacy: "sectionPrivacy",
+    interaction: "sectionInteraction",
+    options: "sectionOptions",
+    settings: "sectionSettings",
+    schedule: "sectionSchedule",
+  };
+  const bucket = (f) => {
+    if (f.section) {
+      const norm = String(f.section).trim().toLowerCase();
+      return sectionKeyMap[norm] || f.section;
+    }
+    return f.type === "cover" ? "sectionCover"
+      : f.type === "datetime" ? "sectionSchedule"
+      : (f.type === "toggle" || f.key.startsWith("declarations") ||
+         ["privacy", "save_permission", "chapters"].includes(f.key)) ? "sectionDecl"
+      : "sectionCopy";
+  };
+  const baseOrder = [
+    "sectionCopy", "sectionCover", "sectionDecl",
+    "sectionPrivacy", "sectionInteraction", "sectionOptions",
+    "sectionSettings", "sectionSchedule",
+  ];
+  const seen = new Set(baseOrder);
+  const extraOrder = [];
+  p.fields.forEach((f) => {
+    const b = bucket(f);
+    if (!seen.has(b)) { seen.add(b); extraOrder.push(b); }
+  });
+  return [...baseOrder, ...extraOrder].map((titleKey) => {
     const fs = p.fields.filter((f) => bucket(f) === titleKey);
     if (!fs.length) return "";
+    const heading = (I18N[lang] && I18N[lang][titleKey]) || (I18N.en && I18N.en[titleKey]) || titleKey;
     return `<section class="form-section">
-      <h3 class="form-section-title">${t(titleKey)}</h3>
+      <h3 class="form-section-title">${esc(heading)}</h3>
       <div class="form-group">${fs.map((f) => fieldHtml(p, f)).join("")}</div>
     </section>`;
   }).join("");
@@ -1023,6 +1274,23 @@ function renderDetail() {
     ? `<div class="drawer-issues">${r.issues.map((i) =>
         `<div class="drawer-issue"><span class="mark-error">✗</span><span><strong>${esc(i.label)}</strong> · ${esc(i.note)}</span></div>`).join("")}</div>`
     : `<div class="drawer-ready">✓ ${t("ready")}</div>`;
+  const preflightItems = [];
+  const mw = (state.detail.media_warnings && state.detail.media_warnings[pid]) || [];
+  mw.forEach((item) => {
+    const msg = typeof item === "string" ? item : (item.detail || item.message || item.label || "");
+    if (msg) preflightItems.push(msg);
+  });
+  const q = state.detail.quota && state.detail.quota[pid];
+  if (q && typeof q === "object") {
+    [...(q.blockers || []), ...(q.warnings || [])].forEach((item) => {
+      const msg = typeof item === "string" ? item : (item.detail || item.message || item.label || "");
+      if (msg) preflightItems.push(msg);
+    });
+  }
+  const preflightHtml = preflightItems.length
+    ? `<div class="preflight-warnings"><strong>${esc(t("preflightWarningsTitle"))}</strong>${preflightItems.map((m) =>
+        `<div class="preflight-item"><span>!</span><span>${esc(m)}</span></div>`).join("")}</div>`
+    : "";
   $("detail-content").innerHTML = `
     <div class="drawer-header" style="--brand:${color}">
       <div class="drawer-header-top">
@@ -1043,7 +1311,8 @@ function renderDetail() {
     </div>
     <div class="drawer-body">
       ${issues}
-            ${groupedFieldsHtml(p)}
+      ${preflightHtml}
+      ${groupedFieldsHtml(p)}
     </div>
     <div class="drawer-footer">
       <button class="btn ghost" id="detail-revert">${t("revert")}</button>
@@ -1182,6 +1451,155 @@ async function saveDetail() {
 }
 
 
+/* ------------------------------------------------------------ browser engine settings & install */
+function renderBrowserStatus(data) {
+  if (!data) return;
+  state.browser = data;
+  const s = data.settings || {};
+  const eng = s.engine || "camoucat";
+  const ident = s.identity || "passthrough";
+  const pac = s.pacing || "safe";
+  const cdp = s.cdp_url || "";
+  const autoRes = !!s.auto_resume;
+  const eff = data.effective_engine || eng;
+  const fb = data.fallback_reason || "";
+  const cam = data.camoucat || {};
+  const isFallback = !!(fb && eff !== eng);
+
+  const engSel = $("set-browser-engine");
+  if (engSel) engSel.value = eng;
+  const cdpRow = $("row-cdp-url");
+  if (cdpRow) cdpRow.classList.toggle("hidden", eng !== "cdp");
+  const cdpInput = $("set-cdp-url");
+  if (cdpInput && document.activeElement !== cdpInput) cdpInput.value = cdp;
+  const identRow = $("row-camoucat-identity");
+  if (identRow) identRow.classList.toggle("hidden", eng !== "camoucat");
+  const identSeg = $("set-browser-identity");
+  if (identSeg) identSeg.querySelectorAll("button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.value === ident));
+  const rotWarn = $("identity-rotate-warn");
+  if (rotWarn) rotWarn.classList.toggle("hidden", !(eng === "camoucat" && ident === "rotate"));
+  const pacSeg = $("set-browser-pacing");
+  if (pacSeg) pacSeg.querySelectorAll("button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.value === pac));
+  const arBox = $("set-auto-resume");
+  if (arBox) arBox.checked = autoRes;
+
+  const effSub = $("browser-effective-sub");
+  if (effSub) effSub.textContent = t("browserEffective", { engine: engineLabel(eff) });
+
+  const camStatusEl = $("camoucat-install-status");
+  if (camStatusEl) {
+    if (cam.installed && cam.browser_fetched) {
+      camStatusEl.textContent = t("camoucatReady", { version: cam.version || "ok" });
+    } else if (!cam.python_ok) {
+      camStatusEl.textContent = t("camoucatPythonTooOld");
+    } else if (cam.installed && !cam.browser_fetched) {
+      camStatusEl.textContent = t("camoucatBrowserMissing");
+    } else {
+      camStatusEl.textContent = t("camoucatNotInstalled");
+    }
+  }
+
+  const bannerMsg = isFallback
+    ? t("browserFallbackBanner", {
+        configured: engineLabel(eng),
+        reason: fallbackReasonLabel(fb),
+        effective: engineLabel(eff),
+      })
+    : t("browserEffective", { engine: engineLabel(eff) });
+
+  const statusCard = $("browser-status-banner");
+  if (statusCard) {
+    statusCard.classList.toggle("is-fallback", isFallback);
+    statusCard.innerHTML = `<span>${esc(bannerMsg)}</span>`;
+  }
+
+  const mainBanner = $("browser-fallback-banner");
+  if (mainBanner) {
+    if (isFallback) {
+      const canInstall = eng === "camoucat" && cam.python_ok && !(cam.installed && cam.browser_fetched);
+      mainBanner.classList.remove("hidden");
+      mainBanner.innerHTML = `<span>${esc(bannerMsg)}</span>
+        <span class="btns">
+          ${canInstall ? `<button type="button" class="btn primary small" id="btn-banner-install-camoucat">${esc(t("installCamoucat"))}</button>` : ""}
+          <button type="button" class="btn outline small" id="btn-banner-browser-settings">${esc(t("browserSettingsBtn"))}</button>
+        </span>`;
+      const bInst = $("btn-banner-install-camoucat");
+      if (bInst) bInst.addEventListener("click", () => {
+        $("btn-settings").click();
+        startCamoucatInstall();
+      });
+      const bSet = $("btn-banner-browser-settings");
+      if (bSet) bSet.addEventListener("click", () => $("btn-settings").click());
+    } else {
+      mainBanner.classList.add("hidden");
+      mainBanner.innerHTML = "";
+    }
+  }
+}
+
+async function loadBrowserStatus() {
+  const data = await api("/api/browser");
+  if (data && data.ok) renderBrowserStatus(data);
+}
+
+async function saveBrowserSetting(patch, successToast = "") {
+  const data = await api("/api/browser", patch);
+  if (!data.ok) {
+    toastError(data.message || data.error || "Failed");
+    if (state.browser) renderBrowserStatus(state.browser);
+    return false;
+  }
+  renderBrowserStatus(data);
+  if (successToast) toast(successToast, "success");
+  return true;
+}
+
+function pollInstallRun(runId) {
+  state.installRunId = runId;
+  clearInterval(state.installPollTimer);
+  const btn = $("btn-install-camoucat");
+  const box = $("camoucat-install-box");
+  const logEl = $("camoucat-install-log");
+  const stateEl = $("camoucat-install-state");
+  if (box) box.classList.remove("hidden");
+  if (btn) btn.disabled = true;
+  if (stateEl) stateEl.textContent = t("installingCamoucat");
+
+  const tick = async () => {
+    const data = await api(`/api/run?id=${encodeURIComponent(runId)}`);
+    if (!data.ok) {
+      clearInterval(state.installPollTimer);
+      if (btn) btn.disabled = false;
+      return;
+    }
+    const run = data.run || {};
+    if (logEl) {
+      logEl.textContent = (run.log || []).join("\n");
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    if (run.status !== "running") {
+      clearInterval(state.installPollTimer);
+      if (btn) btn.disabled = false;
+      const ok = run.status === "done";
+      const err = (run.result && run.result.error) || "";
+      if (stateEl) stateEl.textContent = ok ? t("installCamoucatDone") : t("installCamoucatFail", { error: err || "error" });
+      await loadBrowserStatus();
+      toast(ok ? t("installCamoucatDone") : t("installCamoucatFail", { error: err || "error" }),
+            ok ? "success" : "error", 7000);
+    }
+  };
+  tick();
+  state.installPollTimer = setInterval(tick, 600);
+}
+
+async function startCamoucatInstall() {
+  const data = await api("/api/browser/install", { target: "camoucat" });
+  if (!data.ok) return toastError(data.message || data.error || "Install failed");
+  pollInstallRun(data.run_id);
+}
+
 /* ------------------------------------------------------------ settings (appearance / fill defaults) */
 (function initSettings() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1245,6 +1663,68 @@ async function saveDetail() {
     savePref("glass", e.target.value);
   });
 
+  /* ---- Browser engine controls + C8 auto-resume risk modal ---- */
+  const engSel = $("set-browser-engine");
+  if (engSel) engSel.addEventListener("change", () =>
+    saveBrowserSetting({ engine: engSel.value }, t("saved")));
+  const identSeg = $("set-browser-identity");
+  if (identSeg) identSeg.querySelectorAll("button").forEach((b) =>
+    b.addEventListener("click", () =>
+      saveBrowserSetting({ identity: b.dataset.value }, t("saved"))));
+  const pacSeg = $("set-browser-pacing");
+  if (pacSeg) pacSeg.querySelectorAll("button").forEach((b) =>
+    b.addEventListener("click", () =>
+      saveBrowserSetting({ pacing: b.dataset.value }, t("saved"))));
+  const saveCdp = () => {
+    const inp = $("set-cdp-url");
+    if (inp) saveBrowserSetting({ cdp_url: inp.value.trim() }, t("saved"));
+  };
+  const cdpSaveBtn = $("btn-cdp-save");
+  if (cdpSaveBtn) cdpSaveBtn.addEventListener("click", saveCdp);
+  const cdpInput = $("set-cdp-url");
+  if (cdpInput) cdpInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); saveCdp(); }
+  });
+  const installBtn = $("btn-install-camoucat");
+  if (installBtn) installBtn.addEventListener("click", startCamoucatInstall);
+
+  const closeAutoResumeModal = (revertCheckbox = true) => {
+    $("auto-resume-modal").classList.remove("open");
+    setTimeout(() => {
+      $("auto-resume-modal").classList.add("hidden");
+      $("auto-resume-backdrop").classList.add("hidden");
+    }, 200);
+    if (revertCheckbox) {
+      const box = $("set-auto-resume");
+      if (box) box.checked = !!(state.browser && state.browser.settings && state.browser.settings.auto_resume);
+    }
+  };
+  const openAutoResumeModal = () => {
+    $("auto-resume-backdrop").classList.remove("hidden");
+    $("auto-resume-modal").classList.remove("hidden");
+    requestAnimationFrame(() => $("auto-resume-modal").classList.add("open"));
+  };
+  const arCheck = $("set-auto-resume");
+  if (arCheck) arCheck.addEventListener("change", async () => {
+    if (arCheck.checked) {
+      arCheck.checked = false; // stays off until user explicitly confirms risk dialog
+      openAutoResumeModal();
+    } else {
+      await saveBrowserSetting({ auto_resume: false }, t("autoResumeDisabled"));
+    }
+  });
+  const arCancel = $("auto-resume-cancel");
+  if (arCancel) arCancel.addEventListener("click", () => closeAutoResumeModal(true));
+  const arBackdrop = $("auto-resume-backdrop");
+  if (arBackdrop) arBackdrop.addEventListener("click", () => closeAutoResumeModal(true));
+  const arConfirm = $("auto-resume-confirm");
+  if (arConfirm) arConfirm.addEventListener("click", async () => {
+    closeAutoResumeModal(false);
+    const ok = await saveBrowserSetting(
+      { auto_resume: true, accept_risk: true }, t("autoResumeEnabled"));
+    if (!ok && arCheck) arCheck.checked = false;
+  });
+
   /* ---- Language: English by default, choice persisted ---- */
   const langSeg = $("set-language");
   if (langSeg) langSeg.querySelectorAll("button").forEach((btn) =>
@@ -1253,6 +1733,7 @@ async function saveDetail() {
       lang = btn.dataset.value === "zh" ? "zh" : "en";
       savePref("lang", lang);
       applyStaticI18n();
+      if (state.browser) renderBrowserStatus(state.browser);
       const glass = $("set-glass");
       if (glass) glass.dispatchEvent(new Event("input"));
       await refresh();   // server-localized labels/notes in the new language
@@ -1332,6 +1813,7 @@ async function saveDetail() {
     $("settings-modal").classList.remove("hidden");
     $("settings-backdrop").classList.remove("hidden");
     requestAnimationFrame(() => $("settings-modal").classList.add("open"));
+    loadBrowserStatus();
     loadCalibration();
   };
   const close = () => {
@@ -1343,9 +1825,16 @@ async function saveDetail() {
   $("settings-close").addEventListener("click", close);
   $("settings-backdrop").addEventListener("click", close);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("settings-modal").classList.contains("hidden")) close();
+    if (e.key === "Escape") {
+      if (!$("auto-resume-modal").classList.contains("hidden")) {
+        closeAutoResumeModal(true);
+      } else if (!$("settings-modal").classList.contains("hidden")) {
+        close();
+      }
+    }
   });
 })();
 
 applyStaticI18n();
 refresh();
+loadBrowserStatus();

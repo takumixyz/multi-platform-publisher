@@ -23,20 +23,31 @@ example, error recovery. If your harness has a skills directory, copy
   `pip install playwright && playwright install chromium`.
   No CLI available? The skill bundles a fallback wrapper:
   `FAMA_HOME=<repo root> python3 skills/fama/scripts/fama.py doctor`.
-- **MCP**: `fama mcp` (stdio, 22 tools with `ToolAnnotations` and
+- **MCP**: `fama mcp` (stdio, 25 tools with `ToolAnnotations` and
   `notifications/progress`, fill dry-run by default).
   Config: `{"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}`.
   Details: [docs/agent-api.md](docs/agent-api.md).
 - **Python API**: `publisher.agent_api` — same operations, structured
   envelopes. Schemas in `docs/schemas/`, examples in `examples/agent/`.
 - Useful CLI commands include `scan`, `plan`, `batch-plan`, `override`,
-  `copy`, `fill`, `links`, `selectors`, `watch`, and `history` (see [docs/cli.md](docs/cli.md)).
+  `copy`, `fill`, `browser`, `links`, `selectors`, `watch`, and `history`
+  (see [docs/cli.md](docs/cli.md)).
+- **Browser engine**: defaults to `camoucat` (`telemetry=False`,
+  `identity=passthrough`, requires Python ≥ 3.11) with automatic fallback
+  `chrome` → `chromium` (never Microsoft Edge). Check/configure with
+  `fama browser status|set|install`; pacing defaults to `safe` (max 1 tab).
 
 ## Hard rules (non-negotiable)
 
 - **Fill only, never publish.** Never click Publish or schedule-confirm
   on any platform, never claim something was published. Filled pages
   stay open; the user reviews and publishes themselves.
+- **Zero CAPTCHA/challenge bypass.** Never solve, click through, or retry
+  CAPTCHAs, sliders, SMS, 2FA, QR, Turnstile, or Arkose. When a platform hits
+  a challenge (`status_key: "needs_human"`), hand off to the user to resolve
+  manually in the opened browser tab. Optional `auto_resume_after_verify`
+  defaults off and requires explicit user risk acceptance (`--accept-risk` /
+  `accept_risk=true`).
 - **AI disclosure is opt-in.** `declarations.ai_generated` /
   `declaration` / `ai_label` default off/unset. Set them only when the
   user explicitly asks; never pre-check, never nag, never block on it.

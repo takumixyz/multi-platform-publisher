@@ -1,9 +1,9 @@
 import json
-import os
+import re
 import struct
 import tempfile
-import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from publisher.sample import make_sample
@@ -108,7 +108,6 @@ class TestScanAndValidate(unittest.TestCase):
         self.assertTrue(any(c["label"] == "防重复发布" for c in checks))
 
     def test_validate_x_thread_suppresses_body_limit_and_surfaces_platform_checks(self):
-        import re
         cjk = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / "ep"
@@ -124,15 +123,56 @@ class TestScanAndValidate(unittest.TestCase):
                 },
             }), encoding="utf-8")
             ep = {"path": str(d), "video": str(d / "video.mp4"), "covers": {}}
-            checks = validate_episode(ep, ["x", "youtube", "bilibili"], lang="en")
+            checks = validate_episode(ep, ["x", "youtube", "bilibili"],
+                                      lang="en", include_quota=False)
             labels = {c["label"]: c for c in checks}
             # X thread enabled -> no X text over-limit warning
             self.assertNotIn("X text", labels)
             # Platform-specific checks surfaced in English with no CJK
             self.assertIn("X · Poll options", labels)
+            self.assertEqual(labels["X · Poll options"]["level"], "error")
             self.assertIn("YouTube · Chapters", labels)
             self.assertIn("Bilibili · Schedule", labels)
             self.assertEqual(labels["Bilibili · Schedule"]["level"], "error")
+            for c in checks:
+                self.assertIsNone(cjk.search(c["label"]), c)
+                self.assertIsNone(cjk.search(c["detail"]), c)
+
+    def test_validate_p1_rules_and_conflicts_no_cjk_in_en(self):
+        cjk = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+        now = datetime.now().astimezone()
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "ep"
+            d.mkdir()
+            (d / "video.mp4").write_bytes(b"\x00" * 64)
+            (d / "publish.json").write_text(json.dumps({
+                "title": "A" * 35,  # Douyin >30 warn
+                "short_title": "短",  # Shipinhao <6 error
+                "description": "#one #two #three #four #five #six " + ("中" * 150),
+                "tags": ["t1", "t2"],
+                "schedule": (now + timedelta(minutes=5)).isoformat(),
+                "platforms": {
+                    "tiktok": {"branded_content": True, "privacy": "Only you"},
+                    "bilibili": {"type": "转载", "commercial": True},
+                    "instagram": {"tags": ["a", "b"]},
+                    "xigua": {"sync_douyin": True},
+                },
+            }, ensure_ascii=False), encoding="utf-8")
+            ep = {"path": str(d), "video": str(d / "video.mp4"), "covers": {}}
+            checks = validate_episode(
+                ep,
+                ["douyin", "shipinhao", "tiktok", "x", "bilibili", "instagram", "xigua"],
+                now=now, lang="en", include_quota=False,
+            )
+            by_label = {c["label"]: c for c in checks}
+            self.assertEqual(by_label["Douyin title"]["level"], "warn")
+            self.assertEqual(by_label["WeChat Channels title"]["level"], "error")
+            self.assertEqual(by_label["X text"]["level"], "warn")
+            self.assertEqual(by_label["TikTok · Branded content / Paid partnership"]["level"], "error")
+            self.assertEqual(by_label["TikTok · Schedule"]["level"], "error")
+            self.assertIn("Instagram · Topics", by_label)
+            self.assertIn("Bilibili · Source (repost)", by_label)
+            self.assertIn("Xigua Video · Sync to Douyin", by_label)
             for c in checks:
                 self.assertIsNone(cjk.search(c["label"]), c)
                 self.assertIsNone(cjk.search(c["detail"]), c)

@@ -16,12 +16,19 @@ easy JSON round-trips):
       "privacy": str,           # privacy (TikTok)
       "collection"/"location"/"declaration"/"linked_article"/"topic"/
       "source"/"subtitles"/"super_topic"/"domain"/"originality"/
-      "playlist"/"yt_category"/"made_for_kids"/"license"/
+      "playlist"/"yt_category"/"made_for_kids"/"license"/"alt_text"/
+      "poll_duration"/"sub_category"/"dynamic"/"channel"/"bind_question"/
+      "douyin_title"/"language"/"allow_remix"/"comments_mode"/"community"/
+      "video_title"/"reply_setting"/"restricted_audience": str,
+      "mentions"/"collab"/"poll_options"/"content_declarations": [str, ...],
+      "audience_subtitles"/"sync_douyin"/"ai_label"/"crosspost"/"thread"/
       "allow_comments"/"allow_duet"/"allow_stitch"/"branded_content"/
-      "alt_text"/"poll_duration": str,   # optional per-platform fields (see platforms.PLATFORM_FIELDS)
-      "mentions"/"collab"/"poll_options": [str, ...],
-      "audience_subtitles"/"sync_douyin"/"ai_label"/"crosspost"/
-      "thread": bool,
+      "brand_organic"/"sync_toutiao"/"sync_xigua"/"allow_danmaku"/
+      "allow_repost"/"no_reprint"/"commercial"/"altered_content"/
+      "paid_promotion"/"age_restricted"/"premiere"/"auto_chapters"/
+      "copyright_check"/"auto_captions"/"sensitive_media"/"trial_reel"/
+      "hide_likes"/"turn_off_comments"/"paid_partnership"/
+      "share_to_feed": bool,
       "x_char_limit": int,      # X body limit (Premium can raise it)
       "platforms": {platform_id: {field overrides...}},
       "source": "publish.json" | "metadata.md" | "发布素材.md" | None,
@@ -49,11 +56,16 @@ _KEY_ALIASES = {
     "标签": "tags", "话题": "tags", "tags": "tags", "topics": "tags",
     "定时": "schedule", "定时发布": "schedule", "schedule": "schedule",
     "分区": "category", "category": "category",
+    "二级分区": "sub_category", "子分区": "sub_category", "tid": "sub_category",
+    "二级分区 / tid": "sub_category", "sub category": "sub_category",
+    "sub_category": "sub_category",
     "类型": "type", "type": "type",
     "保存权限": "save_permission", "save permission": "save_permission",
     "save_permission": "save_permission",
     "视频章节": "chapters", "章节": "chapters", "chapters": "chapters",
-    "隐私": "privacy", "隐私设置": "privacy", "privacy": "privacy",
+    "隐私": "privacy", "隐私设置": "privacy", "公开范围": "privacy",
+    "可见范围": "privacy", "谁可以看": "privacy", "visibility": "privacy",
+    "privacy": "privacy",
     "原创": "original", "原创声明": "original", "original": "original",
     "ai生成": "ai_generated", "AI生成": "ai_generated",
     "ai-generated": "ai_generated", "ai_generated": "ai_generated",
@@ -62,15 +74,18 @@ _KEY_ALIASES = {
     "自主声明": "declaration", "创作声明": "declaration", "内容声明": "declaration",
     "作者声明": "declaration", "视频标注": "declaration", "内容类型声明": "declaration",
     "content declaration": "declaration", "declaration": "declaration",
-    "关联公众号文章": "linked_article", "linked article": "linked_article",
-    "linked_article": "linked_article",
+    "创作声明（多选）": "content_declarations", "自主声明（多选）": "content_declarations",
+    "多选声明": "content_declarations", "content declarations": "content_declarations",
+    "content_declarations": "content_declarations",
+    "关联公众号文章": "linked_article", "扩展链接": "linked_article",
+    "linked article": "linked_article", "linked_article": "linked_article",
     "话题活动": "topic", "topic": "topic",
     "转载来源": "source", "source (repost)": "source", "source": "source",
     "字幕": "subtitles", "字幕文件": "subtitles", "subtitles": "subtitles",
     "允许观众投稿字幕": "audience_subtitles", "audience subtitles": "audience_subtitles",
     "audience_subtitles": "audience_subtitles",
     "超话": "super_topic", "super topic": "super_topic", "super_topic": "super_topic",
-    "领域": "domain", "domain": "domain",
+    "领域": "domain", "所属领域": "domain", "domain": "domain",
     "原创/转载": "originality", "original or repost": "originality",
     "originality": "originality",
     "播放列表": "playlist", "playlist": "playlist",
@@ -83,11 +98,18 @@ _KEY_ALIASES = {
     "允许合拍": "allow_duet", "allow duet": "allow_duet", "allow_duet": "allow_duet",
     "允许拼接": "allow_stitch", "allow stitch": "allow_stitch",
     "allow_stitch": "allow_stitch",
-    "商业内容披露": "branded_content", "branded content": "branded_content",
-    "branded_content": "branded_content",
+    "允许弹幕": "allow_danmaku", "allow danmaku": "allow_danmaku",
+    "allow_danmaku": "allow_danmaku",
+    "允许转发": "allow_repost", "allow repost": "allow_repost",
+    "allow_repost": "allow_repost",
+    "宣传自己的品牌": "brand_organic", "your brand": "brand_organic",
+    "brand organic": "brand_organic", "brand_organic": "brand_organic",
+    "商业内容披露": "branded_content", "品牌内容 / 付费合作": "branded_content",
+    "branded content": "branded_content", "branded_content": "branded_content",
     "ai标签": "ai_label", "ai生成标签": "ai_label", "ai label": "ai_label",
     "ai-generated label": "ai_label", "ai_label": "ai_label",
-    "图片替代文本": "alt_text", "alt text": "alt_text", "alt_text": "alt_text",
+    "图片替代文本": "alt_text", "替代文本": "alt_text",
+    "alt text": "alt_text", "alt_text": "alt_text",
     "投票选项": "poll_options", "poll options": "poll_options",
     "poll_options": "poll_options",
     "投票时长": "poll_duration", "poll duration": "poll_duration",
@@ -98,8 +120,61 @@ _KEY_ALIASES = {
     "@用户": "mentions", "@提及": "mentions", "mentions": "mentions",
     "同步到抖音": "sync_douyin", "sync to douyin": "sync_douyin",
     "sync_douyin": "sync_douyin",
+    "同步至今日头条": "sync_toutiao", "同步到头条": "sync_toutiao",
+    "sync to toutiao": "sync_toutiao", "sync_toutiao": "sync_toutiao",
+    "同步至西瓜视频": "sync_xigua", "同步到西瓜": "sync_xigua",
+    "sync to xigua": "sync_xigua", "sync_xigua": "sync_xigua",
     "跨平台发布": "crosspost", "跨平台发布/交叉发布": "crosspost",
-    "crosspost": "crosspost",
+    "同步分享到 facebook": "crosspost", "crosspost": "crosspost",
+    "粉丝动态": "dynamic", "dynamic": "dynamic",
+    "未经作者授权禁止转载": "no_reprint", "禁止转载": "no_reprint",
+    "no reprint": "no_reprint", "no_reprint": "no_reprint",
+    "商业推广": "commercial", "商业推广声明": "commercial",
+    "commercial": "commercial",
+    "视频频道": "channel", "频道": "channel", "channel": "channel",
+    "绑定问题": "bind_question", "bind question": "bind_question",
+    "bind_question": "bind_question",
+    "同步抖音专属标题": "douyin_title", "抖音版标题": "douyin_title",
+    "douyin title": "douyin_title", "douyin_title": "douyin_title",
+    "视频语言": "language", "语言": "language", "language": "language",
+    "修改或合成的内容": "altered_content", "altered content": "altered_content",
+    "altered_content": "altered_content",
+    "contains_synthetic_media": "altered_content",
+    "包含付费宣传内容": "paid_promotion", "付费宣传": "paid_promotion",
+    "paid promotion": "paid_promotion", "paid_promotion": "paid_promotion",
+    "年龄限制": "age_restricted", "年龄限制 (18+)": "age_restricted",
+    "age restricted": "age_restricted", "age_restricted": "age_restricted",
+    "设为首映": "premiere", "首映": "premiere", "premiere": "premiere",
+    "允许自动生成章节": "auto_chapters", "自动章节": "auto_chapters",
+    "auto chapters": "auto_chapters", "auto_chapters": "auto_chapters",
+    "shorts 混剪权限": "allow_remix", "允许混剪/二创": "allow_remix",
+    "允许混剪": "allow_remix", "allow remix": "allow_remix",
+    "allow_remix": "allow_remix",
+    "评论设置": "comments_mode", "comments mode": "comments_mode",
+    "comments_mode": "comments_mode",
+    "版权预检": "copyright_check", "copyright check": "copyright_check",
+    "copyright_check": "copyright_check",
+    "自动字幕": "auto_captions", "auto captions": "auto_captions",
+    "auto_captions": "auto_captions",
+    "社群": "community", "community": "community",
+    "media studio 标题": "video_title", "video title": "video_title",
+    "video_title": "video_title",
+    "谁可以回复": "reply_setting", "回复权限": "reply_setting",
+    "reply setting": "reply_setting", "reply_setting": "reply_setting",
+    "敏感媒体标记": "sensitive_media", "敏感媒体": "sensitive_media",
+    "sensitive media": "sensitive_media", "sensitive_media": "sensitive_media",
+    "试播 reels": "trial_reel", "试播": "trial_reel",
+    "trial reel": "trial_reel", "trial_reel": "trial_reel",
+    "隐藏点赞和播放数": "hide_likes", "隐藏点赞": "hide_likes",
+    "hide likes": "hide_likes", "hide_likes": "hide_likes",
+    "关闭评论": "turn_off_comments", "turn off comments": "turn_off_comments",
+    "turn_off_comments": "turn_off_comments",
+    "付费合作标签": "paid_partnership", "paid partnership": "paid_partnership",
+    "paid_partnership": "paid_partnership",
+    "同时显示在个人主页网格": "share_to_feed", "share to feed": "share_to_feed",
+    "share_to_feed": "share_to_feed",
+    "受众限制": "restricted_audience", "restricted audience": "restricted_audience",
+    "restricted_audience": "restricted_audience",
     "x_char_limit": "x_char_limit",
 }
 
@@ -128,8 +203,13 @@ def _lookup_alias(name: str):
 def _lookup_platform_section(name: str):
     return _PLATFORM_SECTIONS.get(name) or _PLATFORM_SECTIONS.get(name.lower())
 
-_TRUE_WORDS = {"是", "true", "yes", "y", "1", "有", "声明", "原创"}
-_FALSE_WORDS = {"否", "false", "no", "n", "0", "无", "不声明", "非原创", ""}
+_TRUE_WORDS = {"是", "true", "yes", "y", "1", "有", "声明", "原创",
+               "允许", "allow", "on", "开启"}
+_FALSE_WORDS = {"否", "false", "no", "n", "0", "无", "不声明", "非原创",
+                "不允许", "disallow", "off", "关闭", ""}
+_BRAND_ORGANIC_LEGACY = {"自己的品牌", "your brand", "your own brand", "brand_organic"}
+_BRAND_PAID_LEGACY = {"付费合作", "paid partnership", "branded content",
+                      "品牌内容", "品牌内容 / 付费合作"}
 
 
 # Key classes for optional per-platform fields: normalize / resolve / save
@@ -140,13 +220,25 @@ STRING_KEYS = ("title", "short_title", "description", "category", "type",
                "collection", "location", "declaration", "linked_article",
                "topic", "source", "subtitles", "super_topic", "domain",
                "originality", "playlist", "yt_category", "made_for_kids",
-               "license", "allow_comments", "allow_duet", "allow_stitch",
-               "branded_content", "alt_text", "poll_duration")
-LIST_KEYS = ("tags", "mentions", "collab", "poll_options")
+               "license", "alt_text", "poll_duration",
+               "sub_category", "dynamic", "channel", "bind_question",
+               "douyin_title", "language", "allow_remix", "comments_mode",
+               "community", "video_title", "reply_setting",
+               "restricted_audience")
+LIST_KEYS = ("tags", "mentions", "collab", "poll_options",
+             "content_declarations")
 # mentions / collab store usernames without @ (added back when filling)
 _AT_KEYS = ("mentions", "collab")
+_NO_WS_SPLIT_KEYS = ("poll_options", "content_declarations")
 BOOL_KEYS = ("audience_subtitles", "sync_douyin", "ai_label",
-             "crosspost", "thread")
+             "crosspost", "thread",
+             "allow_comments", "allow_duet", "allow_stitch",
+             "brand_organic", "branded_content",
+             "sync_toutiao", "sync_xigua", "allow_danmaku", "allow_repost",
+             "no_reprint", "commercial", "altered_content", "paid_promotion",
+             "age_restricted", "premiere", "auto_chapters", "copyright_check",
+             "auto_captions", "sensitive_media", "trial_reel", "hide_likes",
+             "turn_off_comments", "paid_partnership", "share_to_feed")
 
 
 def empty_meta(source=None) -> dict:
@@ -183,8 +275,8 @@ def _clean_list(raw, strip_at=False, split_ws=True) -> list:
     """Normalize a chips-style list: dedupe, keep order, trim blanks;
     mentions/collab also lose their leading @.
 
-    poll_options is not split on whitespace (options may contain spaces),
-    only on commas and newlines.
+    poll_options and content_declarations are not split on whitespace
+    (items may contain spaces), only on commas and newlines.
     """
     if raw is None:
         return []
@@ -208,7 +300,7 @@ def _clean_for_key(key, raw) -> list:
     if key == "tags":
         return _clean_tags(raw)
     return _clean_list(raw, strip_at=key in _AT_KEYS,
-                       split_ws=key != "poll_options")
+                       split_ws=key not in _NO_WS_SPLIT_KEYS)
 
 
 def _as_bool(raw, default=False) -> bool:
@@ -216,12 +308,28 @@ def _as_bool(raw, default=False) -> bool:
         return raw
     if raw is None:
         return default
-    s = str(raw).strip()
+    s = str(raw).strip().lower()
     if s in _TRUE_WORDS:
         return True
     if s in _FALSE_WORDS:
         return False
     return default
+
+
+def _apply_branded_content(target: dict, val, *, has_explicit_organic: bool = False) -> None:
+    """Apply branded_content with backward-compat for legacy string choices."""
+    if isinstance(val, bool):
+        target["branded_content"] = val
+        return
+    s = str(val or "").strip().lower()
+    if s in _BRAND_ORGANIC_LEGACY:
+        if not has_explicit_organic:
+            target["brand_organic"] = True
+        target["branded_content"] = False
+    elif s in _BRAND_PAID_LEGACY:
+        target["branded_content"] = True
+    else:
+        target["branded_content"] = _as_bool(val)
 
 
 def _normalize(raw: dict, source) -> dict:
@@ -235,11 +343,14 @@ def _normalize(raw: dict, source) -> dict:
     for key in LIST_KEYS:
         meta[key] = _clean_for_key(key, raw.get(key))
     for key in BOOL_KEYS:
-        if key in raw:
+        if key == "branded_content" and key in raw:
+            _apply_branded_content(
+                meta, raw[key], has_explicit_organic="brand_organic" in raw)
+        elif key in raw:
             meta[key] = _as_bool(raw[key])
     # "source" collides with the source marker: at the global level the
-    # repost source must not overwrite it; Bilibili's repost source goes
-    # in the platforms.bilibili.source override instead.
+    # repost source must not overwrite it; Bilibili/Zhihu's repost source goes
+    # in the platforms.<id>.source override instead.
     meta["source"] = source
     sched = raw.get("schedule")
     meta["schedule"] = str(sched).strip() if sched else None
@@ -392,6 +503,9 @@ def resolve_for_platform(meta: dict, platform_id: str) -> dict:
     for key, val in override.items():
         if key in LIST_KEYS:
             out[key] = _clean_for_key(key, val)
+        elif key == "branded_content":
+            _apply_branded_content(
+                out, val, has_explicit_organic="brand_organic" in override)
         elif key in BOOL_KEYS:
             out[key] = _as_bool(val)
         elif key == "declarations" and isinstance(val, dict):
@@ -474,6 +588,14 @@ def save_platform_override(episode_dir, platform_id: str, values: dict,
             sub[tail] = val
         elif key in LIST_KEYS:
             override[key] = _clean_for_key(key, val)
+        elif key == "branded_content" and not isinstance(val, bool):
+            tmp = {}
+            _apply_branded_content(tmp, val, has_explicit_organic="brand_organic" in (values or {}))
+            if "brand_organic" in tmp:
+                override["brand_organic"] = tmp["brand_organic"]
+            override["branded_content"] = tmp["branded_content"]
+        elif key in BOOL_KEYS:
+            override[key] = _as_bool(val)
         else:
             override[key] = val
     pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",

@@ -19,7 +19,8 @@
       "type": "string"
     },
     "operation": {
-      "type": "string"
+      "type": "string",
+      "description": "Operation name (25 built-in operations including browser_status, browser_set, browser_install, fill, check_login, plan, validate, etc.)."
     },
     "data": {
       "type": "object"
@@ -47,7 +48,9 @@
             "invalid_argument",
             "fill_failed",
             "already_filled",
-            "already_exists"
+            "already_exists",
+            "risk_not_accepted",
+            "install_failed"
           ]
         },
         "message": {
@@ -55,6 +58,172 @@
         },
         "details": {
           "type": "object"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "platform_status_key": {
+      "type": "string",
+      "enum": [
+        "running",
+        "pending",
+        "failed",
+        "needs_human"
+      ],
+      "description": "Per-platform fill card status key. 'needs_human' indicates a verification/risk challenge requiring manual human intervention."
+    },
+    "challenge": {
+      "type": "object",
+      "required": [
+        "kind",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "login_wall",
+            "google_insecure_browser",
+            "captcha_slider",
+            "captcha_click",
+            "captcha_turnstile",
+            "captcha_arkose",
+            "sms_or_2fa",
+            "qr_verify",
+            "rate_limit",
+            "account_restricted",
+            "browser_unsupported"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Redacted diagnostic snapshot filename (no credentials/cookies/tokens)."
+        },
+        "waiting": {
+          "type": "boolean",
+          "description": "True only when opt-in C8 auto_resume_after_verify is enabled and passively waiting for the human to finish verification."
+        },
+        "timeout_s": {
+          "type": "number"
+        },
+        "wait_started_at": {
+          "type": "string"
+        },
+        "wait_remaining_s": {
+          "type": "number"
+        }
+      }
+    },
+    "browser_settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "identity",
+        "pacing",
+        "cdp_url",
+        "auto_resume"
+      ],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": [
+            "camoucat",
+            "chrome",
+            "chromium",
+            "cdp"
+          ]
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "passthrough",
+            "pinned",
+            "rotate"
+          ]
+        },
+        "pacing": {
+          "type": "string",
+          "enum": [
+            "safe",
+            "normal",
+            "fast"
+          ]
+        },
+        "cdp_url": {
+          "type": "string",
+          "description": "Empty or loopback-only HTTP(S)/WS(S) URL (127.0.0.1, localhost, or [::1])."
+        },
+        "auto_resume": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "browser_status": {
+      "type": "object",
+      "required": [
+        "settings",
+        "effective_engine",
+        "fallback_reason",
+        "camoucat",
+        "chrome_available"
+      ],
+      "properties": {
+        "settings": {
+          "$ref": "#/$defs/browser_settings"
+        },
+        "effective_engine": {
+          "type": "string",
+          "enum": [
+            "camoucat",
+            "chrome",
+            "chromium",
+            "cdp"
+          ]
+        },
+        "fallback_reason": {
+          "type": "string"
+        },
+        "camoucat": {
+          "type": "object",
+          "required": [
+            "installed",
+            "browser_fetched",
+            "version",
+            "python_ok",
+            "reason"
+          ],
+          "properties": {
+            "installed": {
+              "type": "boolean"
+            },
+            "browser_fetched": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "python_ok": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        "chrome_available": {
+          "type": "boolean"
+        },
+        "auto_resume_accepted_at": {
+          "type": "string"
         }
       }
     }

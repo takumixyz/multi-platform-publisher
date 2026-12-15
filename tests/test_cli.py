@@ -337,6 +337,95 @@ class CliTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(data["error"]["code"], "unknown_platform")
 
+    def test_browser_status_set_install_and_c8_auto_resume(self):
+        rc, st, _ = run_json(["browser", "status", "--json"])
+        self.assertEqual(rc, 0, st)
+        self.assertEqual(st["schema"], "fama.browser/v1")
+        self.assertEqual(st["data"]["settings"]["engine"], "camoucat")
+        self.assertFalse(st["data"]["settings"]["auto_resume"])
+
+        rc, upd, _ = run_json([
+            "browser", "set", "--engine", "chrome", "--pacing", "normal",
+            "--cdp-url", "http://127.0.0.1:9222", "--json"])
+        self.assertEqual(rc, 0, upd)
+        self.assertEqual(upd["data"]["settings"]["engine"], "chrome")
+        self.assertEqual(upd["data"]["settings"]["pacing"], "normal")
+        self.assertEqual(upd["data"]["settings"]["cdp_url"], "http://127.0.0.1:9222")
+
+        # Reject non-loopback CDP URL
+        rc, bad, _ = run_json([
+            "browser", "set", "--cdp-url", "http://example.com:9222", "--json"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(bad["error"]["code"], "invalid_argument")
+
+        # C8: --auto-resume on without --accept-risk fails with exit 2
+        rc, no_risk, _ = run_json(["browser", "set", "--auto-resume", "on", "--json"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(no_risk["error"]["code"], "risk_not_accepted")
+
+        # C8: --auto-resume on WITH --accept-risk succeeds
+        rc, ok_risk, _ = run_json([
+            "browser", "set", "--auto-resume", "on", "--accept-risk", "--json"])
+        self.assertEqual(rc, 0, ok_risk)
+        self.assertTrue(ok_risk["data"]["settings"]["auto_resume"])
+        self.assertTrue(ok_risk["data"]["auto_resume_accepted_at"])
+
+        # Turning off needs no --accept-risk
+        rc, off, _ = run_json(["browser", "set", "--auto-resume", "off", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(off["data"]["settings"]["auto_resume"])
+
+        # browser install: python_too_old -> exit 5, ok -> exit 0
+        with mock.patch("publisher.browser_install.install_camoucat",
+                        return_value={"ok": False, "steps": [], "error": "python_too_old"}):
+            rc, err, _ = run_json(["browser", "install", "--target", "camoucat", "--json"])
+            self.assertEqual(rc, 5)
+            self.assertEqual(err["error"]["code"], "python_too_old")
+
+        def fake_inst(python_exe=None, on_progress=None):
+            if on_progress:
+                on_progress("Installing camoucat")
+            return {"ok": True, "steps": [{"step": "pip_install", "ok": True}], "error": ""}
+
+        with mock.patch("publisher.browser_install.install_camoucat", side_effect=fake_inst):
+            rc, ok, _ = run_json(["browser", "install", "--target", "camoucat", "--json"])
+            self.assertEqual(rc, 0, ok)
+            self.assertTrue(ok["data"]["ok"])
+            self.assertEqual(ok["data"]["logs"], ["Installing camoucat"])
+
+    def test_fill_browser_flags_and_needs_human_exit6(self):
+        rc, dry, _ = run_json([
+            "fill", "ep01", "--root", str(self.root), "--platforms", "douyin",
+            "--browser", "chrome", "--pacing", "fast", "--dry-run", "--json"])
+        self.assertEqual(rc, 0, dry)
+        self.assertEqual(dry["data"]["browser"]["settings"]["engine"], "chrome")
+        self.assertEqual(dry["data"]["browser"]["settings"]["pacing"], "fast")
+
+        rc, bad, _ = run_json([
+            "fill", "ep01", "--root", str(self.root), "--platforms", "douyin",
+            "--browser", "cdp", "--cdp-url", "http://10.0.0.1:9222",
+            "--dry-run", "--json"])
+        self.assertEqual(rc, 2)
+
+        seen = []
+
+        def fake_fill(run, root, episode):
+            seen.append(dict(run))
+            run["status"] = "done"
+            for p in run["platforms"]:
+                p["status_key"] = "needs_human"
+                p["challenge"] = {"kind": "qr_verify", "detail": "Scan QR", "snapshot": None}
+
+        with mock.patch("publisher.filler.playwright_status", return_value=(True, "ok")), \
+                mock.patch("publisher.filler.run_real_fill", fake_fill):
+            rc, res, _ = run_json([
+                "fill", "ep01", "--root", str(self.root), "--platforms", "douyin",
+                "--browser", "chrome", "--no-auto-resume", "--no-hold", "--json"])
+            self.assertEqual(rc, 6)
+            self.assertEqual(seen[0]["browser"], {"engine": "chrome", "auto_resume": False})
+            self.assertEqual(res["data"]["needs_human_platforms"], ["douyin"])
+            self.assertEqual(res["data"]["platforms"][0]["challenge"]["kind"], "qr_verify")
+
 
 if __name__ == "__main__":
     unittest.main()

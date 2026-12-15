@@ -1,21 +1,38 @@
 """File check: list an episode's problems before filling anything.
 
-Checks: video presence/size, mp4 faststart (moov before mdat), cover
-ratios per platform, title/body lengths, metadata completeness, whether
-the schedule is in the future, and whether links were already reported
-(duplicate-publish warning).
+Checks: video presence/size, mp4 faststart (moov before mdat), ffprobe
+media specs per platform, cover ratios per platform, title/body lengths
+(including X weighted count), platform-specific conflicts and schedule
+windows, metadata completeness, quota/cooldown guard, and whether links
+were already reported (duplicate-publish warning).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import struct
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .i18n import localize_label, pick
+from .media_probe import check_media_for_platforms
 from .metadata import load_meta, resolve_for_platform
-from .platforms import PLATFORMS, _truthy, derive_step, parse_schedule
+from .platforms import (PLATFORMS, _PRIVATE_PRIVACY_VALUES, _as_items, _truthy,
+                        derive_step, parse_schedule, x_weighted_len)
+from .quota_guard import check_quota_for_platforms
+
+_INLINE_HASHTAG_RE = re.compile(r"(?<!\w)#([^\s#]+)")
+
+# Soft schedule window warnings: (min_delta, max_delta, zh_desc, en_desc)
+_SOFT_SCHEDULE_WINDOWS = {
+    "douyin": (timedelta(hours=2), timedelta(days=15), "2 小时～15 天", "2 hours to 15 days"),
+    "xiaohongshu": (timedelta(hours=1), timedelta(days=14), "1 小时～14 天", "1 hour to 14 days"),
+    "bilibili": (timedelta(hours=2), timedelta(days=15), "2 小时～15 天", "2 hours to 15 days"),
+    "kuaishou": (timedelta(minutes=15), timedelta(days=7), "15 分钟～7 天", "15 minutes to 7 days"),
+    "weibo": (None, timedelta(days=14), "14 天内", "within 14 days"),
+    "xigua": (None, timedelta(days=14), "14 天内", "within 14 days"),
+}
 
 
 def check_faststart(path) -> str:
@@ -58,7 +75,8 @@ def _check(level, label, detail=""):
     return {"level": level, "label": label, "detail": detail}
 
 
-def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
+def validate_episode(episode: dict, platform_ids, now=None, lang="zh", *,
+                     root=None, include_quota: bool = True) -> list:
     """Return the checklist [{level: ok|warn|error, label, detail}].
 
     Labels/details are localized to ``lang`` ("en"/"zh"; default zh
@@ -115,6 +133,10 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
             else:
                 checks.append(_check("warn", "faststart",
                                      pick(lang, "无法解析", "Could not parse")))
+        # ffprobe / media_spec preflight checks
+        _, media_issues = check_media_for_platforms(video, platform_ids, lang=lang)
+        for item in media_issues:
+            checks.append(_check(item["level"], item["label"], item["detail"]))
 
     # Covers: summarize by the ratios the selected platforms need
     covers = episode.get("covers") or {}
@@ -140,7 +162,7 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
                      f"缺 cover-{ratio}.jpg，{joiner.join(names)} 封面缺失",
                      f"Missing cover-{ratio}.jpg for {joiner.join(names)}")))
 
-    # Title/body lengths (per platform)
+    # Title/body lengths and platform-specific rules
     for pid in platform_ids:
         p = PLATFORMS.get(pid)
         if not p:
@@ -153,27 +175,66 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
             if not title:
                 checks.append(_check("error", label,
                                      pick(lang, "无标题", "No title")))
+            elif pid == "shipinhao" and len(title) < 6:
+                checks.append(_check(
+                    "error", label,
+                    pick(lang, f"{len(title)} 字，微信视频号短标题至少需要 6 字（6–16 字）",
+                         f"{len(title)} characters; WeChat Channels short title requires at least 6 (6-16)")))
+            elif pid == "zhihu" and len(title) < 5:
+                checks.append(_check(
+                    "warn", label,
+                    pick(lang, f"{len(title)} 字，知乎标题要求至少 5 字（5–50 字）",
+                         f"{len(title)} characters; Zhihu requires at least 5 (5-50)")))
             elif len(title) > p.title_limit:
                 checks.append(_check(
                     "warn", label,
                     pick(lang, f"{len(title)} 字，超过上限 {p.title_limit} 字",
                          f"{len(title)} characters, over the limit of {p.title_limit}")))
+            elif pid == "douyin" and len(title) > 30:
+                checks.append(_check(
+                    "warn", label,
+                    pick(lang,
+                         f"{len(title)} 字，抖音网页主流标题框建议 ≤30 字（硬上限 {p.title_limit} 字）",
+                         f"{len(title)} characters; Douyin web title box recommends ≤30 (hard cap {p.title_limit})")))
         if p.body_limit:
             body = (resolved.get("description") or resolved.get("title") or "").strip()
             limit = resolved.get("x_char_limit", 280) if pid == "x" else p.body_limit
             is_thread = pid == "x" and _truthy(resolved.get("thread"))
-            if body and limit and len(body) > limit and not is_thread:
-                checks.append(_check(
-                    "warn", pick(lang, f"{p.name}正文", f"{p.name_en} text"),
-                    pick(lang, f"{len(body)} 字，超过上限 {limit} 字",
-                         f"{len(body)} characters, over the limit of {limit}")))
+            body_len = x_weighted_len(body) if pid == "x" else len(body)
+            if body and limit and body_len > limit and not is_thread:
+                if pid == "x":
+                    checks.append(_check(
+                        "warn", pick(lang, f"{p.name}正文", f"{p.name_en} text"),
+                        pick(lang,
+                             f"{body_len} 加权字（中日韩/Emoji 计 2，URL 计 23），超过上限 {limit} 字",
+                             f"{body_len} weighted characters (CJK/Emoji=2, URL=23), over the limit of {limit}")))
+                else:
+                    checks.append(_check(
+                        "warn", pick(lang, f"{p.name}正文", f"{p.name_en} text"),
+                        pick(lang, f"{body_len} 字，超过上限 {limit} 字",
+                             f"{body_len} characters, over the limit of {limit}")))
+
         for step in p.steps:
             if step.kind in ("upload", "title", "short_title", "body", "cover"):
                 continue
             if step.kind == "schedule":
-                sched_override = resolved.get("schedule")
-                if not sched_override or sched_override == meta.get("schedule"):
+                sched_val = resolved.get("schedule")
+                if not sched_val:
                     continue
+                is_override = sched_val != meta.get("schedule")
+                dt = parse_schedule(sched_val)
+                if dt is None or dt <= now:
+                    if is_override:
+                        status, note = derive_step(p, step, episode, resolved, now=now, lang=lang)
+                        if status == "fail":
+                            step_label = localize_label(step.label, lang)
+                            checks.append(_check(
+                                "error",
+                                pick(lang, f"{p.name} · {step_label}",
+                                     f"{p.name_en} · {step_label}"),
+                                note))
+                    continue
+                # Platform-specific schedule bounds (always check, even when global)
                 status, note = derive_step(p, step, episode, resolved, now=now, lang=lang)
                 if status == "fail":
                     step_label = localize_label(step.label, lang)
@@ -182,15 +243,81 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
                         pick(lang, f"{p.name} · {step_label}",
                              f"{p.name_en} · {step_label}"),
                         note))
+                    continue
+                win = _SOFT_SCHEDULE_WINDOWS.get(pid)
+                if win:
+                    min_d, max_d, zh_win, en_win = win
+                    delta = dt - now
+                    if (min_d and delta < min_d) or (max_d and delta > max_d):
+                        step_label = localize_label(step.label, lang)
+                        checks.append(_check(
+                            "warn",
+                            pick(lang, f"{p.name} · {step_label}",
+                                 f"{p.name_en} · {step_label}"),
+                            pick(lang,
+                                 f"定时时间超出{p.name}常见窗口（{zh_win}）",
+                                 f"Schedule is outside {p.name_en}'s typical window ({en_win})")))
                 continue
+
             status, note = derive_step(p, step, episode, resolved, now=now, lang=lang)
             if status == "fail":
                 step_label = localize_label(step.label, lang)
+                is_hard_conflict = (
+                    (pid == "x" and step.kind == "poll" and bool(episode.get("video")))
+                    or (pid == "tiktok" and step.key == "branded_content")
+                )
                 checks.append(_check(
-                    "warn",
+                    "error" if is_hard_conflict else "warn",
                     pick(lang, f"{p.name} · {step_label}",
                          f"{p.name_en} · {step_label}"),
                     note))
+
+        # Extra platform consistency warnings (never block unless hard conflict)
+        if pid == "bilibili":
+            if (resolved.get("type") or "").strip() == "转载" and not (resolved.get("source") or "").strip():
+                checks.append(_check(
+                    "warn", pick(lang, "B站 · 转载来源", "Bilibili · Source (repost)"),
+                    pick(lang, "类型为「转载」时需填写转载来源",
+                         "Repost type requires filling in the source")))
+            if _truthy(resolved.get("commercial")) and resolved.get("schedule"):
+                checks.append(_check(
+                    "warn", pick(lang, "B站 · 定时发布", "Bilibili · Schedule"),
+                    pick(lang, "B站商业推广/商单通常不支持定时发布",
+                         "Bilibili commercial posts generally do not support scheduled publishing")))
+            over_tags = [t for t in _as_items(resolved.get("tags")) if len(t) > 20]
+            if over_tags:
+                checks.append(_check(
+                    "warn", pick(lang, "B站 · 标签", "Bilibili · Tags"),
+                    pick(lang, f"单个标签超过 20 字：{joiner.join(over_tags[:3])}",
+                         f"Tag exceeds 20 characters: {joiner.join(over_tags[:3])}")))
+        elif pid == "shipinhao":
+            priv = str(resolved.get("privacy") or "").strip().lower()
+            if priv in _PRIVATE_PRIVACY_VALUES and (resolved.get("declarations") or {}).get("original"):
+                checks.append(_check(
+                    "warn", pick(lang, "视频号 · 原创声明", "WeChat Channels · Original declaration"),
+                    pick(lang, "设为「仅自己可见」的视频不可申请原创声明",
+                         "Private videos cannot apply for an original declaration")))
+        elif pid == "xigua":
+            if _truthy(resolved.get("sync_douyin")) and not covers.get("3x4"):
+                checks.append(_check(
+                    "warn", pick(lang, "西瓜视频 · 同步到抖音", "Xigua Video · Sync to Douyin"),
+                    pick(lang, "开启同步到抖音建议准备竖版 3:4 封面（cover-3x4.jpg）",
+                         "Syncing to Douyin works best with a vertical 3:4 cover (cover-3x4.jpg)")))
+        elif pid == "instagram":
+            tags_list = _as_items(resolved.get("tags"))
+            inline = [m.group(1).strip()
+                      for m in _INLINE_HASHTAG_RE.finditer(resolved.get("description") or "")]
+            combined = []
+            for t in list(tags_list) + inline:
+                tl = t.lower()
+                if tl and tl not in combined:
+                    combined.append(tl)
+            if len(tags_list) <= 5 and len(combined) > 5:
+                checks.append(_check(
+                    "warn", pick(lang, "Instagram · 话题", "Instagram · Topics"),
+                    pick(lang,
+                         f"说明内 #话题 与标签合计 {len(combined)} 个，超过 Instagram 5 个上限",
+                         f"{len(combined)} combined hashtags (tags + caption), over Instagram's 5-hashtag cap")))
 
     if not (meta.get("description") or "").strip():
         checks.append(_check(
@@ -237,4 +364,21 @@ def validate_episode(episode: dict, platform_ids, now=None, lang="zh") -> list:
             checks.append(_check("warn", "links.json",
                                  pick(lang, "解析失败，已忽略",
                                       "Could not parse; ignored")))
+
+    # Quota / cooldown / failure-burst / 24h duplicate guard
+    if include_quota:
+        ws_root = root
+        if ws_root is None and episode.get("path"):
+            ep_path = Path(episode["path"])
+            ws_root = ep_path if episode.get("is_root") else ep_path.parent
+        qres = check_quota_for_platforms(
+            platform_ids,
+            episode_id=episode.get("id") or episode.get("name"),
+            root=ws_root,
+            now=now,
+            lang=lang,
+        )
+        for item in qres["checks"]:
+            checks.append(_check(item["level"], item["label"], item["detail"]))
+
     return checks

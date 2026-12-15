@@ -52,21 +52,19 @@ class _PlatformDetailState extends State<PlatformDetail> {
     final draft = store.draftFor(p.id);
     final dirty = store.isDirty(p.id);
 
-    // Group fields into sections like macOS Settings.
+    // Group fields by explicit FieldDef.section (S-03 parity with Python & web UI).
     final copyFields = p.fields
-        .where((f) => ['text', 'textarea', 'chips', 'select'].contains(f.type))
+        .where((f) => f.effectiveSection == 'copy')
         .toList();
-    final coverFields = p.fields.where((f) => f.type == 'cover').toList();
+    final coverFields = p.fields
+        .where((f) => f.effectiveSection == 'cover')
+        .toList();
     final declFields = p.fields
-        .where(
-          (f) =>
-              f.type == 'toggle' ||
-              f.key == 'save_permission' ||
-              f.key == 'privacy',
-        )
-        .where((f) => !copyFields.contains(f))
+        .where((f) => f.effectiveSection == 'declaration')
         .toList();
-    final schedFields = p.fields.where((f) => f.type == 'datetime').toList();
+    final schedFields = p.fields
+        .where((f) => f.effectiveSection == 'schedule')
+        .toList();
 
     // Crossfade + slide on episode/platform change; slide direction
     // follows platform order, episode changes rise gently.

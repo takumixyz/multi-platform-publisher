@@ -70,22 +70,46 @@
     "license": {
       "type": "string"
     },
-    "allow_comments": {
-      "type": "string"
-    },
-    "allow_duet": {
-      "type": "string"
-    },
-    "allow_stitch": {
-      "type": "string"
-    },
-    "branded_content": {
-      "type": "string"
-    },
     "alt_text": {
       "type": "string"
     },
     "poll_duration": {
+      "type": "string"
+    },
+    "sub_category": {
+      "type": "string"
+    },
+    "dynamic": {
+      "type": "string"
+    },
+    "channel": {
+      "type": "string"
+    },
+    "bind_question": {
+      "type": "string"
+    },
+    "douyin_title": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string"
+    },
+    "allow_remix": {
+      "type": "string"
+    },
+    "comments_mode": {
+      "type": "string"
+    },
+    "community": {
+      "type": "string"
+    },
+    "video_title": {
+      "type": "string"
+    },
+    "reply_setting": {
+      "type": "string"
+    },
+    "restricted_audience": {
       "type": "string"
     },
     "tags": {
@@ -112,20 +136,145 @@
         "type": "string"
       }
     },
+    "content_declarations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "audience_subtitles": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "sync_douyin": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "ai_label": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false,
+      "description": "Optional AI/synthetic content disclosure; opt-in only, default off"
     },
     "crosspost": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "thread": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
+    },
+    "allow_comments": {
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "default": false,
+      "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+    },
+    "allow_duet": {
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "default": false,
+      "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+    },
+    "allow_stitch": {
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "default": false,
+      "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+    },
+    "brand_organic": {
+      "type": "boolean",
+      "default": false
+    },
+    "branded_content": {
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "default": false,
+      "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+    },
+    "sync_toutiao": {
+      "type": "boolean",
+      "default": false
+    },
+    "sync_xigua": {
+      "type": "boolean",
+      "default": false
+    },
+    "allow_danmaku": {
+      "type": "boolean",
+      "default": false
+    },
+    "allow_repost": {
+      "type": "boolean",
+      "default": false
+    },
+    "no_reprint": {
+      "type": "boolean",
+      "default": false
+    },
+    "commercial": {
+      "type": "boolean",
+      "default": false
+    },
+    "altered_content": {
+      "type": "boolean",
+      "default": false,
+      "description": "Optional AI/synthetic content disclosure; opt-in only, default off"
+    },
+    "paid_promotion": {
+      "type": "boolean",
+      "default": false
+    },
+    "age_restricted": {
+      "type": "boolean",
+      "default": false
+    },
+    "premiere": {
+      "type": "boolean",
+      "default": false
+    },
+    "auto_chapters": {
+      "type": "boolean",
+      "default": false
+    },
+    "copyright_check": {
+      "type": "boolean",
+      "default": false
+    },
+    "auto_captions": {
+      "type": "boolean",
+      "default": false
+    },
+    "sensitive_media": {
+      "type": "boolean",
+      "default": false
+    },
+    "trial_reel": {
+      "type": "boolean",
+      "default": false
+    },
+    "hide_likes": {
+      "type": "boolean",
+      "default": false
+    },
+    "turn_off_comments": {
+      "type": "boolean",
+      "default": false
+    },
+    "paid_partnership": {
+      "type": "boolean",
+      "default": false
+    },
+    "share_to_feed": {
+      "type": "boolean",
+      "default": false
     },
     "schedule": {
       "type": [
@@ -240,22 +389,46 @@
           "license": {
             "type": "string"
           },
-          "allow_comments": {
-            "type": "string"
-          },
-          "allow_duet": {
-            "type": "string"
-          },
-          "allow_stitch": {
-            "type": "string"
-          },
-          "branded_content": {
-            "type": "string"
-          },
           "alt_text": {
             "type": "string"
           },
           "poll_duration": {
+            "type": "string"
+          },
+          "sub_category": {
+            "type": "string"
+          },
+          "dynamic": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "bind_question": {
+            "type": "string"
+          },
+          "douyin_title": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "allow_remix": {
+            "type": "string"
+          },
+          "comments_mode": {
+            "type": "string"
+          },
+          "community": {
+            "type": "string"
+          },
+          "video_title": {
+            "type": "string"
+          },
+          "reply_setting": {
+            "type": "string"
+          },
+          "restricted_audience": {
             "type": "string"
           },
           "tags": {
@@ -282,20 +455,145 @@
               "type": "string"
             }
           },
+          "content_declarations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "audience_subtitles": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "sync_douyin": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "ai_label": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false,
+            "description": "Optional AI/synthetic content disclosure; opt-in only, default off"
           },
           "crosspost": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
           },
           "thread": {
-            "type": "boolean"
+            "type": "boolean",
+            "default": false
+          },
+          "allow_comments": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "default": false,
+            "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+          },
+          "allow_duet": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "default": false,
+            "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+          },
+          "allow_stitch": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "default": false,
+            "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+          },
+          "brand_organic": {
+            "type": "boolean",
+            "default": false
+          },
+          "branded_content": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "default": false,
+            "description": "Boolean preferred; legacy Chinese/English string values accepted for backward compatibility"
+          },
+          "sync_toutiao": {
+            "type": "boolean",
+            "default": false
+          },
+          "sync_xigua": {
+            "type": "boolean",
+            "default": false
+          },
+          "allow_danmaku": {
+            "type": "boolean",
+            "default": false
+          },
+          "allow_repost": {
+            "type": "boolean",
+            "default": false
+          },
+          "no_reprint": {
+            "type": "boolean",
+            "default": false
+          },
+          "commercial": {
+            "type": "boolean",
+            "default": false
+          },
+          "altered_content": {
+            "type": "boolean",
+            "default": false,
+            "description": "Optional AI/synthetic content disclosure; opt-in only, default off"
+          },
+          "paid_promotion": {
+            "type": "boolean",
+            "default": false
+          },
+          "age_restricted": {
+            "type": "boolean",
+            "default": false
+          },
+          "premiere": {
+            "type": "boolean",
+            "default": false
+          },
+          "auto_chapters": {
+            "type": "boolean",
+            "default": false
+          },
+          "copyright_check": {
+            "type": "boolean",
+            "default": false
+          },
+          "auto_captions": {
+            "type": "boolean",
+            "default": false
+          },
+          "sensitive_media": {
+            "type": "boolean",
+            "default": false
+          },
+          "trial_reel": {
+            "type": "boolean",
+            "default": false
+          },
+          "hide_likes": {
+            "type": "boolean",
+            "default": false
+          },
+          "turn_off_comments": {
+            "type": "boolean",
+            "default": false
+          },
+          "paid_partnership": {
+            "type": "boolean",
+            "default": false
+          },
+          "share_to_feed": {
+            "type": "boolean",
+            "default": false
           },
           "schedule": {
             "type": [

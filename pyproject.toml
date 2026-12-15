@@ -17,6 +17,7 @@ multi-platform-publisher = "publisher.cli:main"
 
 [project.optional-dependencies]
 real-fill = ["playwright>=1.40"]
+camoucat = ["camoucat; python_version >= '3.11'"]
 
 [tool.setuptools]
 packages = ["publisher", "publisher._web"]

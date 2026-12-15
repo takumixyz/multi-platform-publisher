@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Camoucat anti-fingerprint browser engine & session hardening**:
+  - New `publisher/browser_session.py` & `publisher/browser_install.py` supporting `camoucat` (default; `telemetry=False` always enforced, `identity=passthrough` default with `pinned` and `rotate` warning, no proxy/geoip/multi-account, requires Python ≥ 3.11), automatic fallback `camoucat` → `chrome` → `chromium` (never Microsoft Edge), real OS locale/timezone preservation (`no_viewport=True`, `--enable-automation` stripped), profile lock detection, and loopback-only local CDP (`127.0.0.1` / `localhost` / `[::1]`, disconnects without closing user tabs).
+  - One-click Camoucat installer (`POST /api/browser/install`, `fama browser install`, `fama_browser_install`, Web UI & Flutter Settings) streaming live progress logs.
+- **P0 pacing, form hardening & challenge circuit-breaker**:
+  - New `publisher/pacing.py` (`safe`=1, `normal`=2, `fast`=3 max concurrency, platform-family cooldowns, foreground `bring_to_front()`, upload-ready polling without `networkidle`, state-aware toggles, non-input selects, `_selectors_for()` across all 8 core steps, publish-safety gate on `_fill_first`/`schedule`).
+  - New `publisher/challenge.py` detecting 11 challenge kinds (`login_wall`, `google_insecure_browser`, `captcha_slider`, `captcha_click`, `captcha_turnstile`, `captcha_arkose`, `sms_or_2fa`, `qr_verify`, `rate_limit`, `account_restricted`, `browser_unsupported`) with immediate stop, `needs_human` status, redacted snapshot, per-platform cooldown, and zero automatic bypass/retry.
+  - Opt-in C8 `auto_resume_after_verify` (default `False` everywhere; requires explicit `accept_risk` / `--accept-risk` / risk confirmation dialog to enable; per-run overrides can only turn it off; passive read-only polling only while waiting; never auto-resumes on `rate_limit`, `account_restricted`, or `browser_unsupported`).
+- **P1 platform parity, media/quota preflight & cross-surface updates**:
+  - Updated 13-platform URLs, limits, weighted X character counts, Poll-vs-media & TikTok branded-content conflict validation, explicit `FieldDef.section` grouping, and Dart/Python parity fixes.
+  - New `publisher/media_probe.py` (unified `ffprobe` probe + `media_spec` validation) and `publisher/quota_guard.py` (cooldowns, failure bursts, 24h duplicate-fill warnings) wired into `plan`, `fill`, `/api/episode`, `/api/validate`, and `/api/fill`.
+  - Expanded surfaces: HTTP `/api/browser` + `/api/browser/install`, CLI `fama browser status|set|install` + fill flags (`--browser`, `--identity`, `--pacing`, `--cdp-url`, `--no-auto-resume`), `agent_api` browser ops, MCP server 22 → 25 tools (`fama_browser_status`, `fama_browser_set`, `fama_browser_install`), updated `envelope.schema.json`, and Web UI / Flutter Settings + `needs_human` cards.
+
 ## 0.1.2-rc — 2026-12-14
 
 - Agent-friendly surfaces over the same engine, fill-only as always:

@@ -149,6 +149,7 @@ class WebBridge implements FsBridge {
     required bool debug,
     required String lang,
     Map<String, dynamic>? meta,
+    Map<String, Object?>? browser,
   }) async => null;
   @override
   Future<EngineRunSnapshot?> pollEngineRun(String runId) async => null;
@@ -161,6 +162,25 @@ class WebBridge implements FsBridge {
   @override
   Future<String?> viewEnginePlatform(String platformId, String lang) async =>
       null;
+  @override
+  Future<BrowserStatusSnapshot?> fetchBrowserStatus(
+    String engineDir, {
+    String rootPath = '',
+  }) async => null;
+  @override
+  Future<BrowserSaveResult?> saveBrowserSettings(
+    String engineDir,
+    BrowserSettingsData settings, {
+    bool includeAutoResume = false,
+    bool acceptRisk = false,
+    String rootPath = '',
+  }) async => null;
+  @override
+  Future<EngineFillStart?> startBrowserInstall(
+    String engineDir, {
+    String target = 'camoucat',
+    String rootPath = '',
+  }) async => null;
   @override
   Future<void> disposeEngine() async {}
   @override

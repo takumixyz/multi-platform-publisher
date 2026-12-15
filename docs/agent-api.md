@@ -33,8 +33,11 @@ Python API and MCP operations return the same envelope
 | `copy` | `fama_copy` | no | resolved copy bundles per platform |
 | `batch_plan` | `fama_batch_plan` | no | readiness for every episode |
 | `init` | `fama_init` | publish.json | scaffold episode folder + skeleton `publish.json` |
-| `fill` | `fama_fill` | browser | **dry-run by default**; real fill never clicks Publish |
-| `check_login` | `fama_check_login` | browser | heuristic; `logged_in` may be `null` (unknown) |
+| `fill` | `fama_fill` | browser | **dry-run by default**; supports `browser`/`identity`/`pacing`/`cdp_url` overrides; never clicks Publish or solves CAPTCHAs (`needs_human` + `challenge`) |
+| `check_login` | `fama_check_login` | browser | heuristic; `logged_in` may be `null` (unknown); optional browser overrides |
+| `browser_status` | `fama_browser_status` | no | persisted browser settings, `effective_engine`, `fallback_reason`, Camoucat & Chrome status |
+| `browser_set` | `fama_browser_set` | config.json | save `engine`, `identity`, `pacing`, loopback `cdp_url`, and opt-in `auto_resume` (requires `accept_risk=true` to enable) |
+| `browser_install` | `fama_browser_install` | env | install Camoucat + fetch browser binary (Python ≥ 3.11; streams `notifications/progress`) |
 | `links_get` / `links_set` | `fama_links_*` | links.json | merge or clear (`clear=[...]`) is idempotent |
 | `set_override` | `fama_set_override` | publish.json | write, clear, or reset per-platform field overrides |
 | `workspace_show` / `workspace_switch` | `fama_workspace_*` | config.json | show or switch workspace root (optional migration) |
@@ -66,10 +69,29 @@ so an agent can author episode metadata and validate it before writing.
 - **AI disclosure is opt-in.** Nothing in this layer sets declaration
   fields; they change only when a caller explicitly writes them via
   `set_override` / publish.json.
+- **Zero challenge bypass.** Fama never solves or clicks through CAPTCHAs,
+  sliders, Turnstile, Arkose, SMS/2FA, or QR prompts. On challenge detection
+  that platform stops immediately with `status_key: "needs_human"` and
+  `challenge: {kind, detail, snapshot}` (redacted). Optional
+  `auto_resume_after_verify` defaults to `False`, cannot be enabled without
+  explicit `accept_risk=True` (`risk_not_accepted`), cannot be turned on by
+  per-run overrides, performs only passive read-only probes while waiting, and
+  never auto-resumes on `rate_limit`, `account_restricted`, or
+  `browser_unsupported`.
+- **Browser privacy & fallback.** Default engine is `camoucat` with
+  `telemetry=False` always, `identity="passthrough"` default (no proxy,
+  geoip, or multi-account rotation; `rotate` warns about one-device-per-account
+  risk control), and automatic fallback `camoucat` → `chrome` → `chromium`
+  (never Microsoft Edge). Loopback-only `cdp_url` (`127.0.0.1`, `localhost`,
+  `[::1]`) disconnects cleanly without closing user tabs.
+- **Preflight media & quota checks.** `plan` and `fill` surface `media_probe`
+  (size, duration, codec, filename limits) and `quota_guard` (active cooldown,
+  failure bursts, 24h duplicate-fill alerts) warnings cleanly.
 - **Stable error codes**: `root_missing`, `episode_not_found`,
   `unknown_platform`, `invalid_argument`, `fill_failed`,
-  `already_filled`, `already_exists`. Unknown platform ids and unknown
-  override fields are errors, never silently dropped.
+  `already_filled`, `already_exists`, `risk_not_accepted`, `install_failed`.
+  Unknown platform ids, unknown override fields, and non-loopback CDP URLs are
+  errors, never silently dropped.
 
 ## Audit: what existed, what was missing, what was added
 
@@ -99,10 +121,11 @@ Gaps for agent use, and how they were closed here:
 - No preflight → `doctor`.
 - No schemas → `docs/schemas/{envelope,plan,publish}.schema.json`.
 - No MCP → stdlib JSON-RPC stdio server (`publisher/mcp_server.py`),
-  22 tools with `ToolAnnotations`, protocol negotiation (`2024-11-05`
+  25 tools with `ToolAnnotations`, protocol negotiation (`2024-11-05`
   through `2026-07-28`), and `notifications/progress` streaming for
-  `fama_fill`, `fama_check_login`, and `fama_selectors_test` when
-  `params._meta.progressToken` is supplied (`fama mcp`).
+  `fama_fill`, `fama_check_login`, `fama_selectors_test`, and
+  `fama_browser_install` when `params._meta.progressToken` is supplied
+  (`fama mcp`).
 
 Remaining design bounds:
 

@@ -18,23 +18,27 @@ API:
   GET  /api/cover?episode_id=&ratio=   cover image (ratio slots only, no traversal)
   GET  /api/copy?episode_id=&platforms= resolved copy bundles per platform
   POST /api/platform-config {episode_id, platform, values}  save platform overrides
+  GET  /api/browser                   browser settings, effective engine, Camoucat/Chrome status
+  POST /api/browser                   save engine/identity/pacing/cdp_url/auto_resume (+accept_risk)
+  POST /api/browser/install {target}  spawn async Camoucat install run -> {run_id}
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 import threading
+import time
+import uuid
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import calibrate, engine, filler
+from . import agent_api, calibrate, engine, filler
 from .i18n import norm_lang, pick
+from .media_probe import probe_duration
 from .metadata import (_normalize as normalize_meta, load_meta,
                        resolve_for_platform, save_platform_override)
 from .platforms import (PLATFORM_ORDER, PLATFORMS, allowed_override_keys,
@@ -54,22 +58,7 @@ def _fmt_size(n) -> str:
         n /= 1024
 
 
-def probe_duration(path):
-    """Probe video duration (seconds) with ffprobe; None if unavailable/failed."""
-    exe = shutil.which("ffprobe")
-    if not exe or not path:
-        return None
-    try:
-        out = subprocess.run(
-            [exe, "-v", "error", "-show_entries", "format=duration",
-             "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=8)
-        return float(out.stdout.strip())
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        return None
-
-
-def episode_detail(ep: dict, lang="zh") -> dict:
+def episode_detail(ep: dict, lang="zh", root=None) -> dict:
     """Episode detail: real assets + resolved copy per platform + readiness."""
     meta = load_meta(ep["path"], lang)
     video = ep.get("video")
@@ -90,10 +79,16 @@ def episode_detail(ep: dict, lang="zh") -> dict:
                     if path else None),
         })
     resolved = {pid: resolve_for_platform(meta, pid) for pid in PLATFORMS}
+    preflight = agent_api.preflight_media_and_quota(
+        Path(root) if root else None, ep, list(PLATFORM_ORDER), lang=lang)
     return {"episode": ep, "meta": meta, "assets": assets,
             "resolved": resolved,
             "readiness": platform_readiness(ep, meta, lang=lang),
-            "overrides": sorted((meta.get("platforms") or {}).keys())}
+            "overrides": sorted((meta.get("platforms") or {}).keys()),
+            "media": preflight["media"],
+            "media_warnings": preflight["media_warnings"],
+            "quota": preflight["quota"],
+            "preflight_warnings": preflight["warnings"]}
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -171,12 +166,14 @@ class App:
             ep["mtime_text"] = datetime.fromtimestamp(ep["mtime"]).strftime(
                 "%Y/%m/%d %H:%M:%S")
         pw_ok, pw_msg = filler.playwright_status(lang)
+        b_status, _ = agent_api.browser_status_data()
         return {
             "root": self.root,
             "root_name": Path(self.root).name if self.root else "",
             "episodes": episodes,
             "platforms": public_platforms(lang),
             "playwright": {"available": pw_ok, "message": pw_msg},
+            "browser": b_status,
             "lang": lang,
         }
 
@@ -252,6 +249,9 @@ def make_handler(app: App, shutdown_cb=None):
                 return
             if path == "/api/state":
                 return self._send_json({"ok": True, **app.state(lang)})
+            if path == "/api/browser":
+                b_status, b_warnings = agent_api.browser_status_data()
+                return self._send_json({"ok": True, **b_status, "warnings": b_warnings})
             if path == "/api/run":
                 run = engine.REGISTRY.get((query.get("id") or [""])[0])
                 if run is None:
@@ -266,7 +266,7 @@ def make_handler(app: App, shutdown_cb=None):
             if path == "/api/episode":
                 ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
                 if ep:
-                    return self._send_json({"ok": True, **episode_detail(ep, lang)})
+                    return self._send_json({"ok": True, **episode_detail(ep, lang, root=app.root)})
                 return
             if path == "/api/copy":
                 ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
@@ -385,11 +385,125 @@ def make_handler(app: App, shutdown_cb=None):
             if path == "/api/validate":
                 ep = self._episode_or_404(data.get("episode_id"), lang)
                 if ep:
-                    checks = validate_episode(ep, data.get("platforms") or [],
-                                              lang=lang)
-                    return self._send_json({"ok": True, "checks": checks,
-                                            "meta": load_meta(ep["path"], lang)})
+                    plats = data.get("platforms") or []
+                    checks = validate_episode(
+                        ep, plats, lang=lang, root=app.root or None)
+                    preflight = agent_api.preflight_media_and_quota(
+                        Path(app.root) if app.root else None, ep,
+                        [p for p in plats if p in PLATFORMS], lang=lang)
+                    return self._send_json({
+                        "ok": True, "checks": checks,
+                        "meta": load_meta(ep["path"], lang),
+                        "media": preflight["media"],
+                        "media_warnings": preflight["media_warnings"],
+                        "quota": preflight["quota"],
+                        "preflight_warnings": preflight["warnings"],
+                    })
                 return
+
+            if path == "/api/browser":
+                allowed_keys = {"engine", "identity", "pacing", "cdp_url",
+                                "auto_resume", "accept_risk", "lang"}
+                unknown = sorted(k for k in data if k not in allowed_keys)
+                if unknown:
+                    return self._send_json({
+                        "ok": False,
+                        "error": "invalid_argument",
+                        "message": pick(
+                            lang,
+                            f"不支持的参数：{', '.join(unknown)}",
+                            f"Unsupported browser parameter(s): {', '.join(unknown)}"),
+                    }, 400)
+                res = agent_api.browser_set(
+                    engine=data.get("engine"),
+                    identity=data.get("identity"),
+                    pacing=data.get("pacing"),
+                    cdp_url=data.get("cdp_url"),
+                    auto_resume=data.get("auto_resume"),
+                    accept_risk=bool(data.get("accept_risk", False)),
+                    lang=lang,
+                )
+                if not res["ok"]:
+                    err = res["error"]
+                    code = err["code"]
+                    msg = (
+                        pick(
+                            lang,
+                            "开启验证后自动继续前必须确认风险提示。",
+                            "You must accept the risk warning before enabling auto-resume after verification.")
+                        if code == agent_api.ERR_RISK_NOT_ACCEPTED
+                        else err["message"]
+                    )
+                    return self._send_json(
+                        {"ok": False, "error": code, "message": msg}, 400)
+                return self._send_json({
+                    "ok": True, **res["data"],
+                    "warnings": res.get("warnings") or [],
+                })
+
+            if path == "/api/browser/install":
+                target = str(data.get("target") or "camoucat").strip()
+                if target != "camoucat":
+                    return self._send_json({
+                        "ok": False,
+                        "error": "invalid_argument",
+                        "message": pick(
+                            lang,
+                            f"不支持的安装目标：{target}",
+                            f"Unsupported install target: {target}"),
+                    }, 400)
+                python_exe = data.get("python_exe")
+                if python_exe is not None and not isinstance(python_exe, str):
+                    return self._send_json({
+                        "ok": False,
+                        "error": "invalid_argument",
+                        "message": "python_exe must be a string",
+                    }, 400)
+                run = {
+                    "id": uuid.uuid4().hex[:12],
+                    "kind": "install",
+                    "mode": "install",
+                    "target": target,
+                    "episode_id": None,
+                    "episode_name": "",
+                    "episode_path": "",
+                    "parallel": False,
+                    "debug": True,
+                    "lang": lang,
+                    "status": "running",
+                    "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "finished_at": None,
+                    "platforms": [],
+                    "log": [],
+                    "login_results": {},
+                    "result": None,
+                }
+                engine.REGISTRY.create(run)
+
+                def _run_install():
+                    log = engine.make_log(run)
+                    try:
+                        mod = agent_api._browser_install_mod()
+                        if mod is None:
+                            res = {"ok": False, "steps": [],
+                                   "error": "browser_install module unavailable"}
+                            log(res["error"])
+                        else:
+                            res = mod.install_camoucat(
+                                python_exe=python_exe,
+                                on_progress=lambda m: log(str(m)))
+                        run["result"] = res
+                        run["status"] = "done" if res.get("ok") else "error"
+                    except Exception as exc:
+                        log(f"Error: {exc}")
+                        run["result"] = {"ok": False, "steps": [], "error": str(exc)}
+                        run["status"] = "error"
+                    finally:
+                        run["finished_at"] = (
+                            datetime.now().astimezone().isoformat(timespec="seconds"))
+
+                threading.Thread(target=_run_install, daemon=True).start()
+                return self._send_json({"ok": True, "run_id": run["id"]})
 
             if path == "/api/fill":
                 raw_root = (data.get("root") or "").strip()
@@ -409,15 +523,36 @@ def make_handler(app: App, shutdown_cb=None):
                     return self._send_json({"ok": False, "message": pick(
                         lang, "至少勾选一个平台",
                         "Select at least one platform")}, 400)
+                browser_override = None
+                browser_warnings = []
+                if data.get("browser") is not None:
+                    try:
+                        browser_override, browser_warnings = (
+                            agent_api.normalize_browser_override(data.get("browser")))
+                    except agent_api.AgentError as exc:
+                        return self._send_json({
+                            "ok": False, "error": exc.code,
+                            "message": exc.message,
+                        }, 400)
                 meta_override = None
                 raw_meta = data.get("meta")
                 if isinstance(raw_meta, dict):
                     meta_override = normalize_meta(
                         raw_meta, raw_meta.get("_meta_source") or "draft")
+                preflight = agent_api.preflight_media_and_quota(
+                    Path(use_root) if use_root else None, ep, platform_ids, lang=lang)
+                warnings = list(preflight["warnings"])
+                for w in browser_warnings:
+                    if w not in warnings:
+                        warnings.append(w)
                 run = engine.new_run("fill", "real", ep, platform_ids,
                                      parallel=bool(data.get("parallel", True)),
                                      debug=bool(data.get("debug", True)),
                                      lang=lang)
+                if browser_override:
+                    run["browser"] = dict(browser_override)
+                if warnings:
+                    run["warnings"] = warnings
                 engine.REGISTRY.create(run)
                 app._run_roots[run["id"]] = use_root
                 if meta_override is not None:
@@ -425,7 +560,9 @@ def make_handler(app: App, shutdown_cb=None):
                 target = lambda: filler.run_real_fill(
                     run, use_root, ep, meta_override=meta_override)
                 threading.Thread(target=target, daemon=True).start()
-                return self._send_json({"ok": True, "run_id": run["id"]})
+                return self._send_json({
+                    "ok": True, "run_id": run["id"], "warnings": warnings,
+                })
 
             if path == "/api/retry":
                 run = engine.REGISTRY.get(data.get("run_id") or "")
@@ -451,8 +588,20 @@ def make_handler(app: App, shutdown_cb=None):
                     return self._send_json({"ok": False, "message": pick(
                         lang, "至少勾选一个平台",
                         "Select at least one platform")}, 400)
+                browser_override = None
+                if data.get("browser") is not None:
+                    try:
+                        browser_override, _ = (
+                            agent_api.normalize_browser_override(data.get("browser")))
+                    except agent_api.AgentError as exc:
+                        return self._send_json({
+                            "ok": False, "error": exc.code,
+                            "message": exc.message,
+                        }, 400)
                 run = engine.new_run("login", "real", None, platform_ids,
                                      lang=lang)
+                if browser_override:
+                    run["browser"] = dict(browser_override)
                 engine.REGISTRY.create(run)
                 threading.Thread(target=lambda: filler.check_login(run, platform_ids),
                                  daemon=True).start()
@@ -483,7 +632,7 @@ def make_handler(app: App, shutdown_cb=None):
                 clean = {k: v for k, v in values.items() if k in allowed}
                 result = save_platform_override(ep["path"], platform_id, clean, lang)
                 detail = episode_detail(
-                    resolve_episode(app.root, ep["id"]) or ep, lang)
+                    resolve_episode(app.root, ep["id"]) or ep, lang, root=app.root)
                 return self._send_json({"ok": True, **result, **detail})
 
             if path == "/api/links":
@@ -560,12 +709,86 @@ def make_handler(app: App, shutdown_cb=None):
     return Handler
 
 
-def _watch_parent_stdin(server: ThreadingHTTPServer, stdin=None) -> None:
-    stream = stdin or sys.stdin
+def _watch_win32_stdin_pipe() -> bool:
+    """Poll Windows anonymous stdin pipe without holding a blocking ReadFile.
+
+    A pending synchronous ReadFile on STD_INPUT_HANDLE deadlocks if another
+    thread loads a DLL (e.g. OpenBLAS via camoucat -> numpy) whose DllMain
+    calls GetFileType(STD_INPUT_HANDLE). Returns True once the pipe reaches
+    EOF/broken-pipe, or False when stdin is not a Windows pipe.
+    """
+    if sys.platform != "win32":
+        return False
     try:
-        stream.read()
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_std_handle = kernel32.GetStdHandle
+        get_std_handle.argtypes = [wintypes.DWORD]
+        get_std_handle.restype = wintypes.HANDLE
+
+        get_file_type = kernel32.GetFileType
+        get_file_type.argtypes = [wintypes.HANDLE]
+        get_file_type.restype = wintypes.DWORD
+
+        peek_named_pipe = kernel32.PeekNamedPipe
+        peek_named_pipe.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        peek_named_pipe.restype = wintypes.BOOL
+
+        read_file = kernel32.ReadFile
+        read_file.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        read_file.restype = wintypes.BOOL
+
+        STD_INPUT_HANDLE = wintypes.DWORD(-10 & 0xFFFFFFFF)
+        FILE_TYPE_PIPE = 3
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        handle = get_std_handle(STD_INPUT_HANDLE)
+        if not handle or handle == INVALID_HANDLE_VALUE:
+            return False
+        if get_file_type(handle) != FILE_TYPE_PIPE:
+            return False
+
+        avail = wintypes.DWORD(0)
+        read_n = wintypes.DWORD(0)
+        buf = ctypes.create_string_buffer(4096)
+        while True:
+            avail.value = 0
+            if not peek_named_pipe(handle, None, 0, None, ctypes.byref(avail), None):
+                return True
+            if avail.value > 0:
+                to_read = min(int(avail.value), len(buf))
+                if not read_file(handle, buf, to_read, ctypes.byref(read_n), None):
+                    return True
+                if read_n.value == 0:
+                    return True
+            else:
+                time.sleep(0.15)
     except Exception:
-        pass
+        return False
+
+
+def _watch_parent_stdin(server: ThreadingHTTPServer, stdin=None) -> None:
+    if stdin is not None or not _watch_win32_stdin_pipe():
+        stream = stdin or sys.stdin
+        try:
+            stream.read()
+        except Exception:
+            pass
     try:
         server.shutdown()
     except Exception:

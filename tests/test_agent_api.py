@@ -185,6 +185,142 @@ class AgentApiCase(unittest.TestCase):
                                      "douyin", reset=True)
         self.assertTrue(rst["ok"], rst)
 
+    def test_browser_status_set_install_and_c8_risk_gate(self):
+        st = agent_api.browser_status()
+        self.assertTrue(st["ok"], st)
+        self.assertEqual(st["data"]["settings"]["engine"], "camoucat")
+        self.assertEqual(st["data"]["settings"]["identity"], "passthrough")
+        self.assertEqual(st["data"]["settings"]["pacing"], "safe")
+        self.assertFalse(st["data"]["settings"]["auto_resume"])
+
+        # Setting rotate emits risk warning; saves C1 config keys
+        upd = agent_api.browser_set(
+            engine="camoucat", identity="rotate", pacing="normal",
+            cdp_url="http://127.0.0.1:9222")
+        self.assertTrue(upd["ok"], upd)
+        self.assertEqual(upd["data"]["settings"]["identity"], "rotate")
+        self.assertEqual(upd["data"]["settings"]["pacing"], "normal")
+        self.assertEqual(upd["data"]["settings"]["cdp_url"], "http://127.0.0.1:9222")
+        self.assertTrue(any("rotate" in w.lower() for w in upd["warnings"]))
+
+        # Reject non-loopback CDP URL and msedge
+        bad_cdp = agent_api.browser_set(cdp_url="http://example.com:9222")
+        self.assertFalse(bad_cdp["ok"])
+        self.assertEqual(bad_cdp["error"]["code"], agent_api.ERR_INVALID_ARGUMENT)
+
+        bad_edge = agent_api.browser_set(engine="msedge")
+        self.assertFalse(bad_edge["ok"])
+        self.assertEqual(bad_edge["error"]["code"], agent_api.ERR_INVALID_ARGUMENT)
+
+        # C8: enabling auto_resume requires accept_risk=True
+        no_risk = agent_api.browser_set(auto_resume=True)
+        self.assertFalse(no_risk["ok"])
+        self.assertEqual(no_risk["error"]["code"], agent_api.ERR_RISK_NOT_ACCEPTED)
+
+        ok_risk = agent_api.browser_set(auto_resume=True, accept_risk=True)
+        self.assertTrue(ok_risk["ok"], ok_risk)
+        self.assertTrue(ok_risk["data"]["settings"]["auto_resume"])
+        self.assertTrue(ok_risk["data"]["auto_resume_accepted_at"])
+
+        off = agent_api.browser_set(auto_resume=False)
+        self.assertTrue(off["ok"], off)
+        self.assertFalse(off["data"]["settings"]["auto_resume"])
+
+        # browser_install mocked error + success
+        with mock.patch("publisher.browser_install.install_camoucat",
+                        return_value={"ok": False, "steps": [], "error": "python_too_old"}):
+            err = agent_api.browser_install()
+            self.assertFalse(err["ok"])
+            self.assertEqual(err["error"]["code"], agent_api.ERR_INSTALL_FAILED)
+
+        with mock.patch("publisher.browser_install.install_camoucat",
+                        return_value={"ok": True, "steps": [{"step": "pip", "ok": True}], "error": ""}):
+            ok = agent_api.browser_install()
+            self.assertTrue(ok["ok"], ok)
+            self.assertTrue(ok["data"]["ok"])
+
+    def test_fill_browser_override_and_needs_human_challenge(self):
+        # Reject forbidden camoucat keys (proxy/geoip/disable_coop)
+        bad = agent_api.fill(
+            str(self.root), self.episode_id, ["douyin"], dry_run=True,
+            browser={"engine": "camoucat", "proxy": "http://127.0.0.1:8080"})
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"]["code"], agent_api.ERR_INVALID_ARGUMENT)
+
+        # Dry-run includes resolved browser status
+        dry = agent_api.fill(
+            str(self.root), self.episode_id, ["douyin"], dry_run=True,
+            browser={"engine": "chrome", "pacing": "fast"})
+        self.assertTrue(dry["ok"], dry)
+        self.assertEqual(dry["data"]["browser"]["settings"]["engine"], "chrome")
+        self.assertEqual(dry["data"]["browser"]["settings"]["pacing"], "fast")
+
+        # Real fill forwards C5 run['browser'], strips auto_resume=True, surfaces needs_human + challenge
+        seen_runs = []
+
+        def fake_fill(run, root, episode):
+            seen_runs.append(dict(run))
+            run["status"] = "done"
+            for p in run["platforms"]:
+                p["status_key"] = "needs_human"
+                p["challenge"] = {
+                    "kind": "captcha_slider",
+                    "detail": "Slider puzzle detected",
+                    "snapshot": "douyin-challenge.html",
+                    "waiting": False,
+                }
+
+        with mock.patch("publisher.filler.run_real_fill", fake_fill):
+            res = agent_api.fill(
+                str(self.root), self.episode_id, ["douyin"], dry_run=False,
+                browser={"engine": "chrome", "pacing": "normal", "auto_resume": True})
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(seen_runs[0]["browser"], {"engine": "chrome", "pacing": "normal"})
+            self.assertEqual(res["data"]["needs_human_platforms"], ["douyin"])
+            self.assertEqual(res["data"]["platforms"][0]["status_key"], "needs_human")
+            self.assertEqual(
+                res["data"]["platforms"][0]["challenge"]["kind"], "captcha_slider")
+            self.assertTrue(any("verification" in w.lower() for w in res["warnings"]))
+
+        # Per-run override CAN turn auto_resume OFF
+        seen_runs.clear()
+        with mock.patch("publisher.filler.run_real_fill", fake_fill):
+            agent_api.fill(
+                str(self.root), self.episode_id, ["douyin"], dry_run=False,
+                auto_resume=False)
+            self.assertEqual(seen_runs[0]["browser"], {"auto_resume": False})
+
+    def test_preflight_media_probe_and_quota_guard_warnings(self):
+        from datetime import datetime, timedelta
+        from publisher import quota_guard
+
+        # Record an active cooldown for douyin
+        future = (datetime.now().astimezone() + timedelta(minutes=20)).isoformat(timespec="seconds")
+        quota_guard.record_cooldown("douyin", future, reason="rate_limit")
+
+        # Mock media_probe to report forbidden HEVC codec for X
+        fake_media = {
+            "path": "v.mp4", "exists": True, "filename": "v.mp4",
+            "filename_length": 5, "ext": ".mp4", "size_bytes": 1024,
+            "ffprobe_available": True, "duration": 60.0,
+            "video_codec": "hevc", "audio_codec": "aac",
+            "pix_fmt": "yuv420p", "bit_depth": 8,
+            "width": 1920, "height": 1080, "has_video_stream": True,
+            "error": None,
+        }
+        with mock.patch("publisher.media_probe.probe_media", return_value=fake_media):
+            planned = agent_api.plan(str(self.root), self.episode_id, ["douyin", "x"])
+            self.assertTrue(planned["ok"], planned)
+            self.assertTrue(planned["data"]["quota"]["douyin"]["blocked"])
+            self.assertIn("x", planned["data"]["media_warnings"])
+            self.assertTrue(any("HEVC" in w for w in planned["warnings"]))
+            self.assertTrue(any("cooldown" in w.lower() for w in planned["warnings"]))
+
+            dry = agent_api.fill(str(self.root), self.episode_id, ["douyin", "x"], dry_run=True)
+            self.assertTrue(dry["ok"], dry)
+            self.assertTrue(any("HEVC" in w for w in dry["warnings"]))
+            self.assertTrue(any("cooldown" in w.lower() for w in dry["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

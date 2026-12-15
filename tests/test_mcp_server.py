@@ -36,7 +36,9 @@ class TestMcpServer(unittest.TestCase):
             "fama_workspace_switch", "fama_selectors_get",
             "fama_selectors_set", "fama_selectors_snapshots",
             "fama_selectors_inspect", "fama_selectors_test", "fama_history",
+            "fama_browser_status", "fama_browser_set", "fama_browser_install",
         }
+        self.assertEqual(len(tools), 25)
         self.assertEqual(names, expected)
         for t in tools:
             self.assertIn("annotations", t, t["name"])
@@ -46,8 +48,17 @@ class TestMcpServer(unittest.TestCase):
         fill = next(t for t in tools if t["name"] == "fama_fill")
         self.assertTrue(
             fill["inputSchema"]["properties"]["dry_run"]["default"])
+        for param in ("browser", "identity", "pacing", "cdp_url", "auto_resume"):
+            self.assertIn(param, fill["inputSchema"]["properties"])
         self.assertFalse(fill["annotations"]["readOnlyHint"])
         self.assertFalse(fill["annotations"]["idempotentHint"])
+        b_stat = next(t for t in tools if t["name"] == "fama_browser_status")
+        self.assertTrue(b_stat["annotations"]["readOnlyHint"])
+        b_set = next(t for t in tools if t["name"] == "fama_browser_set")
+        self.assertFalse(b_set["annotations"]["readOnlyHint"])
+        self.assertTrue(b_set["annotations"]["idempotentHint"])
+        b_inst = next(t for t in tools if t["name"] == "fama_browser_install")
+        self.assertTrue(b_inst["annotations"]["openWorldHint"])
         plan = next(t for t in tools if t["name"] == "fama_plan")
         self.assertTrue(plan["annotations"]["readOnlyHint"])
 
@@ -216,6 +227,103 @@ class TestMcpServer(unittest.TestCase):
                         "name": "fama_selectors_test",
                         "arguments": {"platform_id": "youtube"}})
                     self.assertFalse(r3["result"]["isError"])
+
+    def test_browser_mcp_tools_and_install_progress(self):
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            with mock.patch.dict(os.environ, {"MULTI_PLATFORM_PUBLISHER_HOME": str(home)}):
+                st = rpc("tools/call", {"name": "fama_browser_status", "arguments": {}})
+                self.assertFalse(st["result"]["isError"])
+                data = st["result"]["structuredContent"]["data"]
+                self.assertEqual(data["settings"]["engine"], "camoucat")
+                self.assertEqual(data["settings"]["identity"], "passthrough")
+                self.assertEqual(data["settings"]["pacing"], "safe")
+                self.assertFalse(data["settings"]["auto_resume"])
+
+                # Non-loopback cdp_url rejected
+                bad_cdp = rpc("tools/call", {
+                    "name": "fama_browser_set",
+                    "arguments": {"engine": "cdp", "cdp_url": "http://192.168.1.9:9222"}})
+                self.assertTrue(bad_cdp["result"]["isError"])
+                self.assertEqual(
+                    bad_cdp["result"]["structuredContent"]["error"]["code"],
+                    "invalid_argument")
+
+                # Edge rejected
+                bad_eng = rpc("tools/call", {
+                    "name": "fama_browser_set",
+                    "arguments": {"engine": "msedge"}})
+                self.assertTrue(bad_eng["result"]["isError"])
+
+                # C8: auto_resume=True without accept_risk rejected
+                no_risk = rpc("tools/call", {
+                    "name": "fama_browser_set",
+                    "arguments": {"auto_resume": True}})
+                self.assertTrue(no_risk["result"]["isError"])
+                self.assertEqual(
+                    no_risk["result"]["structuredContent"]["error"]["code"],
+                    "risk_not_accepted")
+
+                # C8: auto_resume=True WITH accept_risk=True succeeds
+                ok_risk = rpc("tools/call", {
+                    "name": "fama_browser_set",
+                    "arguments": {"engine": "chrome", "pacing": "normal",
+                                  "auto_resume": True, "accept_risk": True}})
+                self.assertFalse(ok_risk["result"]["isError"])
+                ok_data = ok_risk["result"]["structuredContent"]["data"]
+                self.assertEqual(ok_data["settings"]["engine"], "chrome")
+                self.assertEqual(ok_data["settings"]["pacing"], "normal")
+                self.assertTrue(ok_data["settings"]["auto_resume"])
+                self.assertTrue(ok_data["auto_resume_accepted_at"])
+
+                # Turning auto_resume off needs no accept_risk
+                off_res = rpc("tools/call", {
+                    "name": "fama_browser_set",
+                    "arguments": {"auto_resume": False}})
+                self.assertFalse(off_res["result"]["isError"])
+                self.assertFalse(
+                    off_res["result"]["structuredContent"]["data"]["settings"]["auto_resume"])
+
+                # Progress streaming for fama_browser_install
+                def fake_install(python_exe=None, on_progress=None):
+                    if on_progress:
+                        on_progress("Checking Python >= 3.11")
+                        on_progress("Installing camoucat")
+                        on_progress("Fetching browser")
+                    return {"ok": True, "steps": [{"step": "pip_install", "ok": True}], "error": ""}
+
+                req = json.dumps({
+                    "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                    "params": {
+                        "name": "fama_browser_install",
+                        "arguments": {"target": "camoucat"},
+                        "_meta": {"progressToken": "inst-1"},
+                    },
+                }) + "\n"
+                out = io.StringIO()
+                with mock.patch("publisher.browser_install.install_camoucat",
+                                side_effect=fake_install):
+                    mcp_server.serve(io.StringIO(req), out)
+                msgs = [json.loads(line) for line in out.getvalue().splitlines()]
+                self.assertEqual(len(msgs), 4)
+                for n in msgs[:3]:
+                    self.assertEqual(n["method"], "notifications/progress")
+                    self.assertEqual(n["params"]["progressToken"], "inst-1")
+                self.assertEqual(msgs[3]["id"], 99)
+                self.assertFalse(msgs[3]["result"]["isError"])
+
+                # Failed install (python_too_old) returns install_failed error
+                with mock.patch("publisher.browser_install.install_camoucat",
+                                return_value={"ok": False, "steps": [], "error": "python_too_old"}):
+                    fail_r = rpc("tools/call", {
+                        "name": "fama_browser_install",
+                        "arguments": {"target": "camoucat"}})
+                    self.assertTrue(fail_r["result"]["isError"])
+                    self.assertEqual(
+                        fail_r["result"]["structuredContent"]["error"]["code"],
+                        "install_failed")
 
 
 if __name__ == "__main__":

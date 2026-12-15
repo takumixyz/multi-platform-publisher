@@ -32,6 +32,18 @@ from .platforms import PLATFORMS
 _LEGACY_HOME_DIR = ".onefish"
 _LEGACY_HOME_ENV = "ONEFISH_HOME"
 
+BROWSER_ENGINES = ("camoucat", "chrome", "chromium", "cdp")
+CAMOUCAT_IDENTITIES = ("passthrough", "pinned", "rotate")
+PACING_MODES = ("safe", "normal", "fast")
+BROWSER_CONFIG_DEFAULTS = {
+    "browser_engine": "camoucat",
+    "camoucat_identity": "passthrough",
+    "pacing": "safe",
+    "cdp_url": "",
+    "auto_resume_after_verify": False,
+    "auto_resume_accepted_at": "",
+}
+
 
 def app_home() -> Path:
     override = (os.environ.get("MULTI_PLATFORM_PUBLISHER_HOME")
@@ -57,7 +69,9 @@ def load_config() -> dict:
     cfg_file = app_home() / "config.json"
     if cfg_file.is_file():
         try:
-            return json.loads(cfg_file.read_text(encoding="utf-8"))
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
         except (ValueError, OSError):
             pass
     return {}
@@ -146,12 +160,24 @@ def save_selector_overrides(platform_id: str, selectors: dict | None = None,
     return dict(all_overrides.get(platform_id) or {})
 
 
-def profile_dir() -> Path:
-    """Playwright persistent browser profile: login state lives only here;
-    the tool stores no passwords or cookies."""
-    d = app_home() / "browser-profile"
+def profile_dir(engine: str = "chromium") -> Path:
+    """Persistent browser profile directory: login state lives only here;
+    the tool stores no passwords or cookies.
+
+    Chromium-family engines (chromium/chrome/cdp) keep the legacy
+    ``browser-profile`` directory; Camoucat (Firefox-based) uses an
+    isolated ``browser-profile-camoucat`` directory.
+    """
+    eng = str(engine or "chromium").strip().lower()
+    folder = "browser-profile-camoucat" if eng == "camoucat" else "browser-profile"
+    d = app_home() / folder
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def camoucat_identity_file() -> Path:
+    """Path to the persisted Camoucat pinned identity JSON file."""
+    return app_home() / "camoucat" / "identity.json"
 
 
 # ---------------------------------------------------------------- history

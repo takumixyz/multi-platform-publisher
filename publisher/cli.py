@@ -227,7 +227,8 @@ def cmd_show(args):
 def cmd_validate(args):
     ep = _episode_arg(args, args.episode)
     ids = _platform_ids(args)
-    checks = validate_episode(ep, ids, lang=_lang(args))
+    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
+    checks = validate_episode(ep, ids, lang=_lang(args), root=root)
     counts = {lvl: sum(1 for c in checks if c["level"] == lvl)
               for lvl in ("ok", "warn", "error")}
     data = {"episode_id": ep["id"], "platforms": ids, "checks": checks,
@@ -244,25 +245,39 @@ def cmd_plan(args):
     lang = _lang(args)
     meta = load_meta(ep["path"], lang)
     readiness = platform_readiness(ep, meta, lang=lang)
+    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
+    preflight = agent_api.preflight_media_and_quota(
+        Path(root) if root else None, ep, ids, lang=lang)
     plans = []
     for pid in ids:
         result = derive_platform_result(pid, ep, meta, lang=lang)
-        plans.append({
+        entry = {
             "platform": pid, "name": result["name"],
             "upload_url": result["upload_url"],
             "ready": readiness[pid]["ready"],
             "issues": readiness[pid]["issues"],
             "preview": readiness[pid]["preview"],
             "steps": result["steps"],
-        })
+        }
+        if pid in preflight["media_warnings"]:
+            entry["media_warnings"] = preflight["media_warnings"][pid]
+        if pid in preflight["quota"]:
+            entry["quota"] = preflight["quota"][pid]
+        plans.append(entry)
     data = {"episode_id": ep["id"], "plans": plans,
             "ready_count": sum(1 for p in plans if p["ready"]),
-            "count": len(plans)}
-    human = "\n".join(
+            "count": len(plans),
+            "media": preflight["media"],
+            "quota": preflight["quota"],
+            "warnings": preflight["warnings"]}
+    human_lines = [
         f"{p['platform']:<12} {'ready' if p['ready'] else 'NOT READY'}"
         + ("" if p["ready"] else
            "  " + "; ".join(i["label"] for i in p["issues"]))
-        for p in plans)
+        for p in plans]
+    for w in preflight["warnings"]:
+        human_lines.append(f"[warn] {w}")
+    human = "\n".join(human_lines)
     rc = _emit(args, "plan", data, human)
     return rc if data["ready_count"] == data["count"] else EXIT_VALIDATION
 
@@ -277,10 +292,38 @@ def cmd_copy(args):
     return _emit(args, "copy", data, human)
 
 
+def _cli_browser_override(args):
+    try:
+        return agent_api.normalize_browser_override(
+            getattr(args, "browser", None),
+            identity=getattr(args, "identity", None),
+            pacing=getattr(args, "pacing", None),
+            cdp_url=getattr(args, "cdp_url", None),
+            auto_resume=(False if getattr(args, "no_auto_resume", False) else None),
+        )
+    except agent_api.AgentError as exc:
+        raise CliError(
+            exc.code, exc.message,
+            "Use --browser camoucat|chrome|chromium|cdp, "
+            "--identity passthrough|pinned|rotate, "
+            "--pacing safe|normal|fast, and a loopback --cdp-url",
+            EXIT_USAGE) from exc
+
+
 def cmd_fill(args):
     ep = _episode_arg(args, args.episode)
     ids = _platform_ids(args)
     lang = _lang(args)
+    browser_override, browser_warnings = _cli_browser_override(args)
+    b_status, status_warnings = agent_api.browser_status_data(browser_override)
+    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
+    preflight = agent_api.preflight_media_and_quota(
+        Path(root) if root else None, ep, ids, lang=lang)
+    warnings = []
+    for w in (*preflight["warnings"], *browser_warnings, *status_warnings):
+        if w not in warnings:
+            warnings.append(w)
+
     if args.dry_run:
         meta = load_meta(ep["path"], lang)
         plans = []
@@ -290,14 +333,16 @@ def cmd_fill(args):
                           "upload_url": result["upload_url"],
                           "steps": result["steps"]})
         data = {"episode_id": ep["id"], "dry_run": True,
-                "publish_clicked": False, "platforms": plans}
-        human = "\n".join(
+                "publish_clicked": False, "browser": b_status,
+                "warnings": warnings, "platforms": plans}
+        human_lines = [
             f"{p['platform']}: " + ", ".join(
                 f"{s['key']}={s['status']}" for s in p["steps"])
-            for p in plans)
-        return _emit(args, "fill", data, human)
+            for p in plans]
+        for w in warnings:
+            human_lines.append(f"[warn] {w}")
+        return _emit(args, "fill", data, "\n".join(human_lines))
 
-    root = _root_arg(args) or str(Path(ep["path"]).resolve().parent)
     if args.idempotency_key and not args.force:
         prior = agent_api._load_agent_runs(Path(root)).get(args.idempotency_key)
         if prior:
@@ -320,6 +365,8 @@ def cmd_fill(args):
     run = engine.new_run("fill", "fill", ep, ids,
                          parallel=not args.serial, debug=not args.no_debug,
                          lang=lang)
+    if browser_override:
+        run["browser"] = dict(browser_override)
     filler.run_real_fill(run, root, ep)
     if args.idempotency_key:
         agent_api._record_agent_run(Path(root), args.idempotency_key, {
@@ -331,14 +378,27 @@ def cmd_fill(args):
         })
     failed = [p["id"] for p in run["platforms"]
               if p.get("status_key") == "failed"]
+    needs_human = [p["id"] for p in run["platforms"]
+                   if p.get("status_key") == "needs_human"]
+    plat_out = []
+    for p in run["platforms"]:
+        entry = {
+            "platform": p["id"], "name": p["name"],
+            "status_key": p.get("status_key"),
+            "steps": p["steps"],
+        }
+        if p.get("challenge"):
+            entry["challenge"] = p["challenge"]
+        plat_out.append(entry)
     hold = args.hold or (sys.stdin.isatty() and not args.no_hold
                          and not getattr(args, "json", False))
     data = {"episode_id": ep["id"], "dry_run": False,
             "publish_clicked": False, "run_id": run["id"],
             "status": run["status"], "failed_platforms": failed,
-            "platforms": [{"platform": p["id"], "name": p["name"],
-                           "status_key": p.get("status_key"),
-                           "steps": p["steps"]} for p in run["platforms"]],
+            "needs_human_platforms": needs_human,
+            "browser": run.get("browser_info") or b_status,
+            "warnings": warnings,
+            "platforms": plat_out,
             "log": run["log"],
             "pages_close_on_exit": not hold,
             "next": "Review each opened page and click Publish yourself; "
@@ -354,7 +414,7 @@ def cmd_fill(args):
             pass
     if run["status"] == "error":
         return EXIT_ENV
-    return EXIT_FILL_FAILED if failed else rc
+    return EXIT_FILL_FAILED if (failed or needs_human) else rc
 
 
 def cmd_links(args):
@@ -773,9 +833,127 @@ def cmd_selectors(args):
     return _emit(args, "selectors", data)
 
 
+def _format_browser_human(data: dict, warnings: list[str]) -> str:
+    s = data.get("settings") or {}
+    eff = data.get("effective_engine", "")
+    fb = data.get("fallback_reason", "")
+    cam = data.get("camoucat") or {}
+    lines = [
+        f"engine: {s.get('engine')} (effective: {eff}"
+        + (f", fallback: {fb})" if fb else ")"),
+        f"identity: {s.get('identity')}",
+        f"pacing: {s.get('pacing')}",
+        f"auto_resume: {'on' if s.get('auto_resume') else 'off'}",
+    ]
+    if s.get("cdp_url"):
+        lines.append(f"cdp_url: {s.get('cdp_url')}")
+    lines.append(
+        f"camoucat: installed={cam.get('installed')} "
+        f"browser_fetched={cam.get('browser_fetched')} "
+        f"python_ok={cam.get('python_ok')}"
+        + (f" version={cam.get('version')}" if cam.get("version") else "")
+        + (f" ({cam.get('reason')})" if cam.get("reason") else ""))
+    lines.append(f"chrome_available: {data.get('chrome_available')}")
+    for w in warnings:
+        lines.append(f"[warn] {w}")
+    return "\n".join(lines)
+
+
+def cmd_browser(args):
+    action = args.action
+    lang = _lang(args)
+    if action == "status":
+        data, warnings = agent_api.browser_status_data()
+        out = {**data, "warnings": warnings}
+        return _emit(args, "browser", out, _format_browser_human(data, warnings))
+
+    if action == "set":
+        auto_resume_val = None
+        if args.auto_resume == "on":
+            auto_resume_val = True
+        elif args.auto_resume == "off":
+            auto_resume_val = False
+        if (args.engine is None and args.identity is None and args.pacing is None
+                and args.cdp_url is None and auto_resume_val is None):
+            raise CliError(
+                "nothing_to_set", "No browser settings given",
+                "Pass --engine, --identity, --pacing, --cdp-url, or --auto-resume",
+                EXIT_USAGE)
+        res = agent_api.browser_set(
+            engine=args.engine,
+            identity=args.identity,
+            pacing=args.pacing,
+            cdp_url=args.cdp_url,
+            auto_resume=auto_resume_val,
+            accept_risk=bool(args.accept_risk),
+            lang=lang,
+        )
+        if not res["ok"]:
+            err = res["error"]
+            hint = (
+                "Review the platform risk warning and pass "
+                "`--auto-resume on --accept-risk` (recommended to keep off)"
+                if err["code"] == agent_api.ERR_RISK_NOT_ACCEPTED else
+                "Use --engine camoucat|chrome|chromium|cdp, "
+                "--identity passthrough|pinned|rotate, "
+                "--pacing safe|normal|fast, and a loopback --cdp-url"
+            )
+            raise CliError(err["code"], err["message"], hint, EXIT_USAGE)
+        data = dict(res["data"])
+        warnings = res.get("warnings") or []
+        out = {**data, "warnings": warnings}
+        return _emit(args, "browser", out, _format_browser_human(data, warnings))
+
+    # install
+    target = args.target or "camoucat"
+    if target != "camoucat":
+        raise CliError("invalid_argument", f"Unsupported install target: {target}",
+                       "Supported target: camoucat", EXIT_USAGE)
+    mod = agent_api._browser_install_mod()
+    if mod is None:
+        raise CliError("install_failed", "browser_install module is unavailable",
+                       "Check installation or switch engine: `fama browser set --engine chrome`",
+                       EXIT_ENV)
+    logs = []
+    json_mode = getattr(args, "json", False)
+
+    def on_progress(msg):
+        line = str(msg)
+        logs.append(line)
+        if not json_mode:
+            print(line, file=sys.stderr, flush=True)
+
+    result = mod.install_camoucat(
+        python_exe=args.python_exe, on_progress=on_progress)
+    if not result.get("ok"):
+        err_code = result.get("error") or "install_failed"
+        hint = (
+            "Camoucat requires Python >= 3.11. Pass --python <path-to-py311+> "
+            "or switch to Chrome: `fama browser set --engine chrome`"
+            if err_code == "python_too_old" else
+            "Check pip/network logs or switch to Chrome: "
+            "`fama browser set --engine chrome`"
+        )
+        detail = logs[-1] if logs else err_code
+        msg = err_code if detail == err_code else f"{err_code}: {detail}"
+        raise CliError(err_code, msg, hint, EXIT_ENV)
+    status_data, warnings = agent_api.browser_status_data()
+    data = {
+        "target": target,
+        "ok": True,
+        "steps": result.get("steps") or [],
+        "logs": logs,
+        "browser": status_data,
+        "warnings": warnings,
+    }
+    human = "\n".join([f"Installed {target}.", _format_browser_human(status_data, warnings)])
+    return _emit(args, "browser", data, human)
+
+
 def cmd_check_login(args):
     ids = _platform_ids(args)
     lang = _lang(args)
+    browser_override, _ = _cli_browser_override(args)
     from . import filler
     ok, message = filler.playwright_status(lang)
     if not ok:
@@ -785,6 +963,8 @@ def cmd_check_login(args):
         _emit(args, "check-login", data, message)
         return EXIT_ENV
     run = engine.new_run("login", "fill", None, ids, lang=lang)
+    if browser_override:
+        run["browser"] = dict(browser_override)
     filler.check_login(run, ids)
     results = {pid: run["login_results"].get(
         pid, {"logged_in": None, "note": "no result"}) for pid in ids}
@@ -917,6 +1097,8 @@ def cmd_doctor(args):
     pw_ok, pw_note = filler.playwright_status(lang)
     root = _root_arg(args)
     home = engine.app_home()
+    b_status, _ = agent_api.browser_status_data()
+    cam = b_status["camoucat"]
     checks = [
         {"name": "version", "ok": True, "detail": __version__},
         {"name": "python", "ok": True,
@@ -929,6 +1111,14 @@ def cmd_doctor(args):
         {"name": "workspace", "ok": bool(root) and Path(root).is_dir(),
          "detail": root or "(not set)"},
         {"name": "playwright", "ok": pw_ok, "detail": pw_note},
+        {"name": "browser_engine", "ok": True,
+         "detail": f"configured={b_status['settings']['engine']} "
+                   f"effective={b_status['effective_engine']}"
+                   + (f" (fallback: {b_status['fallback_reason']})"
+                      if b_status["fallback_reason"] else "")},
+        {"name": "camoucat",
+         "ok": bool(cam.get("installed") and cam.get("browser_fetched")),
+         "detail": cam.get("reason") or (cam.get("version") or "ready")},
         {"name": "browser_profile", "ok": (home / "browser-profile").is_dir(),
          "detail": str(home / "browser-profile")},
         {"name": "ffmpeg", "ok": bool(shutil.which("ffmpeg")),
@@ -939,6 +1129,7 @@ def cmd_doctor(args):
     data = {"version": __version__, "checks": checks,
             "healthy": all(c["ok"] for c in checks
                            if c["name"] in ("workspace", "playwright")),
+            "browser": b_status,
             "platform_count": len(PLATFORM_ORDER),
             "episode_count": len(scan_root(root)) if root else 0}
     human = "\n".join(f"[{'ok' if c['ok'] else '!!'}] {c['name']}: {c['detail']}"
@@ -961,8 +1152,13 @@ SCHEMAS = {
     "override": "data {episode_id, platform, created, note, resolved}",
     "history": "data {root, total, records[]}",
     "selectors": "data {selectors_file, custom, builtin} / {snapshots[]} / {suggestions{}} / {proposed, applied}",
-    "fill": "data {episode_id, dry_run, publish_clicked:false, platforms[] "
-            "{platform,steps[]}, failed_platforms}; exit 6 on failures, 5 without Playwright",
+    "fill": "data {episode_id, dry_run, publish_clicked:false, browser, "
+            "platforms[] {platform,status_key,challenge?,steps[]}, "
+            "failed_platforms, needs_human_platforms, warnings[]}; "
+            "exit 6 on failures or needs_human, 5 without Playwright",
+    "browser": "data {settings{engine,identity,pacing,cdp_url,auto_resume}, "
+               "effective_engine, fallback_reason, camoucat, chrome_available, "
+               "warnings[]} (status/set) / {target, ok, steps[], logs[], browser} (install)",
     "links": "data {episode_id, links {platform_id: {url, saved_at}}}",
     "check-login": "data {results {platform_id: {logged_in: true|false|null, note}}, "
                    "signed_in[], signed_out[], unknown[]}; exit 4 unless all signed in",
@@ -1118,7 +1314,41 @@ def build_parser():
                    help="dedupe repeated real fill runs using this key")
     p.add_argument("--force", action="store_true",
                    help="ignore an existing --idempotency-key record")
+    p.add_argument("--browser", choices=("camoucat", "chrome", "chromium", "cdp"),
+                   default=None, help="browser engine override for this run")
+    p.add_argument("--identity", choices=("passthrough", "pinned", "rotate"),
+                   default=None, help="Camoucat identity mode override")
+    p.add_argument("--pacing", choices=("safe", "normal", "fast"),
+                   default=None, help="fill pacing profile (safe=1, normal=2, fast=3)")
+    p.add_argument("--cdp-url", dest="cdp_url", default=None,
+                   help="loopback CDP endpoint (127.0.0.1 / localhost / [::1])")
+    p.add_argument("--no-auto-resume", dest="no_auto_resume",
+                   action="store_true", default=False,
+                   help="disable persisted auto-resume for this run")
     p.set_defaults(fn=cmd_fill)
+
+    p = sub.add_parser("browser", help="browser engine status, settings, and Camoucat install")
+    _add_common(p)
+    p.add_argument("action", choices=("status", "set", "install"))
+    p.add_argument("--engine", choices=("camoucat", "chrome", "chromium", "cdp"),
+                   default=None, help="browser engine (set)")
+    p.add_argument("--identity", choices=("passthrough", "pinned", "rotate"),
+                   default=None, help="Camoucat identity mode (set)")
+    p.add_argument("--pacing", choices=("safe", "normal", "fast"),
+                   default=None, help="fill pacing profile (set)")
+    p.add_argument("--cdp-url", dest="cdp_url", default=None,
+                   help="loopback CDP URL (set; pass '' to clear)")
+    p.add_argument("--auto-resume", dest="auto_resume", choices=("on", "off"),
+                   default=None,
+                   help="auto-resume after manual verification (on requires --accept-risk)")
+    p.add_argument("--accept-risk", dest="accept_risk", action="store_true",
+                   default=False,
+                   help="acknowledge platform risk warning when enabling --auto-resume on")
+    p.add_argument("--target", choices=("camoucat",), default="camoucat",
+                   help="install target (install; default camoucat)")
+    p.add_argument("--python", dest="python_exe", default=None,
+                   help="Python >= 3.11 executable path for Camoucat install")
+    p.set_defaults(fn=cmd_browser)
 
     p = sub.add_parser("links", help="published links per episode")
     _add_common(p, episode=True)
@@ -1132,6 +1362,14 @@ def build_parser():
 
     p = sub.add_parser("check-login", help="heuristic sign-in check per platform")
     _add_common(p, platforms=True)
+    p.add_argument("--browser", choices=("camoucat", "chrome", "chromium", "cdp"),
+                   default=None, help="browser engine override")
+    p.add_argument("--identity", choices=("passthrough", "pinned", "rotate"),
+                   default=None, help="Camoucat identity mode override")
+    p.add_argument("--pacing", choices=("safe", "normal", "fast"),
+                   default=None, help="fill pacing profile override")
+    p.add_argument("--cdp-url", dest="cdp_url", default=None,
+                   help="loopback CDP endpoint")
     p.set_defaults(fn=cmd_check_login)
 
     p = sub.add_parser("workspace", help="show / switch / migrate workspace root")

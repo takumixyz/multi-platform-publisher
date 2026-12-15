@@ -158,6 +158,11 @@ const knownSettingKeys = [
   'defaultPlatforms',
   'history',
   'macosBookmarks',
+  'browserEngine',
+  'camoucatIdentity',
+  'pacing',
+  'cdpUrl',
+  'autoResume',
 ];
 
 /// Platform file access. Desktop (Win/mac/Linux): real dart:io scanning.
@@ -207,6 +212,7 @@ abstract class FsBridge {
     required bool debug,
     required String lang,
     Map<String, dynamic>? meta,
+    Map<String, Object?>? browser,
   });
 
   Future<EngineRunSnapshot?> pollEngineRun(String runId);
@@ -218,6 +224,25 @@ abstract class FsBridge {
   );
 
   Future<String?> viewEnginePlatform(String platformId, String lang);
+
+  Future<BrowserStatusSnapshot?> fetchBrowserStatus(
+    String engineDir, {
+    String rootPath = '',
+  });
+
+  Future<BrowserSaveResult?> saveBrowserSettings(
+    String engineDir,
+    BrowserSettingsData settings, {
+    bool includeAutoResume = false,
+    bool acceptRisk = false,
+    String rootPath = '',
+  });
+
+  Future<EngineFillStart?> startBrowserInstall(
+    String engineDir, {
+    String target = 'camoucat',
+    String rootPath = '',
+  });
 
   Future<void> disposeEngine();
 

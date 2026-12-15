@@ -109,13 +109,14 @@ fama links ep01 get --json
 Other useful commands: `fama platforms [--fields] --json`,
 `fama validate|show|copy ep01 --json`, `fama batch-plan --all --json`,
 `fama override ep01 bilibili title="..." --json`,
+`fama browser status|set|install --json`,
 `fama selectors get|set|snapshots|inspect|test|apply ... --json`, `fama watch --json`, `fama history --json`,
 `fama check-login --all --json`,
 `fama init <dir> --json`, `fama schema [command] --json`.
 Full contract: [docs/cli.md](docs/cli.md).
 
 **3. MCP.** MCP-capable agents can drive the same operations as tools
-(22 tools with `ToolAnnotations` and `notifications/progress`, fill is dry-run by default, never publishes):
+(25 tools with `ToolAnnotations` and `notifications/progress`, fill is dry-run by default, never publishes):
 
 ```json
 {"mcpServers": {"fama": {"command": "fama", "args": ["mcp"]}}}
@@ -139,6 +140,11 @@ Create one with `fama init <dir> --title "..." --json`.
 
 - Fill only, never publish: never click Publish or schedule-confirm,
   never claim something was published.
+- Zero challenge bypass: never solve or retry CAPTCHAs, sliders, SMS, 2FA,
+  QR, Turnstile, or Arkose. Challenges stop that platform immediately with
+  `status_key: "needs_human"` and hand off to the human in the opened tab.
+  Opt-in `auto_resume_after_verify` defaults off and requires explicit user
+  risk confirmation (`--accept-risk` / `accept_risk=true`).
 - AI/content disclosure is opt-in: `declarations.ai_generated` and
   per-platform declaration fields default off/unset; set them only
   when the user explicitly asks, never block readiness on them.
@@ -163,14 +169,18 @@ human text. No prompts in machine mode; real `fill --hold` waits for
 stdin EOF, so run it in a background session and end stdin after the
 user has published.
 
-Automatic filling needs Playwright:
+Automatic filling needs Playwright (and optionally Camoucat for anti-fingerprint Firefox on Python ≥ 3.11):
 
 ```bash
 pip install -r requirements-optional.txt
 playwright install chromium
+# Optional anti-fingerprint engine (Python >= 3.11; telemetry always off, passthrough identity default):
+pip install ".[camoucat]" && python -m camoucat fetch
+# Or via CLI / Web UI / Desktop Settings:
+fama browser install --target camoucat
 ```
 
-On first launch, choose the root folder of finished episodes (remembered for next time). After clicking Fill, sign in to each platform in the browser pages that open.
+By default, `browser_engine` is `camoucat` (`telemetry=False`, `identity=passthrough`, no proxy/geoip/multi-account) and automatically falls back to `chrome` (system Google Chrome, never Microsoft Edge) → `chromium` when Camoucat is unavailable or Python < 3.11. `pacing` defaults to `safe` (max 1 concurrent tab, human-like pauses, and platform-family cooldowns), and local CDP (`--browser cdp --cdp-url ...`) accepts loopback endpoints only (`127.0.0.1`, `localhost`, `[::1]`) without closing user tabs. On first launch, choose the root folder of finished episodes (remembered for next time). After clicking Fill, sign in to each platform in the browser pages that open.
 
 ## Folder convention
 
@@ -217,30 +227,28 @@ videos/
 
 | Platform | id | Upload entry | Cover | Limit |
 |---|---|---|---|---|
-| Douyin | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | Title ≤55 |
-| Xiaohongshu | xiaohongshu | creator.xiaohongshu.com/publish/publish | 3:4 | Title ≤20 |
-| WeChat Channels | shipinhao | channels.weixin.qq.com/platform/post/create | 3:4 | Short title ≤16 |
-| Bilibili | bilibili | member.bilibili.com/platform/upload/video/frame | 4:3 | Title ≤80 |
-| Kuaishou | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | Title ≤50 |
-| Weibo | weibo | studio.weibo.com | 16:9 | Text ≤2000 |
-| Zhihu | zhihu | zhihu.com/creator | 16:9 | Title ≤50 |
+| Douyin | douyin | creator.douyin.com/creator-micro/content/upload | 4:3 + 3:4 | Title ≤55 (30 recommended) |
+| Xiaohongshu | xiaohongshu | creator.xiaohongshu.com/publish/publish?from=menu&target=video | 3:4 | Title ≤20 |
+| WeChat Channels | shipinhao | channels.weixin.qq.com/platform/post/create | 6:7 + 16:9 | Short title 6–16, Desc ≤1000 |
+| Bilibili | bilibili | member.bilibili.com/platform/upload/video/frame | 16:9 + 4:3 | Title ≤80 |
+| Kuaishou | kuaishou | cp.kuaishou.com/article/publish/video | 3:4 | Description ≤2000 |
+| Weibo | weibo | creator.weibo.com | 16:9 | Text ≤2000 |
+| Zhihu | zhihu | www.zhihu.com/zvideo/upload | 16:9 | Title 5–50 |
 | Xigua Video | xigua | studio.ixigua.com | 16:9 | Title ≤30 |
 | YouTube | youtube | studio.youtube.com | 16:9 | Title ≤100 |
 | TikTok | tiktok | tiktok.com/tiktokstudio/upload | 3:4 | Caption ≤2200 |
-| X | x | x.com/compose/post | — | Text ≤280 |
-| Instagram | instagram | instagram.com | 3:4 | Caption ≤2200 |
-| Facebook | facebook | business.facebook.com | 3:4 | — |
+| X | x | x.com/compose/post | — | Weighted text ≤280 |
+| Instagram | instagram | instagram.com | 3:4 | Caption ≤2200, ≤5 tags |
+| Facebook | facebook | business.facebook.com | 3:4 | Title ≤255, Reels ≤2200 |
 
-Per-platform fields beyond title/description/cover: collection/playlist and location (Douyin, Xiaohongshu, Channels, Bilibili, Kuaishou, Weibo, Xigua, YouTube, TikTok, Facebook), the six CN content-declaration labels, Bilibili topic/repost source/subtitle file, Channels linked Official Account article, Weibo super-topic and poll, Zhihu field and originality, Xigua sync-to-Douyin, YouTube category/made-for-kids/license/subtitles/chapter validation, TikTok comment/duet/stitch toggles and branded-content disclosure, X thread split/alt text/poll, Instagram collab invite/mentions, Facebook captions and crossposting. All are optional, stored per platform in `publish.json`, and validated against current limits. AI/content-declaration fields are optional and unset by default; nothing is declared unless you choose it. Research notes: `docs/platform-research-2026-12.md`.
+Per-platform fields beyond title/description/cover: collection/playlist and location, privacy/visibility across CN & global platforms, the six CN content-declaration labels (including multi-select on Bilibili/Xigua), Bilibili sub-category/dynamic/no-reprint/commercial/topic/repost source/subtitle file, Channels linked Official Account article & comment/danmaku toggles, Weibo channel/super-topic/poll, Zhihu question binding/field/originality/source, Xigua sync-to-Douyin title, YouTube category/made-for-kids/altered-content/paid-promotion/age-restricted/premiere/license/subtitles/chapter validation, TikTok comment/duet/stitch/copyright/auto-captions & dual brand_organic/branded_content toggles, X weighted count/reply-setting/community/sensitive-media/thread/alt-text/poll, Instagram collab (≤5)/schedule/trial-reel/hide-likes/mentions, Facebook collaborators/audience/branded-content/AI-label/crossposting. All are optional, stored per platform in `publish.json`, and validated against current limits (plus `media_probe` & `quota_guard` preflight checks). AI/content-declaration fields are optional and unset by default; nothing is declared unless you choose it. Research notes: `docs/platform-research-2026-12.md`.
 
 ## Limitations
 
 Automating uploads may violate some platforms' terms of service. Use at your own risk; you are responsible for your accounts and content.
 
-- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a page snapshot (`~/.multi-platform-publisher/snapshots/`); calibrate custom selectors in `~/.multi-platform-publisher/selectors.json` via `fama selectors set` (or adjust `selectors` in `publisher/platforms.py`) from the snapshot.
-- The upload entries for Weibo, Zhihu, Xigua, Instagram, and Facebook need checking on first use.
-- The Flutter app does no browser automation: open the upload page and paste the copied text. Use the Python version for automatic filling.
-- Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in a local browser profile (`~/.multi-platform-publisher/browser-profile/`).
+- Automatic-fill selectors are not verified against real accounts. When a platform changes its page, steps that cannot be filled report failure and the log includes a redacted page snapshot (`~/.multi-platform-publisher/snapshots/`); calibrate custom selectors in `~/.multi-platform-publisher/selectors.json` via `fama selectors set` (or adjust `selectors` in `publisher/platforms.py`) from the snapshot.
+- Sign-in happens in the browser. No passwords or cookies are stored by the tool; the session lives in local browser profiles (`~/.multi-platform-publisher/browser-profile/` for Chrome/Chromium and `~/.multi-platform-publisher/browser-profile-camoucat/` for Camoucat).
 - Runs locally; the UI binds to `127.0.0.1` only.
 
 ## Layout

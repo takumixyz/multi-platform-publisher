@@ -33,12 +33,12 @@ void main() {
       const expected = {
         'douyin': 'https://creator.douyin.com/creator-micro/content/upload',
         'xiaohongshu':
-            'https://creator.xiaohongshu.com/publish/publish?source=official',
+            'https://creator.xiaohongshu.com/publish/publish?from=menu&target=video',
         'shipinhao': 'https://channels.weixin.qq.com/platform/post/create',
         'bilibili': 'https://member.bilibili.com/platform/upload/video/frame',
         'kuaishou': 'https://cp.kuaishou.com/article/publish/video',
-        'weibo': 'https://studio.weibo.com',
-        'zhihu': 'https://www.zhihu.com/creator',
+        'weibo': 'https://creator.weibo.com',
+        'zhihu': 'https://www.zhihu.com/zvideo/upload',
         'xigua': 'https://studio.ixigua.com',
         'youtube': 'https://studio.youtube.com',
         'tiktok': 'https://www.tiktok.com/tiktokstudio/upload',

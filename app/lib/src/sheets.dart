@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -302,6 +304,7 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                   ),
                 ],
               ),
+              BrowserSettingsSection(store: store),
               GroupedSection(
                 header: store.s.t('setup.stepFill'),
                 children: [
@@ -536,6 +539,11 @@ Future<void> showProgress(BuildContext context, AppStore store) {
           (a, r) => a + r.steps.where((s) => s.status == 'done').length,
         );
         final anyFailed = results.any((r) => r.statusKey == 'Failed');
+        final anyNeedsHuman = results.any((r) => r.statusKey == 'NeedsHuman');
+        final fallbackActive =
+            store.fillUsedEngine &&
+            store.activeEffectiveEngine.isNotEmpty &&
+            store.activeEffectiveEngine != store.browserEngine;
         return GlassSheet(
           title: store.s.t('fillTitle', {
             'title': store.episode?.displayTitle ?? '',
@@ -550,11 +558,23 @@ Future<void> showProgress(BuildContext context, AppStore store) {
                 ),
                 style: mac.caption,
               ),
+              if (fallbackActive) ...[
+                const SizedBox(height: 10),
+                _BrowserFallbackBanner(
+                  store: store,
+                  requestedEngine: store.browserEngine,
+                  effectiveEngine: store.activeEffectiveEngine,
+                  fallbackReason: store.activeFallbackReason,
+                  showInstallAction:
+                      store.browserEngine == 'camoucat' &&
+                      store.activeFallbackReason != 'python_too_old',
+                ),
+              ],
               const SizedBox(height: 12),
               // Overall fill progress: tweens as results land.
               AnimatedProgressBar(
                 value: totalSteps == 0 ? 0 : doneSteps / totalSteps,
-                color: anyFailed
+                color: anyFailed || anyNeedsHuman
                     ? mac.orangeC
                     : (store.fillRunning && totalSteps == 0
                           ? mac.accentC
@@ -571,7 +591,7 @@ Future<void> showProgress(BuildContext context, AppStore store) {
                       index: i,
                       child: SizedBox(
                         width: 292,
-                        child: _ProgressCard(store: store, result: r),
+                        child: FillProgressCard(store: store, result: r),
                       ),
                     ),
                 ],
@@ -623,22 +643,33 @@ Future<void> showProgress(BuildContext context, AppStore store) {
   ).then((_) => store.closeProgress());
 }
 
-class _ProgressCard extends StatelessWidget {
+class FillProgressCard extends StatelessWidget {
   final AppStore store;
   final PlatformResult result;
-  const _ProgressCard({required this.store, required this.result});
+  const FillProgressCard({
+    super.key,
+    required this.store,
+    required this.result,
+  });
   @override
   Widget build(BuildContext context) {
     final mac = context.mac;
     final p = result.platform;
     final statusKey = result.statusKey;
     final failed = statusKey == 'Failed';
+    final needsHuman = statusKey == 'NeedsHuman';
     final running = statusKey == 'Running';
+    final challenge = result.challenge;
     return Container(
       decoration: BoxDecoration(
         color: mac.groupBg,
         borderRadius: Radii.cardR,
-        border: Border.all(color: mac.separator, width: Radii.hairline),
+        border: Border.all(
+          color: needsHuman
+              ? mac.orangeC.withValues(alpha: 0.45)
+              : mac.separator,
+          width: Radii.hairline,
+        ),
       ),
       child: ClipRRect(
         borderRadius: Radii.cardR,
@@ -652,7 +683,9 @@ class _ProgressCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: failed
                     ? mac.redC
-                    : (running ? mac.accentC : mac.greenC),
+                    : (needsHuman
+                          ? mac.orangeC
+                          : (running ? mac.accentC : mac.greenC)),
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(Radii.card),
                 ),
@@ -667,7 +700,14 @@ class _ProgressCard extends StatelessWidget {
                     children: [
                       PlatformAvatar(p, size: 28),
                       const SizedBox(width: 10),
-                      Text(store.s.platformName(p.id), style: mac.headline),
+                      Flexible(
+                        child: Text(
+                          store.s.platformName(p.id),
+                          style: mac.headline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       const SizedBox(width: 9),
                       AnimatedContainer(
                         duration: context.motion(Motion.base),
@@ -677,20 +717,104 @@ class _ProgressCard extends StatelessWidget {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: mac.label.withValues(alpha: 0.06),
+                          color: needsHuman
+                              ? mac.orangeC.withValues(
+                                  alpha: mac.dark ? 0.24 : 0.14,
+                                )
+                              : mac.label.withValues(alpha: 0.06),
                           borderRadius: Radii.capsuleR,
                         ),
                         child: Text(
                           store.s.t('status${result.statusKey}'),
                           style: TextStyle(
                             fontSize: 11,
-                            fontWeight: FontWeight.w400,
-                            color: mac.label,
+                            fontWeight: needsHuman
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: needsHuman ? mac.orangeText : mac.label,
                           ),
                         ),
                       ),
                     ],
                   ),
+                  if (needsHuman || challenge != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: mac.orangeC.withValues(
+                          alpha: mac.dark ? 0.16 : 0.09,
+                        ),
+                        borderRadius: Radii.insetR,
+                        border: Border.all(
+                          color: mac.orangeC.withValues(alpha: 0.35),
+                          width: Radii.hairline,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                CupertinoIcons.hand_raised_fill,
+                                size: 13,
+                                color: mac.orangeC,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  store.s.challengeKindLabel(
+                                    challenge?.kind ?? '',
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: mac.orangeText,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (challenge != null &&
+                              challenge.detail.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(challenge.detail, style: mac.caption),
+                          ],
+                          if (challenge?.waiting == true) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                const CupertinoActivityIndicator(radius: 7),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    store.s.t('browser.waitingAutoResume'),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                      color: mac.orangeText,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (challenge != null &&
+                              challenge.snapshot.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              challenge.snapshot,
+                              style: mac.mono,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   for (final s in result.steps)
                     Padding(
@@ -734,8 +858,11 @@ class _ProgressCard extends StatelessWidget {
                     children: [
                       if (result.viaEngine) ...[
                         GlassButton(
-                          label: store.s.t('viewTab'),
+                          label: store.s.t(
+                            needsHuman ? 'viewTabAction' : 'viewTab',
+                          ),
                           icon: CupertinoIcons.eye,
+                          prominent: needsHuman,
                           onTap: () async {
                             final msg = await store.viewEnginePlatform(p.id);
                             if (context.mounted &&
@@ -746,7 +873,9 @@ class _ProgressCard extends StatelessWidget {
                           },
                         ),
                         GlassButton(
-                          label: store.s.t('retry'),
+                          label: store.s.t(
+                            needsHuman ? 'retryAfterVerify' : 'retry',
+                          ),
                           icon: CupertinoIcons.arrow_clockwise,
                           onTap: running
                               ? null
@@ -754,13 +883,21 @@ class _ProgressCard extends StatelessWidget {
                                   final ok = await store.retryEnginePlatform(
                                     p.id,
                                   );
-                                  if (context.mounted && ok) {
-                                    showToast(
-                                      context,
-                                      store.s.t('retrying', {
-                                        'name': store.s.platformName(p.id),
-                                      }),
-                                    );
+                                  if (context.mounted) {
+                                    if (ok) {
+                                      showToast(
+                                        context,
+                                        store.s.t('retrying', {
+                                          'name': store.s.platformName(p.id),
+                                        }),
+                                      );
+                                    } else {
+                                      showToast(
+                                        context,
+                                        store.s.t('retryUnavailable'),
+                                        error: true,
+                                      );
+                                    }
                                   }
                                 },
                         ),
@@ -989,6 +1126,478 @@ class CoverStrip extends StatelessWidget {
           const SizedBox(width: 10),
         ],
       ],
+    );
+  }
+}
+
+/// Browser Engine & Anti-Fingerprint Settings section (C1 / C7 / C8).
+class BrowserSettingsSection extends StatefulWidget {
+  final AppStore store;
+  const BrowserSettingsSection({super.key, required this.store});
+  @override
+  State<BrowserSettingsSection> createState() => _BrowserSettingsSectionState();
+}
+
+class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
+  late final TextEditingController _cdpController;
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    _cdpController = TextEditingController(text: store.cdpUrl);
+    if (store.fs.isDesktop &&
+        store.pythonPath.trim().isNotEmpty &&
+        store.browserStatus == null &&
+        !store.browserStatusLoading) {
+      unawaited(store.refreshBrowserStatus());
+    }
+  }
+
+  @override
+  void didUpdateWidget(BrowserSettingsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (store.cdpUrl.isEmpty && _cdpController.text.isNotEmpty) {
+      _cdpController.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cdpController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onToggleAutoResume(BuildContext context, bool next) async {
+    final s = store.s;
+    if (!next) {
+      await store.setAutoResume(false);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final dMac = ctx.mac;
+        return AlertDialog(
+          title: Text(s.t('browser.autoResumeRiskTitle'), style: dMac.title),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Text(s.t('browser.autoResumeRiskBody'), style: dMac.body),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.t('cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(s.t('browser.autoResumeConfirm')),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) {
+      final res = await store.setAutoResume(true, acceptRisk: true);
+      if (context.mounted && res != null && !res.ok) {
+        showToast(
+          context,
+          res.error ?? s.t('browser.saveFailed'),
+          error: true,
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mac = context.mac;
+    final s = store.s;
+    final status = store.browserStatus;
+    final hasEnginePath =
+        store.fs.isDesktop && store.pythonPath.trim().isNotEmpty;
+    final canInstall =
+        !store.browserInstalling &&
+        hasEnginePath &&
+        (status == null || status.camoucat.pythonOk);
+
+    final String engineSub;
+    if (status != null && status.effectiveEngine.isNotEmpty) {
+      engineSub = s.t('browser.effectiveEngine', {
+        'engine': s.browserEngineLabel(status.effectiveEngine),
+      });
+    } else {
+      engineSub = s.t('browser.telemetryOffNote');
+    }
+
+    final String camoucatSummary;
+    if (store.browserStatusLoading) {
+      camoucatSummary = s.t('browser.checkingStatus');
+    } else if (status == null) {
+      camoucatSummary = s.t('browser.statusConnectHint');
+    } else if (status.camoucat.ready) {
+      camoucatSummary = s.t('browser.camoucatReady', {
+        'version': status.camoucat.version.isNotEmpty
+            ? status.camoucat.version
+            : 'ready',
+      });
+    } else if (!status.camoucat.pythonOk) {
+      camoucatSummary = s.fallbackReasonLabel('python_too_old');
+    } else {
+      camoucatSummary = s.fallbackReasonLabel(
+        status.camoucat.reason.isNotEmpty
+            ? status.camoucat.reason
+            : 'not_installed',
+      );
+    }
+
+    return GroupedSection(
+      header: s.t('browser.section'),
+      children: [
+        if (status != null && status.isFallback)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: _BrowserFallbackBanner(
+              store: store,
+              requestedEngine: status.settings.engine,
+              effectiveEngine: status.effectiveEngine,
+              fallbackReason: status.fallbackReason,
+              showInstallAction:
+                  status.settings.engine == 'camoucat' &&
+                  status.camoucat.pythonOk &&
+                  !status.camoucat.ready,
+            ),
+          ),
+        _settingRow(
+          context,
+          s.t('browser.engine'),
+          engineSub,
+          MacPopup(
+            value: store.browserEngine,
+            options: const [
+              ('camoucat', 'browser.engine.camoucat'),
+              ('chrome', 'browser.engine.chrome'),
+              ('chromium', 'browser.engine.chromium'),
+              ('cdp', 'browser.engine.cdp'),
+            ],
+            labelOf: (k) => s.t(k),
+            onChanged: (v) => unawaited(store.setBrowserEngine(v)),
+          ),
+        ),
+        if (store.browserEngine == 'cdp')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.t('browser.cdpUrl'), style: mac.body),
+                const SizedBox(height: 8),
+                MacTextField(
+                  controller: _cdpController,
+                  placeholder: 'http://127.0.0.1:9222',
+                  onChanged: (v) => unawaited(store.setCdpUrl(v)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  store.cdpUrlValid
+                      ? s.t('browser.cdpHint')
+                      : s.t('browser.cdpLoopbackOnly'),
+                  style: store.cdpUrlValid
+                      ? mac.caption
+                      : TextStyle(fontSize: 11, color: mac.redText),
+                ),
+              ],
+            ),
+          ),
+        if (store.browserEngine == 'camoucat')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(s.t('browser.identity'), style: mac.body),
+                          const SizedBox(height: 2),
+                          Text(s.t('browser.identitySub'), style: mac.caption),
+                        ],
+                      ),
+                    ),
+                    MacPopup(
+                      value: store.camoucatIdentity,
+                      options: const [
+                        ('passthrough', 'browser.identity.passthrough'),
+                        ('pinned', 'browser.identity.pinned'),
+                        ('rotate', 'browser.identity.rotate'),
+                      ],
+                      labelOf: (k) => s.t(k),
+                      onChanged: (v) =>
+                          unawaited(store.setCamoucatIdentity(v)),
+                    ),
+                  ],
+                ),
+                if (store.camoucatIdentity == 'rotate') ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: mac.orangeC.withValues(
+                        alpha: mac.dark ? 0.16 : 0.09,
+                      ),
+                      borderRadius: Radii.insetR,
+                      border: Border.all(
+                        color: mac.orangeC.withValues(alpha: 0.4),
+                        width: Radii.hairline,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          CupertinoIcons.exclamationmark_triangle_fill,
+                          size: 14,
+                          color: mac.orangeC,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            s.t('browser.rotateWarning'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 14 / 11,
+                              color: mac.orangeText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        _settingRow(
+          context,
+          s.t('browser.pacing'),
+          s.t('browser.pacingSub'),
+          MacPopup(
+            value: store.pacing,
+            options: const [
+              ('safe', 'browser.pacing.safe'),
+              ('normal', 'browser.pacing.normal'),
+              ('fast', 'browser.pacing.fast'),
+            ],
+            labelOf: (k) => s.t(k),
+            onChanged: (v) => unawaited(store.setPacing(v)),
+          ),
+        ),
+        _settingRow(
+          context,
+          s.t('browser.autoResume'),
+          s.t('browser.autoResumeSub'),
+          MacSwitch(
+            value: store.autoResume,
+            onChanged: (v) => unawaited(_onToggleAutoResume(context, v)),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(s.t('browser.camoucatStatusTitle'), style: mac.body),
+              const SizedBox(height: 3),
+              Text(camoucatSummary, style: mac.caption),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  GlassButton(
+                    label: store.browserInstalling
+                        ? s.t('browser.installing')
+                        : s.t('browser.installNow'),
+                    icon: CupertinoIcons.cloud_download,
+                    prominent:
+                        store.browserEngine == 'camoucat' &&
+                        (status == null || !status.camoucat.ready),
+                    onTap: canInstall
+                        ? () async {
+                            final ok = await store.installCamoucat();
+                            if (context.mounted) {
+                              showToast(
+                                context,
+                                ok
+                                    ? s.t('browser.installDone')
+                                    : s.t('browser.installFailed', {
+                                        'error':
+                                            store.browserInstallError ?? '',
+                                      }),
+                                success: ok,
+                                error: !ok,
+                              );
+                            }
+                          }
+                        : null,
+                  ),
+                  GlassButton(
+                    label: s.t('refresh'),
+                    icon: CupertinoIcons.arrow_clockwise,
+                    onTap: store.browserStatusLoading || !hasEnginePath
+                        ? null
+                        : () => unawaited(store.refreshBrowserStatus()),
+                  ),
+                ],
+              ),
+              if (store.browserInstalling) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const CupertinoActivityIndicator(radius: 7),
+                    const SizedBox(width: 8),
+                    Text(s.t('browser.installing'), style: mac.caption),
+                  ],
+                ),
+              ],
+              if (store.browserInstallError != null &&
+                  store.browserInstallError!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  s.t('browser.installFailed', {
+                    'error': s.fallbackReasonLabel(store.browserInstallError!),
+                  }),
+                  style: TextStyle(fontSize: 11, color: mac.redText),
+                ),
+              ],
+              if (store.browserInstallLog.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  child: SingleChildScrollView(
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E1E1E),
+                        borderRadius: Radii.insetR,
+                      ),
+                      child: SelectableText(
+                        store.browserInstallLog.join('\n'),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          height: 1.5,
+                          fontFamily: 'monospace',
+                          color: Color(0xFFE8E8ED),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BrowserFallbackBanner extends StatelessWidget {
+  final AppStore store;
+  final String requestedEngine;
+  final String effectiveEngine;
+  final String fallbackReason;
+  final bool showInstallAction;
+  const _BrowserFallbackBanner({
+    required this.store,
+    required this.requestedEngine,
+    required this.effectiveEngine,
+    required this.fallbackReason,
+    this.showInstallAction = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mac = context.mac;
+    final s = store.s;
+    final reasonText = s.fallbackReasonLabel(fallbackReason);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: mac.orangeC.withValues(alpha: mac.dark ? 0.16 : 0.10),
+        borderRadius: Radii.insetR,
+        border: Border.all(
+          color: mac.orangeC.withValues(alpha: 0.4),
+          width: Radii.hairline,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                CupertinoIcons.exclamationmark_triangle_fill,
+                size: 14,
+                color: mac.orangeC,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.t('browser.fallbackBanner', {
+                    'requested': s.browserEngineLabel(requestedEngine),
+                    'effective': s.browserEngineLabel(effectiveEngine),
+                    'reason': reasonText.isNotEmpty
+                        ? reasonText
+                        : fallbackReason,
+                  }),
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 16 / 12,
+                    color: mac.orangeText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (showInstallAction &&
+              store.fs.isDesktop &&
+              store.pythonPath.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            GlassButton(
+              label: store.browserInstalling
+                  ? s.t('browser.installing')
+                  : s.t('browser.installNow'),
+              icon: CupertinoIcons.cloud_download,
+              prominent: true,
+              onTap: store.browserInstalling
+                  ? null
+                  : () async {
+                      final ok = await store.installCamoucat();
+                      if (context.mounted) {
+                        showToast(
+                          context,
+                          ok
+                              ? s.t('browser.installDone')
+                              : s.t('browser.installFailed', {
+                                  'error': store.browserInstallError ?? '',
+                                }),
+                          success: ok,
+                          error: !ok,
+                        );
+                      }
+                    },
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

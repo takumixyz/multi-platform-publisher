@@ -256,6 +256,129 @@ class TestLocalServer(unittest.TestCase):
                 self.assertEqual(server._read_web_asset("icons/bilibili.svg"), b"<svg/>")
                 self.assertIsNone(server._read_web_asset("../../etc/passwd"))
 
+    def test_browser_endpoints_c8_and_install_run(self):
+        # GET /api/browser
+        status, b = self._json("/api/browser?lang=en")
+        self.assertEqual(status, 200)
+        self.assertTrue(b["ok"])
+        self.assertEqual(b["settings"]["engine"], "camoucat")
+        self.assertEqual(b["settings"]["identity"], "passthrough")
+        self.assertEqual(b["settings"]["pacing"], "safe")
+        self.assertFalse(b["settings"]["auto_resume"])
+        self.assertIn("effective_engine", b)
+        self.assertIn("fallback_reason", b)
+        self.assertIn("camoucat", b)
+        self.assertIn("chrome_available", b)
+
+        # POST /api/browser rejects non-loopback CDP, msedge, and forbidden keys
+        st_bad_cdp, bad_cdp = self._json("/api/browser", {
+            "engine": "cdp", "cdp_url": "http://192.168.0.10:9222"})
+        self.assertEqual(st_bad_cdp, 400)
+        self.assertFalse(bad_cdp["ok"])
+
+        st_edge, _ = self._json("/api/browser", {"engine": "msedge"})
+        self.assertEqual(st_edge, 400)
+
+        st_proxy, _ = self._json("/api/browser", {"proxy": "http://127.0.0.1:8080"})
+        self.assertEqual(st_proxy, 400)
+
+        # C8: POST /api/browser auto_resume=True without accept_risk -> 400 risk_not_accepted
+        st_no_risk, no_risk = self._json("/api/browser", {"auto_resume": True})
+        self.assertEqual(st_no_risk, 400)
+        self.assertFalse(no_risk["ok"])
+        self.assertEqual(no_risk["error"], "risk_not_accepted")
+
+        # C8: POST /api/browser auto_resume=True WITH accept_risk=True -> 200 & persisted
+        st_ok, ok_b = self._json("/api/browser", {
+            "engine": "chrome", "identity": "pinned", "pacing": "normal",
+            "cdp_url": "http://localhost:9222",
+            "auto_resume": True, "accept_risk": True,
+        })
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(ok_b["ok"])
+        self.assertEqual(ok_b["settings"]["engine"], "chrome")
+        self.assertEqual(ok_b["settings"]["identity"], "pinned")
+        self.assertEqual(ok_b["settings"]["pacing"], "normal")
+        self.assertEqual(ok_b["settings"]["cdp_url"], "http://localhost:9222")
+        self.assertTrue(ok_b["settings"]["auto_resume"])
+        self.assertTrue(ok_b["auto_resume_accepted_at"])
+        cfg = json.loads((self.home / "config.json").read_text(encoding="utf-8"))
+        self.assertTrue(cfg["auto_resume_after_verify"])
+        self.assertTrue(cfg["auto_resume_accepted_at"])
+
+        # Turning off auto_resume works without accept_risk
+        st_off, off_b = self._json("/api/browser", {"auto_resume": False})
+        self.assertEqual(st_off, 200)
+        self.assertFalse(off_b["settings"]["auto_resume"])
+
+        # POST /api/browser/install spawns async install run polled via /api/run
+        done_ev = threading.Event()
+
+        def fake_install(python_exe=None, on_progress=None):
+            if on_progress:
+                on_progress("Step 1: pip install camoucat")
+                on_progress("Step 2: camoucat fetch")
+            done_ev.set()
+            return {"ok": True, "steps": [{"step": "pip_install", "ok": True}], "error": ""}
+
+        with mock.patch("publisher.browser_install.install_camoucat", side_effect=fake_install):
+            st_inst, inst = self._json("/api/browser/install", {"target": "camoucat"})
+            self.assertEqual(st_inst, 200)
+            self.assertTrue(inst["ok"])
+            run_id = inst["run_id"]
+            self.assertTrue(done_ev.wait(timeout=3))
+            # Poll until finished
+            for _ in range(30):
+                st_r, r_payload = self._json(f"/api/run?id={run_id}")
+                self.assertEqual(st_r, 200)
+                if r_payload["run"]["status"] != "running":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(r_payload["run"]["kind"], "install")
+            self.assertEqual(r_payload["run"]["status"], "done")
+            self.assertTrue(any("pip install camoucat" in line for line in r_payload["run"]["log"]))
+            self.assertTrue(r_payload["run"]["result"]["ok"])
+
+        # POST /api/fill accepts C5 browser override
+        ep1 = "第01期-洱海骑行"
+        captured = {}
+        fill_ev = threading.Event()
+
+        def fake_fill(run, root, episode, meta_override=None):
+            captured["browser"] = run.get("browser")
+            run["status"] = "done"
+            fill_ev.set()
+
+        with mock.patch("publisher.filler.run_real_fill", side_effect=fake_fill):
+            st_f, f_res = self._json("/api/fill", {
+                "episode_id": ep1, "platforms": ["bilibili"],
+                "browser": {"engine": "chrome", "pacing": "fast", "auto_resume": True},
+            })
+            self.assertEqual(st_f, 200)
+            self.assertTrue(f_res["ok"])
+            self.assertTrue(fill_ev.wait(timeout=3))
+            # auto_resume=True stripped from per-run override (C8)
+            self.assertEqual(captured["browser"], {"engine": "chrome", "pacing": "fast"})
+
+        # Static web UI exposes browser settings, install button, rotate warning & C8 modal
+        _, _, html_raw = self._req("/")
+        html = html_raw.decode("utf-8")
+        for needle in ("set-browser-engine", "btn-install-camoucat",
+                       "identity-rotate-warn", "set-auto-resume", "auto-resume-modal"):
+            self.assertIn(needle, html)
+
+        # probe_duration delegates to media_probe; /api/episode surfaces quota warnings
+        from datetime import datetime, timedelta
+        from publisher import media_probe, quota_guard, server as srv_mod
+        self.assertIs(srv_mod.probe_duration, media_probe.probe_duration)
+        future = (datetime.now().astimezone() + timedelta(minutes=15)).isoformat(timespec="seconds")
+        quota_guard.record_cooldown("bilibili", future, reason="rate_limit")
+        from urllib.parse import quote
+        st_ep, ep_detail = self._json(f"/api/episode?episode_id={quote(ep1)}&lang=en")
+        self.assertEqual(st_ep, 200)
+        self.assertTrue(ep_detail["quota"]["bilibili"]["blocked"])
+        self.assertTrue(any("cooldown" in w.lower() for w in ep_detail["preflight_warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

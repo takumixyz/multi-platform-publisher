@@ -68,6 +68,7 @@ class IoBridge implements FsBridge {
       '4x3': null,
       '3x4': null,
       '16x9': null,
+      '6x7': null,
       'any': null,
     };
     final coverBytes = <String, Uint8List>{};
@@ -600,6 +601,7 @@ class IoBridge implements FsBridge {
     required bool debug,
     required String lang,
     Map<String, dynamic>? meta,
+    Map<String, Object?>? browser,
   }) async {
     final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
     if (baseUrl == null) return null;
@@ -624,6 +626,7 @@ class IoBridge implements FsBridge {
       'debug': debug,
       'lang': lang,
       'meta': ?meta,
+      'browser': ?browser,
     });
     if (fillResp == null) return null;
     try {
@@ -687,6 +690,70 @@ class IoBridge implements FsBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  @override
+  Future<BrowserStatusSnapshot?> fetchBrowserStatus(
+    String engineDir, {
+    String rootPath = '',
+  }) async {
+    final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
+    if (baseUrl == null) return null;
+    final resp = await _engineGet(baseUrl, '/api/browser');
+    if (resp == null || resp.status != 200) return null;
+    return parseBrowserStatusJson(resp.body);
+  }
+
+  @override
+  Future<BrowserSaveResult?> saveBrowserSettings(
+    String engineDir,
+    BrowserSettingsData settings, {
+    bool includeAutoResume = false,
+    bool acceptRisk = false,
+    String rootPath = '',
+  }) async {
+    final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
+    if (baseUrl == null) return null;
+    final resp = await _enginePost(
+      baseUrl,
+      '/api/browser',
+      settings.toPostJson(
+        includeAutoResume: includeAutoResume,
+        acceptRisk: acceptRisk,
+      ),
+    );
+    if (resp == null) return null;
+    return parseBrowserSaveJson(resp.body);
+  }
+
+  @override
+  Future<EngineFillStart?> startBrowserInstall(
+    String engineDir, {
+    String target = 'camoucat',
+    String rootPath = '',
+  }) async {
+    final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
+    if (baseUrl == null) return null;
+    final resp = await _enginePost(baseUrl, '/api/browser/install', {
+      'target': target,
+    });
+    if (resp == null) return null;
+    try {
+      final decoded = jsonDecode(resp.body);
+      if (decoded is Map &&
+          decoded['ok'] == true &&
+          decoded['run_id'] is String) {
+        return EngineFillStart(runId: decoded['run_id'] as String);
+      }
+      if (decoded is Map) {
+        final msg =
+            decoded['message']?.toString() ?? decoded['error']?.toString();
+        if (msg != null && msg.isNotEmpty) {
+          return EngineFillStart(error: msg);
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   @override
@@ -935,6 +1002,8 @@ class IoBridge implements FsBridge {
       loc(_snapshotDir, DataCategory.cachesLogs),
       loc('$_engineHome/config.json', DataCategory.engineConfig),
       loc('$_engineHome/browser-profile', DataCategory.signIn),
+      loc('$_engineHome/browser-profile-camoucat', DataCategory.signIn),
+      loc('$_engineHome/camoucat', DataCategory.engineConfig),
       loc(_legacySettingsDir, DataCategory.legacy),
       loc(_legacyEngineHome, DataCategory.legacy),
       if (rootPath.trim().isNotEmpty) ...[

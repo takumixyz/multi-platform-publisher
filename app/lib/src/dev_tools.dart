@@ -39,6 +39,8 @@ List<String> environmentLines(AppStore store, {SnapshotInfo? snapshots}) {
     'theme: ${store.themeChoice.name}',
     'glassTransparency: ${store.glassTransparency.toStringAsFixed(2)}',
     'parallel: ${store.parallel}  debugLog: ${store.debugLog}',
+    'browser: engine=${store.browserEngine} identity=${store.camoucatIdentity} '
+        'pacing=${store.pacing} autoResume=${store.autoResume}',
     'diagnostics: ${store.diagnosticsMode}  '
         'developer: ${store.developerMode}  '
         'slowMotion: ${store.slowMotion}',
@@ -128,6 +130,7 @@ String platformRegistryText(PlatformDef p) {
   for (final st in p.steps) {
     b.writeln(
       '  ${st.key} (kind=${st.kind}'
+      '${st.limit > 0 ? ', limit=${st.limit}' : ''}'
       '${st.maxItems > 0 ? ', maxItems=${st.maxItems}' : ''}'
       '${st.ratios.isNotEmpty ? ', ratios=${st.ratios.join(',')}' : ''})',
     );

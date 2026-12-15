@@ -24,6 +24,11 @@ user reviews and clicks Publish themselves. Never work around this.
 
 - **Never click Publish** (or schedule-confirm) on any platform, and never
   claim something was published. Report "filled, waiting for your review".
+- **Zero CAPTCHA/challenge bypass.** Never solve, click through, or blindly
+  retry CAPTCHAs, sliders, SMS, 2FA, QR, Turnstile, or Arkose. When a platform
+  stops with `status_key: "needs_human"` and `challenge`, let the user complete
+  it in the opened browser tab (optional `auto_resume_after_verify` defaults
+  off and requires explicit `--accept-risk`).
 - **AI disclosure is the user's choice.** `declarations.ai_generated`,
   `declaration`, `ai_label` default off/unset. Set them only when the user
   explicitly asks; never pre-check, never nag.
@@ -42,10 +47,12 @@ pip install .            # provides `fama` (alias multi-platform-publisher)
 fama doctor --json       # environment check, one JSON envelope
 # real filling additionally needs:
 pip install playwright && playwright install chromium
+# optional anti-fingerprint engine (Python >= 3.11, telemetry always off):
+fama browser install --target camoucat --json
 ```
 
 No install? `python3 -m publisher <command>` inside the repo is identical.
-MCP-capable agents can instead run `fama mcp` (stdio MCP server, 22 tools with
+MCP-capable agents can instead run `fama mcp` (stdio MCP server, 25 tools with
 `ToolAnnotations` and `notifications/progress`; see `docs/agent-api.md` in the repo).
 
 **Fallback:** if the CLI cannot be installed, this skill bundles
@@ -73,6 +80,9 @@ fama copy     ep12 --root ~/Videos/episodes --all --json  # resolved copy bundle
 fama check-login --platforms douyin,bilibili --json       # heuristic sign-in state
 fama fill     ep12 --root ~/Videos/episodes --platforms douyin,bilibili --dry-run --json
 fama fill     ep12 --root ~/Videos/episodes --platforms douyin,bilibili --hold --json
+fama browser  status --json                 # configured/effective engine, Camoucat/Chrome status
+fama browser  set --engine chrome --pacing safe --json
+fama browser  install --target camoucat --json  # requires Python >= 3.11
 fama links    ep12 get --root ~/Videos/episodes --json
 fama links    ep12 set --root ~/Videos/episodes bilibili=https://www.bilibili.com/video/BV… --json
 fama history  --root ~/Videos/episodes --json
@@ -142,6 +152,16 @@ echo '{"douyin":"https://…","bilibili":"https://…"}' \
   shared copy intact; re-run `plan` to confirm.
 - `fill` exit 5 → Playwright missing; give the install commands, don't
   retry blindly. `check-login` `logged_in: null` = unknown, trust the page.
+- `fill` exit 6 with `status_key: "needs_human"` → platform presented a
+  verification/risk challenge (`challenge.kind` / `challenge.detail`, redacted
+  snapshot); do NOT retry automatically or attempt to bypass. Ask the user to
+  complete it in the opened tab (or switch to `--browser chrome` if
+  `kind == "browser_unsupported"`).
+- Browser engine defaults to `camoucat` (`telemetry=False`, `identity=passthrough`,
+  Python ≥ 3.11) and falls back automatically to `chrome` → `chromium` (never
+  Microsoft Edge). Pacing defaults to `safe` (max 1 tab). Use `fama browser set
+  --auto-resume on --accept-risk` ONLY when the user explicitly confirms the
+  risk warning (default off).
 - Fill step `fail` on a field → selector drift is possible on real
   logged-in pages; report which platform/field, leave the page open for
   manual completion, snapshots land in `~/.multi-platform-publisher/snapshots/`,

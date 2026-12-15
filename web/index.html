@@ -140,6 +140,7 @@
         </label>
       </div>
       <div class="schedule-note" id="schedule-note">Not scheduled</div>
+      <div id="browser-fallback-banner" class="browser-fallback-banner hidden"></div>
       <p class="hint" id="playwright-note"></p>
       <div class="actions">
         <button class="btn primary big" id="btn-fill" data-i18n="fill">Fill</button>
@@ -169,6 +170,7 @@
     <div class="sheet-body">
       <section id="progress-section" class="hidden">
         <h2 class="progress-title" id="progress-title"></h2>
+        <div id="run-warnings" class="preflight-warnings hidden"></div>
         <div id="progress-cards" class="progress-grid"></div>
       </section>
 
@@ -261,6 +263,83 @@
         </div>
       </div>
     </section>
+    <section class="settings-section" id="browser-settings-section">
+      <h3 data-i18n="browserEngineTitle">Browser engine</h3>
+      <div id="browser-status-banner" class="browser-status-card"></div>
+      <div class="settings-group" style="margin-top:10px">
+        <div class="settings-row">
+          <div>
+            <div class="settings-label" data-i18n="browserEngine">Engine</div>
+            <div class="settings-sub" id="browser-effective-sub"></div>
+          </div>
+          <div class="select-wrap">
+            <select id="set-browser-engine" class="settings-select" aria-label="Browser engine">
+              <option value="camoucat" data-i18n="engineCamoucat">Camoucat (default)</option>
+              <option value="chrome" data-i18n="engineChrome">Google Chrome</option>
+              <option value="chromium" data-i18n="engineChromium">Playwright Chromium</option>
+              <option value="cdp" data-i18n="engineCdp">Local CDP (loopback)</option>
+            </select>
+          </div>
+        </div>
+        <div class="settings-row hidden" id="row-cdp-url">
+          <div class="min0" style="flex:1">
+            <div class="settings-label" data-i18n="cdpUrl">CDP URL</div>
+            <div class="settings-sub" data-i18n="cdpUrlHint">Loopback only: 127.0.0.1, localhost, or [::1]</div>
+            <div class="cdp-input-row">
+              <input type="text" id="set-cdp-url" class="link-input" spellcheck="false"
+                     placeholder="http://127.0.0.1:9222">
+              <button type="button" class="btn outline small" id="btn-cdp-save" data-i18n="save">Save</button>
+            </div>
+          </div>
+        </div>
+        <div class="settings-row" id="row-camoucat-identity">
+          <div>
+            <div class="settings-label" data-i18n="camoucatIdentity">Camoucat identity</div>
+            <div class="settings-sub" data-i18n="camoucatIdentityHint">Real host profile by default; no proxy or telemetry</div>
+          </div>
+          <div class="segmented" id="set-browser-identity" role="group" aria-label="Camoucat identity">
+            <button type="button" data-value="passthrough" data-i18n="identityPassthrough">Passthrough</button>
+            <button type="button" data-value="pinned" data-i18n="identityPinned">Pinned</button>
+            <button type="button" data-value="rotate" data-i18n="identityRotate">Rotate</button>
+          </div>
+        </div>
+        <div id="identity-rotate-warn" class="browser-warning browser-warning-inline hidden" data-i18n="identityRotateWarn">
+          Warning: rotating device identity across sessions can trigger one-device-per-account risk control. Prefer Passthrough or Pinned.
+        </div>
+        <div class="settings-row">
+          <div>
+            <div class="settings-label" data-i18n="pacingLabel">Pacing</div>
+            <div class="settings-sub" data-i18n="pacingHint">Controls concurrency and human-like pauses</div>
+          </div>
+          <div class="segmented" id="set-browser-pacing" role="group" aria-label="Pacing">
+            <button type="button" data-value="safe" data-i18n="pacingSafe">Safe</button>
+            <button type="button" data-value="normal" data-i18n="pacingNormal">Normal</button>
+            <button type="button" data-value="fast" data-i18n="pacingFast">Fast</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="min0">
+            <div class="settings-label" data-i18n="autoResumeLabel">Auto-resume after manual verification</div>
+            <div class="settings-sub" data-i18n="autoResumeSub">Off by default (recommended). Requires risk confirmation.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="set-auto-resume"><span class="track"></span></span>
+        </div>
+        <div class="settings-row">
+          <div class="min0">
+            <div class="settings-label">Camoucat</div>
+            <div class="settings-sub" id="camoucat-install-status"></div>
+          </div>
+          <button type="button" class="btn primary small" id="btn-install-camoucat" data-i18n="installCamoucat">Install Camoucat now</button>
+        </div>
+      </div>
+      <div id="camoucat-install-box" class="install-box hidden">
+        <div class="install-head">
+          <span class="settings-label" data-i18n="installProgress">Install log</span>
+          <span class="pill pill-muted" id="camoucat-install-state"></span>
+        </div>
+        <pre id="camoucat-install-log" class="log-body install-log"></pre>
+      </div>
+    </section>
     <section class="settings-section">
       <h3 data-i18n="fillSection">Filling</h3>
             <div class="settings-group">
@@ -328,6 +407,21 @@
     <div class="workspace-actions">
       <button class="btn ghost small" id="workspace-cancel" data-i18n="cancel">Cancel</button>
       <button class="btn primary small" id="workspace-confirm" data-i18n="workspaceSwitch">Switch</button>
+    </div>
+  </div>
+</div>
+
+<!-- auto-resume risk confirmation dialog (C8) -->
+<div id="auto-resume-backdrop" class="drawer-backdrop hidden"></div>
+<div id="auto-resume-modal" class="settings-modal workspace-modal hidden" role="dialog" aria-modal="true" aria-label="Enable auto-resume after verification" data-i18n-aria="autoResumeRiskTitle">
+  <div class="settings-head">
+    <h2 data-i18n="autoResumeRiskTitle">Enable auto-resume after verification?</h2>
+  </div>
+  <div class="settings-body">
+    <p class="browser-warning" data-i18n="autoResumeRiskBody"></p>
+    <div class="workspace-actions">
+      <button type="button" class="btn ghost small" id="auto-resume-cancel" data-i18n="cancel">Cancel</button>
+      <button type="button" class="btn primary small" id="auto-resume-confirm" data-i18n="autoResumeRiskConfirm">I understand, enable</button>
     </div>
   </div>
 </div>

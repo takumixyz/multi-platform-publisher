@@ -78,7 +78,51 @@ _NON_IDEMPOTENT_WEB = {
     "idempotentHint": False,
     "openWorldHint": True,
 }
-_PROGRESS_OPERATIONS = {"fill", "check_login", "selectors_test"}
+_IDEMPOTENT_WEB = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
+}
+_PROGRESS_OPERATIONS = {"fill", "check_login", "selectors_test", "browser_install"}
+
+_ENGINE_ENUM = ["camoucat", "chrome", "chromium", "cdp"]
+_IDENTITY_ENUM = ["passthrough", "pinned", "rotate"]
+_PACING_ENUM = ["safe", "normal", "fast"]
+_BROWSER_OVERRIDE = {
+    "oneOf": [
+        {"type": "string", "enum": _ENGINE_ENUM},
+        {
+            "type": "object",
+            "properties": {
+                "engine": {"type": "string", "enum": _ENGINE_ENUM},
+                "identity": {"type": "string", "enum": _IDENTITY_ENUM},
+                "pacing": {"type": "string", "enum": _PACING_ENUM},
+                "cdp_url": {"type": "string"},
+                "auto_resume": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    ],
+    "description": "Optional browser override: engine name or "
+                   "{engine, identity, pacing, cdp_url}. "
+                   "Per-run auto_resume may only be false (cannot enable).",
+}
+_IDENTITY_PROP = {
+    "type": "string",
+    "enum": _IDENTITY_ENUM,
+    "description": "Camoucat identity mode (default: passthrough; "
+                   "'rotate' may trigger device-churn risk control).",
+}
+_PACING_PROP = {
+    "type": "string",
+    "enum": _PACING_ENUM,
+    "description": "Fill pacing profile (safe=1, normal=2, fast=3 max concurrency).",
+}
+_CDP_URL_PROP = {
+    "type": "string",
+    "description": "Loopback CDP endpoint (127.0.0.1, localhost, or [::1]) when engine is cdp.",
+}
 
 
 def _tool(name, description, properties, required=(), *, annotations=None):
@@ -146,20 +190,64 @@ TOOLS = [
           "Fill upload forms. DRY-RUN BY DEFAULT: returns the plan "
           "and touches nothing. Set dry_run=false to really fill; "
           "pages stay open and a human reviews and clicks Publish "
-          "(this tool never publishes). Pass idempotency_key to "
-          "make retries safe.",
+          "(this tool never publishes and never solves CAPTCHAs; "
+          "challenges pause with status_key='needs_human'). Pass "
+          "idempotency_key to make retries safe.",
           {"root": _ROOT, "episode_id": _EPISODE,
            "platform_ids": _PLATFORMS, "lang": _LANG,
            "dry_run": {"type": "boolean", "default": True},
            "parallel": {"type": "boolean", "default": True},
            "idempotency_key": {"type": "string"},
-           "force": {"type": "boolean", "default": False}},
+           "force": {"type": "boolean", "default": False},
+           "browser": _BROWSER_OVERRIDE,
+           "identity": _IDENTITY_PROP,
+           "pacing": _PACING_PROP,
+           "cdp_url": _CDP_URL_PROP,
+           "auto_resume": {
+               "type": "boolean",
+               "description": "Optional per-run override (false only; enabling requires fama_browser_set with accept_risk=true).",
+           }},
           annotations=_NON_IDEMPOTENT_WEB),
     _tool("fama_check_login",
           "Heuristic sign-in check per platform (opens upload pages "
           "in the resident browser). logged_in may be null = unknown.",
-          {"platform_ids": _PLATFORMS, "lang": _LANG},
+          {"platform_ids": _PLATFORMS, "lang": _LANG,
+           "browser": _BROWSER_OVERRIDE,
+           "identity": _IDENTITY_PROP,
+           "pacing": _PACING_PROP,
+           "cdp_url": _CDP_URL_PROP},
           annotations=_RO_WEB),
+    _tool("fama_browser_status",
+          "Show persisted browser engine settings (engine, identity, pacing, "
+          "cdp_url, auto_resume), effective engine after fallback, Camoucat "
+          "installation status, and Chrome availability. Read-only.",
+          {"lang": _LANG},
+          annotations=_RO_LOCAL),
+    _tool("fama_browser_set",
+          "Update browser engine settings (engine, identity, pacing, "
+          "loopback cdp_url, auto_resume). Enabling auto_resume=true "
+          "requires accept_risk=true (recommended to keep off).",
+          {"engine": {"type": "string", "enum": _ENGINE_ENUM,
+                      "description": "Browser engine (camoucat default, chrome, chromium, cdp)."},
+           "identity": _IDENTITY_PROP,
+           "pacing": _PACING_PROP,
+           "cdp_url": _CDP_URL_PROP,
+           "auto_resume": {"type": "boolean",
+                           "description": "Auto-resume after manual verification (default false; enabling requires accept_risk=true)."},
+           "accept_risk": {"type": "boolean", "default": False,
+                           "description": "Explicitly acknowledge platform risk warning when setting auto_resume=true."},
+           "lang": _LANG},
+          annotations=_IDEMPOTENT_LOCAL),
+    _tool("fama_browser_install",
+          "Install Camoucat Python package and fetch its browser binary "
+          "(requires Python >= 3.11). Streams progress notifications when "
+          "progressToken is supplied.",
+          {"target": {"type": "string", "enum": ["camoucat"],
+                      "default": "camoucat",
+                      "description": "Browser engine target to install (camoucat)."},
+           "python_exe": {"type": "string",
+                          "description": "Optional Python >= 3.11 executable path."}},
+          annotations=_IDEMPOTENT_WEB),
     _tool("fama_links_get",
           "Published links recorded for an episode.",
           {"root": _ROOT, "episode_id": _EPISODE},
@@ -296,10 +384,11 @@ def handle_message(msg: dict, notify=None):
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
                 "Fama fills video upload forms on 13 platforms from a "
-                "local episode folder. Start with fama_doctor, then "
-                "fama_scan / fama_plan. fama_fill is dry-run by "
-                "default and never clicks Publish; a human reviews "
-                "the filled pages and publishes."),
+                "local episode folder. Start with fama_doctor and "
+                "fama_browser_status, then fama_scan / fama_plan. "
+                "fama_fill is dry-run by default, never clicks Publish, "
+                "and never solves CAPTCHAs (challenges pause with "
+                "status_key='needs_human' for human intervention)."),
         })
     if method.startswith("notifications/"):
         return None

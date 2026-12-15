@@ -49,6 +49,11 @@ class AppStore extends ChangeNotifier {
   bool debugLog = true;
   String rootPath = '';
   String pythonPath = ''; // Python version folder, optional
+  String browserEngine = 'camoucat';
+  String camoucatIdentity = 'passthrough';
+  String pacing = 'safe';
+  String cdpUrl = '';
+  bool autoResume = false;
   bool onboardingDone = false;
   bool needsOnboarding = false;
   // Diagnostics / Developer modes: off by default, persisted, and
@@ -126,8 +131,26 @@ class AppStore extends ChangeNotifier {
   bool fillRunning = false;
   bool fillUsedEngine = false;
   int _fillPollEpoch = 0;
+  BrowserStatusSnapshot? browserStatus;
+  bool browserStatusLoading = false;
+  bool browserInstalling = false;
+  String? browserInstallError;
+  final List<String> browserInstallLog = [];
+  int _installPollEpoch = 0;
+  String activeEffectiveEngine = '';
+  String activeFallbackReason = '';
   final List<HistoryEntry> history = [];
   final List<String> log = [];
+
+  BrowserSettingsData get browserSettings => BrowserSettingsData(
+    engine: browserEngine,
+    identity: camoucatIdentity,
+    pacing: pacing,
+    cdpUrl: cdpUrl,
+    autoResume: autoResume,
+  );
+
+  bool get cdpUrlValid => isLoopbackCdpUrl(cdpUrl);
 
   Episode? get episode {
     for (final e in episodes) {
@@ -235,6 +258,16 @@ class AppStore extends ChangeNotifier {
     }
     rootPath = savedRoot ?? '';
     pythonPath = await fs.readSetting('pythonPath') ?? '';
+    browserEngine = normalizeBrowserEngine(
+      await fs.readSetting('browserEngine'),
+    );
+    camoucatIdentity = normalizeCamoucatIdentity(
+      await fs.readSetting('camoucatIdentity'),
+    );
+    pacing = normalizePacing(await fs.readSetting('pacing'));
+    final savedCdp = (await fs.readSetting('cdpUrl') ?? '').trim();
+    cdpUrl = isLoopbackCdpUrl(savedCdp) ? savedCdp : '';
+    autoResume = (await fs.readSetting('autoResume')) == 'true';
     if (rootPath.trim().isNotEmpty) {
       await fs.restoreFolderAccess(rootPath);
     }
@@ -475,6 +508,8 @@ class AppStore extends ChangeNotifier {
     activeEngineRunId = null;
     fillRunning = false;
     fillUsedEngine = false;
+    activeEffectiveEngine = '';
+    activeFallbackReason = '';
 
     final canUseEngine =
         fs.isDesktop &&
@@ -492,6 +527,7 @@ class AppStore extends ChangeNotifier {
         debug: debugLog,
         lang: engineLanguageCode(localeCode),
         meta: meta,
+        browser: browserSettings.toFillOverrideJson(),
       );
       if (start != null && start.ok) {
         activeEngineRunId = start.runId;
@@ -605,6 +641,10 @@ class AppStore extends ChangeNotifier {
           ..addAll(snap.log);
         if (log.length > 300) {
           log.removeRange(0, log.length - 300);
+        }
+        if (snap.effectiveEngine.isNotEmpty) {
+          activeEffectiveEngine = snap.effectiveEngine;
+          activeFallbackReason = snap.fallbackReason;
         }
         if (snap.platforms.isNotEmpty) {
           progress = snap.platforms;
@@ -778,6 +818,186 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- browser engine & anti-fingerprint settings (C1 / C7 / C8) ----
+  Future<BrowserStatusSnapshot?> refreshBrowserStatus() async {
+    final dir = pythonPath.trim();
+    if (!fs.isDesktop || dir.isEmpty) {
+      browserStatus = null;
+      browserStatusLoading = false;
+      notifyListeners();
+      return null;
+    }
+    browserStatusLoading = true;
+    notifyListeners();
+    try {
+      final snap = await fs.fetchBrowserStatus(dir, rootPath: rootPath);
+      browserStatus = snap;
+      if (snap != null && snap.effectiveEngine.isNotEmpty) {
+        activeEffectiveEngine = snap.effectiveEngine;
+        activeFallbackReason = snap.fallbackReason;
+      }
+      return snap;
+    } finally {
+      browserStatusLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<BrowserSaveResult?> _syncBrowserSettings({
+    bool includeAutoResume = false,
+    bool acceptRisk = false,
+  }) async {
+    final dir = pythonPath.trim();
+    if (!fs.isDesktop || dir.isEmpty) return null;
+    if (!isLoopbackCdpUrl(cdpUrl)) {
+      return const BrowserSaveResult(ok: false, error: 'cdp_not_loopback');
+    }
+    final res = await fs.saveBrowserSettings(
+      dir,
+      browserSettings,
+      includeAutoResume: includeAutoResume,
+      acceptRisk: acceptRisk,
+      rootPath: rootPath,
+    );
+    if (res != null && res.ok && res.status != null) {
+      browserStatus = res.status;
+      if (res.status!.effectiveEngine.isNotEmpty) {
+        activeEffectiveEngine = res.status!.effectiveEngine;
+        activeFallbackReason = res.status!.fallbackReason;
+      }
+      notifyListeners();
+    }
+    return res;
+  }
+
+  Future<BrowserSaveResult?> setBrowserEngine(String v) async {
+    browserEngine = normalizeBrowserEngine(v);
+    if (browserEngine != 'cdp' && !isLoopbackCdpUrl(cdpUrl)) {
+      cdpUrl = '';
+    }
+    _persist('browserEngine', browserEngine);
+    notifyListeners();
+    return _syncBrowserSettings();
+  }
+
+  Future<BrowserSaveResult?> setCamoucatIdentity(String v) async {
+    camoucatIdentity = normalizeCamoucatIdentity(v);
+    _persist('camoucatIdentity', camoucatIdentity);
+    notifyListeners();
+    return _syncBrowserSettings();
+  }
+
+  Future<BrowserSaveResult?> setPacing(String v) async {
+    pacing = normalizePacing(v);
+    _persist('pacing', pacing);
+    notifyListeners();
+    return _syncBrowserSettings();
+  }
+
+  Future<BrowserSaveResult?> setCdpUrl(String v) async {
+    final trimmed = v.trim();
+    cdpUrl = trimmed;
+    if (!isLoopbackCdpUrl(trimmed)) {
+      notifyListeners();
+      return const BrowserSaveResult(ok: false, error: 'cdp_not_loopback');
+    }
+    _persist('cdpUrl', cdpUrl);
+    notifyListeners();
+    return _syncBrowserSettings();
+  }
+
+  /// C8: enabling auto-resume requires explicit risk acceptance (`acceptRisk: true`).
+  Future<BrowserSaveResult?> setAutoResume(
+    bool v, {
+    bool acceptRisk = false,
+  }) async {
+    if (v && !acceptRisk) {
+      return const BrowserSaveResult(ok: false, error: 'risk_not_accepted');
+    }
+    final prev = autoResume;
+    autoResume = v;
+    notifyListeners();
+    final res = await _syncBrowserSettings(
+      includeAutoResume: true,
+      acceptRisk: v && acceptRisk,
+    );
+    if (res != null && !res.ok) {
+      autoResume = prev;
+      notifyListeners();
+      return res;
+    }
+    _persist('autoResume', '$autoResume');
+    return res;
+  }
+
+  /// One-click Camoucat installer (C7): ensures sidecar is running, starts
+  /// `POST /api/browser/install`, streams logs from `GET /api/run?id=...`,
+  /// and refreshes `GET /api/browser` upon completion.
+  Future<bool> installCamoucat() async {
+    if (browserInstalling) return false;
+    final dir = pythonPath.trim();
+    if (!fs.isDesktop || dir.isEmpty) {
+      browserInstallError = 'engine_not_configured';
+      notifyListeners();
+      return false;
+    }
+    final epoch = ++_installPollEpoch;
+    browserInstalling = true;
+    browserInstallError = null;
+    browserInstallLog.clear();
+    notifyListeners();
+    try {
+      final start = await fs.startBrowserInstall(
+        dir,
+        target: 'camoucat',
+        rootPath: rootPath,
+      );
+      if (epoch != _installPollEpoch) return false;
+      if (start == null || !start.ok) {
+        browserInstallError = (start?.error ?? '').trim().isNotEmpty
+            ? start!.error!.trim()
+            : 'engine unreachable';
+        browserInstalling = false;
+        notifyListeners();
+        return false;
+      }
+      for (var i = 0; i < 1500; i++) {
+        if (epoch != _installPollEpoch) return false;
+        final snap = await fs.pollEngineRun(start.runId);
+        if (epoch != _installPollEpoch) return false;
+        if (snap != null) {
+          browserInstallLog
+            ..clear()
+            ..addAll(snap.log);
+          if (browserInstallLog.length > 300) {
+            browserInstallLog.removeRange(0, browserInstallLog.length - 300);
+          }
+          if (!snap.isRunning) {
+            browserInstalling = false;
+            if (snap.isError) {
+              browserInstallError = snap.error ?? 'install_failed';
+            }
+            notifyListeners();
+            await refreshBrowserStatus();
+            return !snap.isError;
+          }
+          notifyListeners();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+      browserInstalling = false;
+      browserInstallError = 'timeout';
+      notifyListeners();
+      await refreshBrowserStatus();
+      return false;
+    } catch (e) {
+      browserInstalling = false;
+      browserInstallError = '$e';
+      notifyListeners();
+      return false;
+    }
+  }
+
   void setDiagnosticsMode(bool v) {
     diagnosticsMode = v;
     _persist('diagMode', '$v');
@@ -882,9 +1102,17 @@ class AppStore extends ChangeNotifier {
     log.clear();
     if (!keepUserData) {
       _fillPollEpoch++;
+      _installPollEpoch++;
       activeEngineRunId = null;
       fillRunning = false;
       fillUsedEngine = false;
+      browserStatus = null;
+      browserStatusLoading = false;
+      browserInstalling = false;
+      browserInstallError = null;
+      browserInstallLog.clear();
+      activeEffectiveEngine = '';
+      activeFallbackReason = '';
       persistenceSuspended = true;
       history.clear();
       loginRecords.clear();
@@ -897,6 +1125,11 @@ class AppStore extends ChangeNotifier {
       loadError = null;
       rootPath = '';
       pythonPath = '';
+      browserEngine = 'camoucat';
+      camoucatIdentity = 'passthrough';
+      pacing = 'safe';
+      cdpUrl = '';
+      autoResume = false;
       themeChoice = ThemeChoice.system;
       glassTransparency = 1.0;
       parallel = true;
