@@ -4,7 +4,7 @@
 # Usage: packaging/linux/make-tarball.sh <version>
 set -euo pipefail
 
-VERSION="${1:-0.1.2-rc}"
+VERSION="${1:-0.1.3-rc}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUNDLE="$ROOT/app/build/linux/x64/release/bundle"
 DIST="$ROOT/dist"

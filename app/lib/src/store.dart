@@ -14,7 +14,7 @@ import 'theme.dart' show Motion;
 enum ThemeChoice { system, light, dark }
 
 /// App version; base numeric X.Y.Z stays in sync with pubspec.yaml `version:`.
-const appVersion = '0.1.2-rc';
+const appVersion = '0.1.3-rc';
 
 class HistoryEntry {
   final DateTime at;

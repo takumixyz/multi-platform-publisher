@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3-rc — 2026-12-15
 
 - **Camoucat anti-fingerprint browser engine & session hardening**:
   - New `publisher/browser_session.py` & `publisher/browser_install.py` supporting `camoucat` (default; `telemetry=False` always enforced, `identity=passthrough` default with `pinned` and `rotate` warning, no proxy/geoip/multi-account, requires Python ≥ 3.11), automatic fallback `camoucat` → `chrome` → `chromium` (never Microsoft Edge), real OS locale/timezone preservation (`no_viewport=True`, `--enable-automation` stripped), profile lock detection, and loopback-only local CDP (`127.0.0.1` / `localhost` / `[::1]`, disconnects without closing user tabs).
@@ -14,7 +14,7 @@
   - New `publisher/media_probe.py` (unified `ffprobe` probe + `media_spec` validation) and `publisher/quota_guard.py` (cooldowns, failure bursts, 24h duplicate-fill warnings) wired into `plan`, `fill`, `/api/episode`, `/api/validate`, and `/api/fill`.
   - Expanded surfaces: HTTP `/api/browser` + `/api/browser/install`, CLI `fama browser status|set|install` + fill flags (`--browser`, `--identity`, `--pacing`, `--cdp-url`, `--no-auto-resume`), `agent_api` browser ops, MCP server 22 → 25 tools (`fama_browser_status`, `fama_browser_set`, `fama_browser_install`), updated `envelope.schema.json`, and Web UI / Flutter Settings + `needs_human` cards.
 
-## 0.1.2-rc — 2026-12-14
+## 0.1.2 — 2026-12-14
 
 - Agent-friendly surfaces over the same engine, fill-only as always:
   - CLI: `pip install .` provides `fama` (alias

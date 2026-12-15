@@ -6,7 +6,7 @@
 # (right-click the app -> Open).
 set -euo pipefail
 
-VERSION="${1:-0.1.2-rc}"
+VERSION="${1:-0.1.3-rc}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_SRC="$ROOT/app/build/macos/Build/Products/Release/multi_platform_publisher.app"
 DIST="$ROOT/dist"
