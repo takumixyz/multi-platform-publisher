@@ -976,7 +976,18 @@ def cmd_check_login(args):
                         if results[p].get("logged_in") is None]}
     human = "\n".join(f"{pid}: {results[pid].get('logged_in')} "
                       f"{results[pid].get('note', '')}" for pid in ids)
+    hold = getattr(args, "hold", False) or (
+        sys.stdin.isatty() and not getattr(args, "no_hold", False)
+        and not getattr(args, "json", False)
+    )
     rc = _emit(args, "check-login", data, human)
+    if hold:
+        print("Browser stays open for sign-in. Press Enter to close the browser…",
+              file=sys.stderr)
+        try:
+            input()
+        except (EOFError, KeyboardInterrupt):
+            pass
     return rc if len(data["signed_in"]) == len(ids) else EXIT_VALIDATION
 
 
@@ -1017,8 +1028,10 @@ def cmd_workspace(args):
                            f"Migration rejected: {exc}; root unchanged",
                            "Use --no-migrate to switch without copying",
                            EXIT_VALIDATION)
-    cfg["root"] = target
-    engine.save_config(cfg)
+    with engine._FILE_LOCK:
+        cfg = engine.load_config()
+        cfg["root"] = target
+        engine.save_config(cfg)
     data = {"root": target, "previous_root": current or None,
             "migrated": migration is not None, "migration": migration,
             "episode_count": len(scan_root(target))}
@@ -1037,8 +1050,10 @@ def cmd_config(args):
         return _emit(args, "config", {"key": args.key, "value": cfg[args.key]},
                      str(cfg[args.key]))
     if args.action == "unset":
-        cfg.pop(args.key, None)
-        engine.save_config(cfg)
+        with engine._FILE_LOCK:
+            cfg = engine.load_config()
+            cfg.pop(args.key, None)
+            engine.save_config(cfg)
         return _emit(args, "config", {"config": cfg, "unset": args.key})
     # set
     if args.stdin:
@@ -1056,8 +1071,10 @@ def cmd_config(args):
         value = args.value
         if value in ("true", "false"):
             value = value == "true"
-    cfg[args.key] = value
-    engine.save_config(cfg)
+    with engine._FILE_LOCK:
+        cfg = engine.load_config()
+        cfg[args.key] = value
+        engine.save_config(cfg)
     return _emit(args, "config", {"key": args.key, "value": value,
                                   "config": cfg})
 
@@ -1370,6 +1387,10 @@ def build_parser():
                    default=None, help="fill pacing profile override")
     p.add_argument("--cdp-url", dest="cdp_url", default=None,
                    help="loopback CDP endpoint")
+    p.add_argument("--hold", action="store_true",
+                   help="keep browser open until Enter is pressed")
+    p.add_argument("--no-hold", action="store_true",
+                   help="do not wait for Enter after checking login")
     p.set_defaults(fn=cmd_check_login)
 
     p = sub.add_parser("workspace", help="show / switch / migrate workspace root")
@@ -1522,3 +1543,12 @@ def main(argv=None) -> int:
             "internal", f"{type(exc).__name__}: {exc}",
             "Run `fama doctor --json`; set FAMA_DEBUG=1 for a traceback"
             if not os.environ.get("FAMA_DEBUG") else "", EXIT_ERROR))
+    finally:
+        filler_mod = sys.modules.get("publisher.filler")
+        if filler_mod is not None:
+            sess = getattr(filler_mod, "SESSION", None)
+            if sess is not None and callable(getattr(sess, "close", None)):
+                try:
+                    sess.close()
+                except Exception:
+                    pass

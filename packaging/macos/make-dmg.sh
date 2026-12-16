@@ -6,11 +6,13 @@
 # (right-click the app -> Open).
 set -euo pipefail
 
-VERSION="${1:-0.1.3-rc}"
+VERSION="${1:-0.1.3}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_SRC="$ROOT/app/build/macos/Build/Products/Release/multi_platform_publisher.app"
 DIST="$ROOT/dist"
-STAGE="$(mktemp -d)/Multi-Platform Publisher"
+STAGE_ROOT="$(mktemp -d)"
+trap 'rm -rf "$STAGE_ROOT"' EXIT
+STAGE="$STAGE_ROOT/Multi-Platform Publisher"
 APP_NAME="Multi-Platform Publisher.app"
 
 [ -d "$APP_SRC" ] || { echo "missing $APP_SRC" >&2; exit 1; }

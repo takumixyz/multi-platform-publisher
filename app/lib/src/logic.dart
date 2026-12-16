@@ -1221,7 +1221,10 @@ Map<String, Readiness> platformReadiness(
         : '';
     if (preview.isEmpty) preview = '${resolved['title'] ?? ''}'.trim();
     if (preview.isEmpty) preview = '${resolved['description'] ?? ''}'.trim();
-    if (preview.length > 80) preview = preview.substring(0, 80);
+    final previewRunes = preview.runes;
+    if (previewRunes.length > 80) {
+      preview = String.fromCharCodes(previewRunes.take(80));
+    }
     final customized =
         ((meta['platforms'] as Map?)?[p.id] as Map?)?.isNotEmpty ?? false;
     out[p.id] = Readiness(issues.isEmpty, issues, preview, customized);

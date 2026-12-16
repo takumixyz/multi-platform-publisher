@@ -27,6 +27,7 @@ class _UninstallSettingsSectionState extends State<UninstallSettingsSection> {
   AppStore get store => widget.store;
   S get s => store.s;
   Future<List<DataLocation>>? _locations;
+  String _lastRoot = '';
   bool _busy = false;
 
   @override
@@ -35,7 +36,16 @@ class _UninstallSettingsSectionState extends State<UninstallSettingsSection> {
     _refresh();
   }
 
+  @override
+  void didUpdateWidget(UninstallSettingsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store || _lastRoot != store.rootPath) {
+      _refresh();
+    }
+  }
+
   void _refresh() {
+    _lastRoot = store.rootPath;
     _locations = store.fs.dataLocations(rootPath: store.rootPath);
   }
 

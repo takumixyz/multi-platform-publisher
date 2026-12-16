@@ -44,7 +44,7 @@ from .metadata import (_normalize as normalize_meta, load_meta,
 from .platforms import (PLATFORM_ORDER, PLATFORMS, allowed_override_keys,
                         copy_bundle, platform_readiness, public_platforms)
 from .sample import make_sample
-from .scan import COVER_EXTS, resolve_episode, scan_root
+from .scan import COVER_EXTS, COVER_RATIOS, resolve_episode, scan_root
 from .validate import validate_episode
 
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -61,6 +61,8 @@ def _fmt_size(n) -> str:
 def episode_detail(ep: dict, lang="zh", root=None) -> dict:
     """Episode detail: real assets + resolved copy per platform + readiness."""
     meta = load_meta(ep["path"], lang)
+    preflight = agent_api.preflight_media_and_quota(
+        Path(root) if root else None, ep, list(PLATFORM_ORDER), lang=lang)
     video = ep.get("video")
     assets = {"video": None, "covers": []}
     if video:
@@ -68,10 +70,13 @@ def episode_detail(ep: dict, lang="zh", root=None) -> dict:
             size = os.path.getsize(video)
         except OSError:
             size = 0
+        media_info = preflight.get("media")
+        duration = (media_info.get("duration") if isinstance(media_info, dict)
+                    else probe_duration(video))
         assets["video"] = {"name": os.path.basename(video), "size": size,
                            "size_text": _fmt_size(size),
-                           "duration": probe_duration(video)}
-    for ratio in ("4x3", "3x4", "16x9", "any"):
+                           "duration": duration}
+    for ratio in (*COVER_RATIOS, "any"):
         path = (ep.get("covers") or {}).get(ratio)
         assets["covers"].append({
             "ratio": ratio, "name": os.path.basename(path) if path else None,
@@ -79,8 +84,6 @@ def episode_detail(ep: dict, lang="zh", root=None) -> dict:
                     if path else None),
         })
     resolved = {pid: resolve_for_platform(meta, pid) for pid in PLATFORMS}
-    preflight = agent_api.preflight_media_and_quota(
-        Path(root) if root else None, ep, list(PLATFORM_ORDER), lang=lang)
     return {"episode": ep, "meta": meta, "assets": assets,
             "resolved": resolved,
             "readiness": platform_readiness(ep, meta, lang=lang),
@@ -115,13 +118,59 @@ def _read_web_asset(rel_path: str) -> bytes | None:
     return None
 
 
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    """RFC 9110 weak ETag comparison for comma-separated If-None-Match headers."""
+    if not if_none_match:
+        return False
+    target = etag[2:] if etag.startswith("W/") else etag
+    for raw in if_none_match.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:]
+        if token == target:
+            return True
+    return False
+
+
 class App:
+    _RUN_META_MAX = 100
+
     def __init__(self, root=None):
         cfg = engine.load_config()
         raw = root or cfg.get("root") or ""
-        self.root = str(Path(raw).expanduser().resolve()) if raw else ""
+        self._lock = threading.Lock()
+        self._root = str(Path(raw).expanduser().resolve()) if raw else ""
         self._run_meta = {}
         self._run_roots = {}
+        self._active_install_run_id: str | None = None
+
+    @property
+    def root(self) -> str:
+        with self._lock:
+            return self._root
+
+    @root.setter
+    def root(self, value: str) -> None:
+        with self._lock:
+            self._root = value
+
+    def remember_run(self, run_id: str, root: str, meta_override=None) -> None:
+        with self._lock:
+            self._run_roots[run_id] = root
+            if meta_override is not None:
+                self._run_meta[run_id] = meta_override
+            while len(self._run_roots) > self._RUN_META_MAX:
+                oldest = next(iter(self._run_roots))
+                self._run_roots.pop(oldest, None)
+                self._run_meta.pop(oldest, None)
+
+    def run_context(self, run_id: str):
+        with self._lock:
+            return self._run_roots.get(run_id) or self._root, self._run_meta.get(run_id)
 
     def set_root(self, path: str, lang="zh", migrate=False):
         """Switch the workspace root. With migrate=True and a
@@ -134,10 +183,11 @@ class App:
             return None, pick(lang, f"目录不存在：{path}",
                               f"Folder does not exist: {path}"), None
         target = str(p.resolve())
+        prev_root = self.root
         migration = None
-        if migrate and self.root and target != self.root:
+        if migrate and prev_root and target != prev_root:
             try:
-                migration = engine.migrate_workspace(self.root, target)
+                migration = engine.migrate_workspace(prev_root, target)
             except ValueError as e:
                 messages = {
                     "same": ("这已经是当前工作资料夹。",
@@ -152,24 +202,26 @@ class App:
                 zh, en = messages.get(str(e), messages["missing"])
                 return None, pick(lang, zh, en), None
         self.root = target
-        cfg = engine.load_config()
-        cfg["root"] = self.root
-        engine.save_config(cfg)
-        return self.root, "", migration
+        with engine._FILE_LOCK:
+            cfg = engine.load_config()
+            cfg["root"] = target
+            engine.save_config(cfg)
+        return target, "", migration
 
     def state(self, lang="en") -> dict:
         # The web UI defaults to English and passes its language;
         # platform labels come back localized plus *_en/*_zh variants.
         lang = norm_lang(lang)
-        episodes = scan_root(self.root) if self.root else []
+        cur_root = self.root
+        episodes = scan_root(cur_root) if cur_root else []
         for ep in episodes:
             ep["mtime_text"] = datetime.fromtimestamp(ep["mtime"]).strftime(
                 "%Y/%m/%d %H:%M:%S")
         pw_ok, pw_msg = filler.playwright_status(lang)
         b_status, _ = agent_api.browser_status_data()
         return {
-            "root": self.root,
-            "root_name": Path(self.root).name if self.root else "",
+            "root": cur_root,
+            "root_name": Path(cur_root).name if cur_root else "",
             "episodes": episodes,
             "platforms": public_platforms(lang),
             "playwright": {"available": pw_ok, "message": pw_msg},
@@ -253,7 +305,7 @@ def make_handler(app: App, shutdown_cb=None):
                 b_status, b_warnings = agent_api.browser_status_data()
                 return self._send_json({"ok": True, **b_status, "warnings": b_warnings})
             if path == "/api/run":
-                run = engine.REGISTRY.get((query.get("id") or [""])[0])
+                run = engine.REGISTRY.snapshot((query.get("id") or [""])[0])
                 if run is None:
                     return self._send_json({"ok": False, "message": pick(
                         lang, "找不到这次运行", "Run not found")}, 404)
@@ -264,9 +316,11 @@ def make_handler(app: App, shutdown_cb=None):
                     return self._send_json({"ok": True, "links": engine.load_links(ep["path"])})
                 return
             if path == "/api/episode":
-                ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
+                cur_root = app.root
+                ep = self._episode_or_404(
+                    (query.get("episode_id") or ["."])[0], lang, root_override=cur_root)
                 if ep:
-                    return self._send_json({"ok": True, **episode_detail(ep, lang, root=app.root)})
+                    return self._send_json({"ok": True, **episode_detail(ep, lang, root=cur_root)})
                 return
             if path == "/api/copy":
                 ep = self._episode_or_404((query.get("episode_id") or ["."])[0], lang)
@@ -311,18 +365,33 @@ def make_handler(app: App, shutdown_cb=None):
                     return self._send_json(
                         {"ok": False, "message": pick(
                             lang, "封面路径不合法", "Invalid cover path")}, 400)
+                try:
+                    st = target.stat()
+                except OSError:
+                    return self._send_json(
+                        {"ok": False, "message": pick(
+                            lang, "封面读取失败", "Could not read cover")}, 404)
+                etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                if _etag_matches(self.headers.get("If-None-Match") or "", etag):
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    return
                 body = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type",
                                  IMAGE_TYPES.get(target.suffix.lower(),
                                                  "application/octet-stream"))
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
                 self.wfile.write(body)
                 return
             if path == "/api/history":
-                history = engine.load_history(app.root) if app.root else []
+                cur_root = app.root
+                history = engine.load_history(cur_root) if cur_root else []
                 return self._send_json({"ok": True, "history": list(reversed(history))})
             if path == "/api/selectors":
                 pid = (query.get("platform") or [""])[0].strip() or None
@@ -383,13 +452,15 @@ def make_handler(app: App, shutdown_cb=None):
                                         **app.state(lang)})
 
             if path == "/api/validate":
-                ep = self._episode_or_404(data.get("episode_id"), lang)
+                cur_root = app.root
+                ep = self._episode_or_404(
+                    data.get("episode_id"), lang, root_override=cur_root)
                 if ep:
                     plats = data.get("platforms") or []
                     checks = validate_episode(
-                        ep, plats, lang=lang, root=app.root or None)
+                        ep, plats, lang=lang, root=cur_root or None)
                     preflight = agent_api.preflight_media_and_quota(
-                        Path(app.root) if app.root else None, ep,
+                        Path(cur_root) if cur_root else None, ep,
                         [p for p in plats if p in PLATFORMS], lang=lang)
                     return self._send_json({
                         "ok": True, "checks": checks,
@@ -459,26 +530,37 @@ def make_handler(app: App, shutdown_cb=None):
                         "error": "invalid_argument",
                         "message": "python_exe must be a string",
                     }, 400)
-                run = {
-                    "id": uuid.uuid4().hex[:12],
-                    "kind": "install",
-                    "mode": "install",
-                    "target": target,
-                    "episode_id": None,
-                    "episode_name": "",
-                    "episode_path": "",
-                    "parallel": False,
-                    "debug": True,
-                    "lang": lang,
-                    "status": "running",
-                    "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-                    "finished_at": None,
-                    "platforms": [],
-                    "log": [],
-                    "login_results": {},
-                    "result": None,
-                }
-                engine.REGISTRY.create(run)
+                with app._lock:
+                    existing_id = app._active_install_run_id
+                    if existing_id:
+                        existing = engine.REGISTRY.get(existing_id)
+                        if existing is not None and existing.get("status") == "running":
+                            return self._send_json({
+                                "ok": True,
+                                "run_id": existing_id,
+                                "already_running": True,
+                            })
+                    run = {
+                        "id": uuid.uuid4().hex[:12],
+                        "kind": "install",
+                        "mode": "install",
+                        "target": target,
+                        "episode_id": None,
+                        "episode_name": "",
+                        "episode_path": "",
+                        "parallel": False,
+                        "debug": True,
+                        "lang": lang,
+                        "status": "running",
+                        "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        "finished_at": None,
+                        "platforms": [],
+                        "log": [],
+                        "login_results": {},
+                        "result": None,
+                    }
+                    engine.REGISTRY.create(run)
+                    app._active_install_run_id = run["id"]
 
                 def _run_install():
                     log = engine.make_log(run)
@@ -492,15 +574,31 @@ def make_handler(app: App, shutdown_cb=None):
                             res = mod.install_camoucat(
                                 python_exe=python_exe,
                                 on_progress=lambda m: log(str(m)))
-                        run["result"] = res
-                        run["status"] = "done" if res.get("ok") else "error"
+                        finished_at = datetime.now().astimezone().isoformat(timespec="seconds")
+                        with engine.REGISTRY._lock:
+                            run["result"] = res
+                            run["status"] = "done" if res.get("ok") else "error"
+                            if not res.get("ok"):
+                                run["error"] = res.get("error") or "install_failed"
+                            run["finished_at"] = finished_at
                     except Exception as exc:
                         log(f"Error: {exc}")
-                        run["result"] = {"ok": False, "steps": [], "error": str(exc)}
-                        run["status"] = "error"
+                        finished_at = datetime.now().astimezone().isoformat(timespec="seconds")
+                        with engine.REGISTRY._lock:
+                            run["result"] = {"ok": False, "steps": [], "error": str(exc)}
+                            run["error"] = str(exc)
+                            run["status"] = "error"
+                            run["finished_at"] = finished_at
                     finally:
-                        run["finished_at"] = (
-                            datetime.now().astimezone().isoformat(timespec="seconds"))
+                        with engine.REGISTRY._lock:
+                            if not run.get("finished_at"):
+                                run["finished_at"] = (
+                                    datetime.now().astimezone().isoformat(timespec="seconds"))
+                                if run.get("status") == "running":
+                                    run["status"] = "error"
+                        with app._lock:
+                            if app._active_install_run_id == run["id"]:
+                                app._active_install_run_id = None
 
                 threading.Thread(target=_run_install, daemon=True).start()
                 return self._send_json({"ok": True, "run_id": run["id"]})
@@ -554,9 +652,7 @@ def make_handler(app: App, shutdown_cb=None):
                 if warnings:
                     run["warnings"] = warnings
                 engine.REGISTRY.create(run)
-                app._run_roots[run["id"]] = use_root
-                if meta_override is not None:
-                    app._run_meta[run["id"]] = meta_override
+                app.remember_run(run["id"], use_root, meta_override)
                 target = lambda: filler.run_real_fill(
                     run, use_root, ep, meta_override=meta_override)
                 threading.Thread(target=target, daemon=True).start()
@@ -571,12 +667,12 @@ def make_handler(app: App, shutdown_cb=None):
                     return self._send_json({"ok": False, "message": pick(
                         lang, "找不到运行或平台",
                         "Run or platform not found")}, 404)
-                use_root = app._run_roots.get(run["id"]) or app.root
+                use_root, meta_override = app.run_context(run["id"])
                 ep = self._episode_or_404(run["episode_id"], lang, root_override=use_root)
                 if not ep:
                     return
-                meta_override = app._run_meta.get(run["id"])
-                run["status"] = "running"
+                with engine.REGISTRY._lock:
+                    run["status"] = "running"
                 target = lambda: filler.retry_platform_real(
                     run, use_root, ep, platform_id, meta_override=meta_override)
                 threading.Thread(target=target, daemon=True).start()
@@ -615,7 +711,9 @@ def make_handler(app: App, shutdown_cb=None):
                 return self._send_json(filler.bring_to_front(platform_id, lang))
 
             if path == "/api/platform-config":
-                ep = self._episode_or_404(data.get("episode_id"), lang)
+                cur_root = app.root
+                ep = self._episode_or_404(
+                    data.get("episode_id"), lang, root_override=cur_root)
                 if not ep:
                     return
                 platform_id = data.get("platform")
@@ -632,11 +730,13 @@ def make_handler(app: App, shutdown_cb=None):
                 clean = {k: v for k, v in values.items() if k in allowed}
                 result = save_platform_override(ep["path"], platform_id, clean, lang)
                 detail = episode_detail(
-                    resolve_episode(app.root, ep["id"]) or ep, lang, root=app.root)
+                    resolve_episode(cur_root, ep["id"]) or ep, lang, root=cur_root)
                 return self._send_json({"ok": True, **result, **detail})
 
             if path == "/api/links":
-                ep = self._episode_or_404(data.get("episode_id"), lang)
+                cur_root = app.root
+                ep = self._episode_or_404(
+                    data.get("episode_id"), lang, root_override=cur_root)
                 if not ep:
                     return
                 raw_clear = data.get("clear") or []
@@ -645,7 +745,7 @@ def make_handler(app: App, shutdown_cb=None):
                 links = engine.save_links(
                     ep["path"], data.get("links") or {},
                     clear=clear_ids, replace=bool(data.get("replace")))
-                engine.append_history(app.root, {
+                engine.append_history(cur_root, {
                     "kind": "links", "episode_id": ep["id"],
                     "episode_name": ep["name"],
                     "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -818,4 +918,8 @@ def serve(port=8765, root=None, open_browser=True, parent_stdin=False) -> None:
     except KeyboardInterrupt:
         print("\nExited / 已退出。")
     finally:
+        try:
+            filler.SESSION.close()
+        except Exception:
+            pass
         server.server_close()

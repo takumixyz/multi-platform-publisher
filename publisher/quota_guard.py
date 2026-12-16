@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .engine import app_home
+from .engine import _FILE_LOCK, app_home, write_json_atomic
 from .i18n import pick
 from .platforms import PLATFORMS
 
@@ -23,6 +25,9 @@ DUPLICATE_WINDOW = timedelta(hours=24)
 _FAILED_STATUS_KEYS = frozenset({"failed", "needs_human", "error"})
 _FAILED_STATUS_TEXTS = frozenset({"失败", "Failed", "需要人工处理", "Needs human"})
 _HASH_CHUNK_BYTES = 1024 * 1024  # 1 MiB head + 1 MiB tail + size
+_HASH_CACHE_MAX = 128
+_HASH_CACHE_LOCK = threading.Lock()
+_HASH_CACHE: OrderedDict[tuple, str] = OrderedDict()
 
 
 def _parse_iso(raw) -> datetime | None:
@@ -33,7 +38,7 @@ def _parse_iso(raw) -> datetime | None:
     s = str(raw).strip()
     if not s:
         return None
-    if s.endswith("Z"):
+    if s.endswith(("Z", "z")):
         s = s[:-1] + "+00:00"
     if "T" not in s and " " in s:
         s = s.replace(" ", "T", 1)
@@ -107,23 +112,36 @@ def record_cooldown(platform_id: str, cooldown_until, reason: str = "",
     p = Path(cooldown_path) if cooldown_path is not None else default_cooldown_path()
     dt = _parse_iso(cooldown_until)
     iso = dt.isoformat(timespec="seconds") if dt else str(cooldown_until or "")
-    data = load_cooldowns(p)
-    data[platform_id] = {"cooldown_until": iso, "reason": str(reason or "")}
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-                 encoding="utf-8")
-    return data[platform_id]
+    with _FILE_LOCK:
+        data = load_cooldowns(p)
+        data[platform_id] = {"cooldown_until": iso, "reason": str(reason or "")}
+        write_json_atomic(p, data, trailing_newline=True)
+        return data[platform_id]
 
 
 def compute_media_hash(path) -> str | None:
-    """Fast fingerprint of a video file (size + first/last 1 MiB SHA-256)."""
+    """Fast fingerprint of a video file (size + first/last 1 MiB SHA-256).
+
+    Cached by ``(abspath, mtime_ns, size)`` so repeated preflight checks do
+    not re-read 2 MiB from disk on every request.
+    """
     if not path:
         return None
     p = Path(path)
-    if not p.is_file():
-        return None
     try:
-        size = os.path.getsize(p)
+        if not p.is_file():
+            return None
+        st = p.stat()
+        size = st.st_size
+        cache_key = (os.path.abspath(str(p)), st.st_mtime_ns, size)
+    except OSError:
+        return None
+    with _HASH_CACHE_LOCK:
+        cached = _HASH_CACHE.get(cache_key)
+        if cached is not None:
+            _HASH_CACHE.move_to_end(cache_key)
+            return cached
+    try:
         h = hashlib.sha256()
         h.update(str(size).encode("ascii"))
         with open(p, "rb") as f:
@@ -132,9 +150,15 @@ def compute_media_hash(path) -> str | None:
             if size > _HASH_CHUNK_BYTES:
                 f.seek(max(0, size - _HASH_CHUNK_BYTES))
                 h.update(f.read(_HASH_CHUNK_BYTES))
-        return h.hexdigest()[:32]
+        digest = h.hexdigest()[:32]
     except OSError:
         return None
+    with _HASH_CACHE_LOCK:
+        _HASH_CACHE[cache_key] = digest
+        _HASH_CACHE.move_to_end(cache_key)
+        while len(_HASH_CACHE) > _HASH_CACHE_MAX:
+            _HASH_CACHE.popitem(last=False)
+    return digest
 
 
 def _platform_name(platform_id: str, lang: str) -> str:
@@ -177,32 +201,40 @@ def _extract_cooldown_dt(val) -> tuple[datetime | None, str]:
     return _parse_iso(val), ""
 
 
-def check_quota(
+def _bucket_platform_entries(records: list[dict],
+                             platform_set: set[str]) -> dict[str, list[tuple]]:
+    """Index history records by platform_id in a single O(H) pass."""
+    buckets: dict[str, list[tuple]] = {pid: [] for pid in platform_set}
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        ts = (_parse_iso(rec.get("finished_at"))
+              or _parse_iso(rec.get("started_at"))
+              or _parse_iso(rec.get("timestamp")))
+        plats = rec.get("platforms")
+        if isinstance(plats, list):
+            for entry in plats:
+                if isinstance(entry, dict):
+                    pid = entry.get("id")
+                    if pid in buckets:
+                        buckets[pid].append((rec, entry, ts))
+        else:
+            pid = rec.get("platform") or rec.get("platform_id")
+            if pid in buckets:
+                buckets[pid].append((rec, rec, ts))
+    return buckets
+
+
+def _check_quota_entries(
     platform_id: str,
+    entries,
+    cd_map: dict,
     *,
     episode_id: str | None = None,
     media_hash: str | None = None,
-    root: str | Path | None = None,
-    history: list | None = None,
-    cooldowns: dict | None = None,
-    history_path: str | Path | None = None,
-    cooldown_path: str | Path | None = None,
-    now: datetime | None = None,
+    now: datetime,
     lang: str = "zh",
 ) -> dict:
-    """Run preflight quota & risk-control checks for one platform.
-
-    Checks:
-      1. Active cooldown (``cooldown_until`` not yet expired) -> blocker.
-      2. Failure burst (>= 3 failures in last 30 minutes) -> warning.
-      3. 24-hour duplicate upload (same episode_id or media_hash) -> warning.
-    """
-    now = _parse_iso(now) if now is not None else datetime.now().astimezone()
-    records = (list(history) if history is not None
-               else load_history_records(root=root, history_path=history_path))
-    cd_map = (dict(cooldowns) if cooldowns is not None
-              else load_cooldowns(cooldown_path=cooldown_path))
-
     pname = _platform_name(platform_id, lang)
     blockers: list[dict] = []
     warnings: list[dict] = []
@@ -220,7 +252,7 @@ def check_quota(
     burst_cutoff = now - FAILURE_BURST_WINDOW
     dup_cutoff = now - DUPLICATE_WINDOW
 
-    for rec, entry, ts in _iter_platform_entries(records, platform_id):
+    for rec, entry, ts in entries:
         # Cooldown embedded in history record or challenge dict
         for raw_cd, raw_reason in (
             (entry.get("cooldown_until"), entry.get("cooldown_reason") or ""),
@@ -312,6 +344,42 @@ def check_quota(
     }
 
 
+def check_quota(
+    platform_id: str,
+    *,
+    episode_id: str | None = None,
+    media_hash: str | None = None,
+    root: str | Path | None = None,
+    history: list | None = None,
+    cooldowns: dict | None = None,
+    history_path: str | Path | None = None,
+    cooldown_path: str | Path | None = None,
+    now: datetime | None = None,
+    lang: str = "zh",
+) -> dict:
+    """Run preflight quota & risk-control checks for one platform.
+
+    Checks:
+      1. Active cooldown (``cooldown_until`` not yet expired) -> blocker.
+      2. Failure burst (>= 3 failures in last 30 minutes) -> warning.
+      3. 24-hour duplicate upload (same episode_id or media_hash) -> warning.
+    """
+    now_dt = _parse_iso(now) if now is not None else datetime.now().astimezone()
+    records = (list(history) if history is not None
+               else load_history_records(root=root, history_path=history_path))
+    cd_map = (dict(cooldowns) if cooldowns is not None
+              else load_cooldowns(cooldown_path=cooldown_path))
+    return _check_quota_entries(
+        platform_id,
+        _iter_platform_entries(records, platform_id),
+        cd_map,
+        episode_id=episode_id,
+        media_hash=media_hash,
+        now=now_dt,
+        lang=lang,
+    )
+
+
 def check_quota_for_platforms(
     platform_ids,
     *,
@@ -325,22 +393,25 @@ def check_quota_for_platforms(
     now: datetime | None = None,
     lang: str = "zh",
 ) -> dict:
-    """Run quota preflight checks across multiple platforms (reads files once)."""
+    """Run quota preflight checks across multiple platforms in a single O(H+P) pass."""
+    now_dt = _parse_iso(now) if now is not None else datetime.now().astimezone()
     records = (list(history) if history is not None
                else load_history_records(root=root, history_path=history_path))
     cd_map = (dict(cooldowns) if cooldowns is not None
               else load_cooldowns(cooldown_path=cooldown_path))
+    pid_list = list(platform_ids)
+    buckets = _bucket_platform_entries(records, set(pid_list))
     by_platform = {}
     blockers = []
     warnings = []
-    for pid in platform_ids:
-        res = check_quota(
+    for pid in pid_list:
+        res = _check_quota_entries(
             pid,
+            buckets.get(pid, ()),
+            cd_map,
             episode_id=episode_id,
             media_hash=media_hash,
-            history=records,
-            cooldowns=cd_map,
-            now=now,
+            now=now_dt,
             lang=lang,
         )
         by_platform[pid] = res

@@ -109,11 +109,23 @@ class _LiquidGlassState extends State<LiquidGlass> {
   @override
   void initState() {
     super.initState();
-    _shader = GlassShader.create();
+    if (!_shaderUnsupported && ui.ImageFilter.isShaderFilterSupported) {
+      _shader = GlassShader.create();
+    } else if (!ui.ImageFilter.isShaderFilterSupported) {
+      _shaderUnsupported = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _shader?.dispose();
+    _shader = null;
+    super.dispose();
   }
 
   ui.ImageFilter _filter(
     Size size,
+    double dpr,
     bool dark,
     double fillAlpha,
     GlassSettings? glass,
@@ -166,12 +178,14 @@ class _LiquidGlassState extends State<LiquidGlass> {
         shader != null &&
         size.width > 0 &&
         size.height > 0) {
-      shader.setFloat(0, size.width);
-      shader.setFloat(1, size.height);
-      shader.setFloat(2, widget.radius);
+      final safeDpr = dpr.clamp(1.0, 4.0).toDouble();
+      shader.setFloat(0, size.width * safeDpr);
+      shader.setFloat(1, size.height * safeDpr);
+      shader.setFloat(2, widget.radius * safeDpr);
       shader.setFloat(3, _press);
       shader.setFloat(4, dark ? 1.0 : 0.0);
       shader.setFloat(5, widget.variant == GlassVariant.clear ? 1.0 : 0.0);
+      shader.setFloat(6, safeDpr);
       try {
         filter = ui.ImageFilter.compose(
           outer: ui.ImageFilter.shader(shader),
@@ -179,6 +193,8 @@ class _LiquidGlassState extends State<LiquidGlass> {
         );
       } catch (_) {
         _shaderUnsupported = true;
+        _shader?.dispose();
+        _shader = null;
       }
     }
     return filter;
@@ -207,6 +223,7 @@ class _LiquidGlassState extends State<LiquidGlass> {
             .withValues(alpha: fillAlpha);
     final radius = BorderRadius.circular(widget.radius);
 
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     Widget content = LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(
@@ -216,7 +233,7 @@ class _LiquidGlassState extends State<LiquidGlass> {
         return ClipRRect(
           borderRadius: radius,
           child: BackdropFilter(
-            filter: _filter(size, dark, fillAlpha, glass),
+            filter: _filter(size, dpr, dark, fillAlpha, glass),
             child: Container(
               padding: widget.padding,
               decoration: BoxDecoration(
@@ -444,8 +461,11 @@ class _GlassButtonState extends State<GlassButton> {
           child: AnimatedContainer(
             duration: context.motion(Motion.fast),
             curve: Motion.curve,
-            height: 34,
-            padding: EdgeInsets.symmetric(horizontal: prominent ? 16 : 12),
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: EdgeInsets.symmetric(
+              horizontal: prominent ? 16 : 12,
+              vertical: 7,
+            ),
             decoration: BoxDecoration(
               color: fill,
               borderRadius: radius,
@@ -456,28 +476,34 @@ class _GlassButtonState extends State<GlassButton> {
                 width: 2,
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 16 / 13,
-                      fontWeight: prominent ? FontWeight.w600 : FontWeight.w400,
-                      color: fg,
-                    ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final labelText = Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 16 / 13,
+                    fontWeight: prominent ? FontWeight.w600 : FontWeight.w400,
+                    color: fg,
                   ),
-                ),
-              ],
+                );
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (widget.icon != null) ...[
+                      Icon(widget.icon, size: 15, color: fg),
+                      const SizedBox(width: 6),
+                    ],
+                    if (constraints.maxWidth.isFinite)
+                      Flexible(child: labelText)
+                    else
+                      labelText,
+                  ],
+                );
+              },
             ),
           ),
         ),

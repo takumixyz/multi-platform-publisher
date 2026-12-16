@@ -95,11 +95,12 @@ class MainFlutterWindow: NSWindow {
             "bookmark": data.base64EncodedString(),
           ])
         } catch {
-          result(FlutterError(
-            code: "BOOKMARK_CREATE_FAILED",
-            message: error.localizedDescription,
-            details: nil
-          ))
+          // Non-sandboxed / dev builds cannot create security-scoped bookmarks;
+          // still return the chosen path so folder picking keeps working.
+          result([
+            "path": url.path,
+            "bookmark": "",
+          ])
         }
       } else {
         result(nil)

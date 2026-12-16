@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'detail.dart' show CoverSlot;
 import 'dev_tools.dart';
+import 'engine_fill.dart' show isLoopbackCdpUrl;
 import 'glass.dart';
 import 'l10n.dart';
 import 'logic.dart';
@@ -218,7 +219,8 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                           min: 0.45,
                           max: 1.3,
                           activeColor: mac.accentC,
-                          onChanged: store.setGlass,
+                          onChanged: (v) => store.setGlass(v, persist: false),
+                          onChangeEnd: (v) => store.setGlass(v),
                         ),
                       ],
                     ),
@@ -315,13 +317,7 @@ Future<void> showSettings(BuildContext context, AppStore store) {
                       children: [
                         Text(store.s.t('setup.enginePath'), style: mac.body),
                         const SizedBox(height: 8),
-                        MacTextField(
-                          controller: TextEditingController(
-                            text: store.pythonPath,
-                          ),
-                          placeholder: store.s.t('setup.enginePathHint'),
-                          onChanged: store.setPythonPath,
-                        ),
+                        _EnginePathField(store: store),
                         const SizedBox(height: 12),
                         GlassButton(
                           label: store.s.t('setup.runAgain'),
@@ -391,10 +387,118 @@ Widget _settingRow(
             ],
           ),
         ),
-        control,
+        const SizedBox(width: 12),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 260),
+          child: control,
+        ),
       ],
     ),
   );
+}
+
+class _EnginePathField extends StatefulWidget {
+  final AppStore store;
+  const _EnginePathField({required this.store});
+  @override
+  State<_EnginePathField> createState() => _EnginePathFieldState();
+}
+
+class _EnginePathFieldState extends State<_EnginePathField> {
+  late final TextEditingController _controller;
+  late String _lastSynced;
+  late int _wipeEpoch;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSynced = widget.store.pythonPath;
+    _wipeEpoch = widget.store.wipeEpoch;
+    _controller = TextEditingController(text: _lastSynced);
+  }
+
+  @override
+  void didUpdateWidget(_EnginePathField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final current = widget.store.pythonPath;
+    if (widget.store.wipeEpoch != _wipeEpoch) {
+      _wipeEpoch = widget.store.wipeEpoch;
+      _debounce?.cancel();
+      _controller.text = current;
+      _lastSynced = current;
+    } else if (current != _lastSynced && _controller.text.trim() == _lastSynced) {
+      _debounce?.cancel();
+      _controller.text = current;
+      _lastSynced = current;
+    }
+  }
+
+  @override
+  void dispose() {
+    final shouldFlush =
+        (_debounce?.isActive ?? false) && widget.store.wipeEpoch == _wipeEpoch;
+    final pendingText = _controller.text.trim();
+    final store = widget.store;
+    final wipeEpoch = _wipeEpoch;
+    _debounce?.cancel();
+    _controller.dispose();
+    if (shouldFlush && pendingText != _lastSynced) {
+      scheduleMicrotask(() {
+        if (!store.isDisposed && store.wipeEpoch == wipeEpoch) {
+          store.setPythonPath(pendingText);
+        }
+      });
+    }
+    super.dispose();
+  }
+
+  void _commit([String? value]) {
+    _debounce?.cancel();
+    final next = (value ?? _controller.text).trim();
+    _lastSynced = next;
+    widget.store.setPythonPath(next);
+  }
+
+  Future<void> _pick() async {
+    final picked = await widget.store.fs.pickFolder(
+      widget.store.s.t('setup.enginePath'),
+    );
+    if (picked == null || picked.trim().isEmpty || !mounted) return;
+    _controller.text = picked.trim();
+    _commit(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    return Row(
+      children: [
+        Expanded(
+          child: Focus(
+            onFocusChange: (hasFocus) {
+              if (!hasFocus) _commit();
+            },
+            child: MacTextField(
+              controller: _controller,
+              placeholder: store.s.t('setup.enginePathHint'),
+              onChanged: (v) {
+                _debounce?.cancel();
+                _debounce = Timer(const Duration(milliseconds: 500), () {
+                  if (mounted) _commit(v);
+                });
+              },
+              onSubmitted: _commit,
+            ),
+          ),
+        ),
+        if (store.fs.isDesktop) ...[
+          const SizedBox(width: 8),
+          GlassButton(label: store.s.t('choose'), onTap: _pick),
+        ],
+      ],
+    );
+  }
 }
 
 class _ThemeCard extends StatelessWidget {
@@ -417,58 +521,53 @@ class _ThemeCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: Radii.cardR,
         semanticLabel: label,
-        child: AnimatedScale(
-          scale: 1.0,
+        child: AnimatedContainer(
           duration: context.motion(Motion.base),
           curve: Motion.curve,
-          child: AnimatedContainer(
-            duration: context.motion(Motion.base),
-            curve: Motion.curve,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: mac.groupBg,
-              borderRadius: Radii.cardR,
-              border: Border.all(
-                color: selected ? mac.accentC : mac.separator,
-                width: selected ? 2 : Radii.hairline,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: mac.groupBg,
+            borderRadius: Radii.cardR,
+            border: Border.all(
+              color: selected ? mac.accentC : mac.separator,
+              width: selected ? 2 : Radii.hairline,
+            ),
+          ),
+          child: Column(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  Radii.nested(Radii.card, 10),
+                ),
+                child: SizedBox(
+                  height: 64,
+                  child: Row(
+                    children: [
+                      if (mode != ThemeChoice.dark)
+                        Expanded(child: _miniWindow(false)),
+                      if (mode != ThemeChoice.light)
+                        Expanded(child: _miniWindow(true)),
+                    ],
+                  ),
+                ),
               ),
-            ),
-            child: Column(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(
-                    Radii.nested(Radii.card, 10),
-                  ),
-                  child: SizedBox(
-                    height: 64,
-                    child: Row(
-                      children: [
-                        if (mode != ThemeChoice.dark)
-                          Expanded(child: _miniWindow(false)),
-                        if (mode != ThemeChoice.light)
-                          Expanded(child: _miniWindow(true)),
-                      ],
-                    ),
-                  ),
+              const SizedBox(height: 9),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: mac.label,
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    color: mac.label,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  sub,
-                  style: mac.caption,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                sub,
+                style: mac.caption,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+              ),
+            ],
           ),
         ),
       ),
@@ -625,11 +724,9 @@ Future<void> showProgress(BuildContext context, AppStore store) {
                     ),
                     child: SelectableText(
                       store.log.join('\n'),
-                      style: const TextStyle(
-                        fontSize: 11,
+                      style: mac.mono.copyWith(
                         height: 1.55,
-                        fontFamily: 'monospace',
-                        color: Color(0xFFE8E8ED),
+                        color: const Color(0xFFE8E8ED),
                       ),
                     ),
                   ),
@@ -969,96 +1066,134 @@ Future<void> showLinks(BuildContext context, AppStore store) async {
   if (ep == null) return;
   final existing = await store.fs.loadLinks(ep);
   if (!context.mounted) return;
-  final controllers = {
-    for (final p in platforms)
-      p.id: TextEditingController(text: existing[p.id] ?? ''),
-  };
   await showGlassDialog(
     context: context,
-    builder: (context) {
-      final mac = context.mac;
-      Future<void> save() async {
-        final links = <String, String>{
-          for (final e in controllers.entries)
-            if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
-        };
-        try {
-          await store.fs.saveLinks(ep, links);
-        } catch (e) {
-          if (context.mounted) {
-            showToast(
-              context,
-              store.s.t('saveFailed', {'error': store.s.localizeError(e)}),
-              error: true,
-            );
-          }
-          return;
-        }
-        store.recordLinks(ep, links.length);
-        if (context.mounted) {
-          Navigator.of(context).pop();
-          showToast(context, store.s.t('saved'), success: true);
-        }
-      }
+    builder: (_) => _LinksSheet(store: store, ep: ep, existing: existing),
+  );
+}
 
-      return GlassSheet(
-        title: store.s.t('publishLinks'),
-        width: 720,
-        onEnter: save,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(store.s.t('savedToLinks'), style: mac.caption),
-            GroupedSection(
-              children: [
-                for (final (i, p) in platforms.indexed)
-                  FadeSlideIn(
-                    key: ValueKey(p.id),
-                    index: i,
-                    offset: const Offset(0, 6),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                      child: Row(
-                        children: [
-                          PlatformAvatar(p, size: 28),
-                          const SizedBox(width: 11),
-                          SizedBox(
-                            width: 86,
-                            child: Text(
-                              store.s.platformName(p.id),
-                              style: mac.body,
-                            ),
+class _LinksSheet extends StatefulWidget {
+  final AppStore store;
+  final Episode ep;
+  final Map<String, String> existing;
+  const _LinksSheet({
+    required this.store,
+    required this.ep,
+    required this.existing,
+  });
+  @override
+  State<_LinksSheet> createState() => _LinksSheetState();
+}
+
+class _LinksSheetState extends State<_LinksSheet> {
+  late final Map<String, TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    _controllers = {
+      for (final p in platforms)
+        p.id: TextEditingController(text: widget.existing[p.id] ?? ''),
+    };
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final store = widget.store;
+    final ep = widget.ep;
+    final links = <String, String>{
+      for (final e in _controllers.entries)
+        if (e.value.text.trim().isNotEmpty) e.key: e.value.text.trim(),
+    };
+    try {
+      await store.fs.saveLinks(ep, links);
+    } catch (e) {
+      if (mounted) {
+        showToast(
+          context,
+          store.s.t('saveFailed', {'error': store.s.localizeError(e)}),
+          error: true,
+        );
+      }
+      return;
+    }
+    store.recordLinks(ep, links.length);
+    if (mounted) {
+      Navigator.of(context).pop();
+      showToast(context, store.s.t('saved'), success: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mac = context.mac;
+    final store = widget.store;
+    return GlassSheet(
+      title: store.s.t('publishLinks'),
+      width: 720,
+      onEnter: _save,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(store.s.t('savedToLinks'), style: mac.caption),
+          GroupedSection(
+            children: [
+              for (final (i, p) in platforms.indexed)
+                FadeSlideIn(
+                  key: ValueKey(p.id),
+                  index: i,
+                  offset: const Offset(0, 6),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                    child: Row(
+                      children: [
+                        PlatformAvatar(p, size: 28),
+                        const SizedBox(width: 11),
+                        SizedBox(
+                          width: 86,
+                          child: Text(
+                            store.s.platformName(p.id),
+                            style: mac.body,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          Expanded(
-                            child: MacTextField(
-                              controller: controllers[p.id]!,
-                              placeholder: store.s.t('platformLink', {
-                                'name': store.s.platformName(p.id),
-                              }),
-                            ),
+                        ),
+                        Expanded(
+                          child: MacTextField(
+                            controller: _controllers[p.id]!,
+                            placeholder: store.s.t('platformLink', {
+                              'name': store.s.platformName(p.id),
+                            }),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                GlassButton(
-                  label: store.s.t('save'),
-                  prominent: true,
-                  onTap: save,
                 ),
-              ],
-            ),
-          ],
-        ),
-      );
-    },
-  );
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              GlassButton(
+                label: store.s.t('save'),
+                prominent: true,
+                onTap: _save,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Future<void> showHistory(BuildContext context, AppStore store) {
@@ -1113,18 +1248,24 @@ class CoverStrip extends StatelessWidget {
   const CoverStrip({super.key, required this.episode, this.s = const S('en')});
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final ratios = <String>[
+      '4x3',
+      '3x4',
+      '16x9',
+      if (episode.covers['6x7'] != null || episode.coverColors['6x7'] != null)
+        '6x7',
+    ];
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
       children: [
-        for (final (i, ratio) in const ['4x3', '3x4', '16x9'].indexed) ...[
+        for (final (i, ratio) in ratios.indexed)
           FadeSlideIn(
             key: ValueKey('${episode.id}|$ratio'),
             index: i,
             offset: const Offset(0, 6),
             child: CoverSlot(episode: episode, ratio: ratio, height: 54, s: s),
           ),
-          const SizedBox(width: 10),
-        ],
       ],
     );
   }
@@ -1140,12 +1281,17 @@ class BrowserSettingsSection extends StatefulWidget {
 
 class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
   late final TextEditingController _cdpController;
+  late String _cdpLastSynced;
+  late int _wipeEpoch;
+  Timer? _cdpDebounce;
   AppStore get store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    _cdpController = TextEditingController(text: store.cdpUrl);
+    _cdpLastSynced = store.cdpUrl;
+    _wipeEpoch = store.wipeEpoch;
+    _cdpController = TextEditingController(text: _cdpLastSynced);
     if (store.fs.isDesktop &&
         store.pythonPath.trim().isNotEmpty &&
         store.browserStatus == null &&
@@ -1157,15 +1303,54 @@ class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
   @override
   void didUpdateWidget(BrowserSettingsSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (store.cdpUrl.isEmpty && _cdpController.text.isNotEmpty) {
-      _cdpController.clear();
+    final current = store.cdpUrl;
+    if (store.wipeEpoch != _wipeEpoch) {
+      _wipeEpoch = store.wipeEpoch;
+      _cdpDebounce?.cancel();
+      _cdpController.text = current;
+      _cdpLastSynced = current;
+    } else if (store.browserEngine != 'cdp' &&
+        (_cdpDebounce?.isActive ?? false)) {
+      _cdpDebounce?.cancel();
+      _cdpController.text = current;
+      _cdpLastSynced = current;
+    } else if (current != _cdpLastSynced &&
+        (_cdpController.text.trim() == _cdpLastSynced || current.isEmpty)) {
+      _cdpDebounce?.cancel();
+      _cdpController.text = current;
+      _cdpLastSynced = current;
     }
   }
 
   @override
   void dispose() {
+    final shouldFlush =
+        (_cdpDebounce?.isActive ?? false) &&
+        store.browserEngine == 'cdp' &&
+        store.wipeEpoch == _wipeEpoch;
+    final pendingText = _cdpController.text.trim();
+    final targetStore = store;
+    final wipeEpoch = _wipeEpoch;
+    _cdpDebounce?.cancel();
     _cdpController.dispose();
+    if (shouldFlush && pendingText != _cdpLastSynced) {
+      scheduleMicrotask(() {
+        if (!targetStore.isDisposed &&
+            targetStore.wipeEpoch == wipeEpoch &&
+            targetStore.browserEngine == 'cdp') {
+          unawaited(targetStore.setCdpUrl(pendingText));
+        }
+      });
+    }
     super.dispose();
+  }
+
+  void _commitCdp([String? value]) {
+    _cdpDebounce?.cancel();
+    if (store.browserEngine != 'cdp') return;
+    final next = (value ?? _cdpController.text).trim();
+    _cdpLastSynced = next;
+    unawaited(store.setCdpUrl(next));
   }
 
   Future<void> _onToggleAutoResume(BuildContext context, bool next) async {
@@ -1281,7 +1466,10 @@ class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
               ('cdp', 'browser.engine.cdp'),
             ],
             labelOf: (k) => s.t(k),
-            onChanged: (v) => unawaited(store.setBrowserEngine(v)),
+            onChanged: (v) {
+              if (v != 'cdp') _cdpDebounce?.cancel();
+              unawaited(store.setBrowserEngine(v));
+            },
           ),
         ),
         if (store.browserEngine == 'cdp')
@@ -1292,19 +1480,38 @@ class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
               children: [
                 Text(s.t('browser.cdpUrl'), style: mac.body),
                 const SizedBox(height: 8),
-                MacTextField(
-                  controller: _cdpController,
-                  placeholder: 'http://127.0.0.1:9222',
-                  onChanged: (v) => unawaited(store.setCdpUrl(v)),
+                Focus(
+                  onFocusChange: (hasFocus) {
+                    if (!hasFocus && (_cdpDebounce?.isActive ?? false)) {
+                      _commitCdp();
+                    }
+                  },
+                  child: MacTextField(
+                    controller: _cdpController,
+                    placeholder: 'http://127.0.0.1:9222',
+                    onChanged: (v) {
+                      setState(() {});
+                      _cdpDebounce?.cancel();
+                      _cdpDebounce = Timer(const Duration(milliseconds: 500), () {
+                        if (mounted) _commitCdp(v);
+                      });
+                    },
+                    onSubmitted: _commitCdp,
+                  ),
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  store.cdpUrlValid
-                      ? s.t('browser.cdpHint')
-                      : s.t('browser.cdpLoopbackOnly'),
-                  style: store.cdpUrlValid
-                      ? mac.caption
-                      : TextStyle(fontSize: 11, color: mac.redText),
+                Builder(
+                  builder: (_) {
+                    final valid = isLoopbackCdpUrl(_cdpController.text.trim());
+                    return Text(
+                      valid
+                          ? s.t('browser.cdpHint')
+                          : s.t('browser.cdpLoopbackOnly'),
+                      style: valid
+                          ? mac.caption
+                          : TextStyle(fontSize: 11, color: mac.redText),
+                    );
+                  },
                 ),
               ],
             ),
@@ -1327,16 +1534,20 @@ class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
                         ],
                       ),
                     ),
-                    MacPopup(
-                      value: store.camoucatIdentity,
-                      options: const [
-                        ('passthrough', 'browser.identity.passthrough'),
-                        ('pinned', 'browser.identity.pinned'),
-                        ('rotate', 'browser.identity.rotate'),
-                      ],
-                      labelOf: (k) => s.t(k),
-                      onChanged: (v) =>
-                          unawaited(store.setCamoucatIdentity(v)),
+                    const SizedBox(width: 12),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: MacPopup(
+                        value: store.camoucatIdentity,
+                        options: const [
+                          ('passthrough', 'browser.identity.passthrough'),
+                          ('pinned', 'browser.identity.pinned'),
+                          ('rotate', 'browser.identity.rotate'),
+                        ],
+                        labelOf: (k) => s.t(k),
+                        onChanged: (v) =>
+                            unawaited(store.setCamoucatIdentity(v)),
+                      ),
                     ),
                   ],
                 ),
@@ -1488,11 +1699,9 @@ class _BrowserSettingsSectionState extends State<BrowserSettingsSection> {
                       ),
                       child: SelectableText(
                         store.browserInstallLog.join('\n'),
-                        style: const TextStyle(
-                          fontSize: 11,
+                        style: mac.mono.copyWith(
                           height: 1.5,
-                          fontFamily: 'monospace',
-                          color: Color(0xFFE8E8ED),
+                          color: const Color(0xFFE8E8ED),
                         ),
                       ),
                     ),

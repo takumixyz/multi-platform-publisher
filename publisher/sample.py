@@ -16,6 +16,7 @@ import json
 import shutil
 import struct
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -63,7 +64,25 @@ def _make_video(path: Path, faststart: bool, label: str):
     if faststart:
         cmd += ["-movflags", "+faststart"]
     cmd.append(str(path))
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    extra_kw = (
+        {"creationflags": subprocess.CREATE_NO_WINDOW}
+        if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW")
+        else {}
+    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=120,
+            **extra_kw,
+        )
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        _minimal_mp4(path, faststart)
+        return "minimal-mp4-placeholder"
     if proc.returncode != 0 or not path.is_file():
         _minimal_mp4(path, faststart)
         return "minimal-mp4-placeholder"

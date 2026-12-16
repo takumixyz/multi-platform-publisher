@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3-rc — 2026-12-15
+## 0.1.3 — 2026-12-16
 
 - **Camoucat anti-fingerprint browser engine & session hardening**:
   - New `publisher/browser_session.py` & `publisher/browser_install.py` supporting `camoucat` (default; `telemetry=False` always enforced, `identity=passthrough` default with `pinned` and `rotate` warning, no proxy/geoip/multi-account, requires Python ≥ 3.11), automatic fallback `camoucat` → `chrome` → `chromium` (never Microsoft Edge), real OS locale/timezone preservation (`no_viewport=True`, `--enable-automation` stripped), profile lock detection, and loopback-only local CDP (`127.0.0.1` / `localhost` / `[::1]`, disconnects without closing user tabs).
@@ -13,6 +13,10 @@
   - Updated 13-platform URLs, limits, weighted X character counts, Poll-vs-media & TikTok branded-content conflict validation, explicit `FieldDef.section` grouping, and Dart/Python parity fixes.
   - New `publisher/media_probe.py` (unified `ffprobe` probe + `media_spec` validation) and `publisher/quota_guard.py` (cooldowns, failure bursts, 24h duplicate-fill warnings) wired into `plan`, `fill`, `/api/episode`, `/api/validate`, and `/api/fill`.
   - Expanded surfaces: HTTP `/api/browser` + `/api/browser/install`, CLI `fama browser status|set|install` + fill flags (`--browser`, `--identity`, `--pacing`, `--cdp-url`, `--no-auto-resume`), `agent_api` browser ops, MCP server 22 → 25 tools (`fama_browser_status`, `fama_browser_set`, `fama_browser_install`), updated `envelope.schema.json`, and Web UI / Flutter Settings + `needs_human` cards.
+- **Performance, rendering & cross-platform compatibility audit fixes**:
+  - Windows UTF-8 `ffmpeg`/`ffprobe` decoding, Inno Setup UTF-8 BOM & `/DELETEUSERDATA` handling, long-path/UTF-8 runner manifest, `WM_SETTINGCHANGE` dark titlebar support, and drive-relative migration path fix.
+  - Serialized Playwright/Camoucat job & context locking, graceful process-tree shutdown, POSIX PID/`flock` stale-lock recovery, Python 3.10 `"Z"` UTC schedule compatibility, atomic JSON persistence, stat-cached media probing & `O(H+P)` quota checks, WeChat Channels `6x7` cover parity, and lazy CLI imports.
+  - Flutter async isolate workspace scan, lazy aspect-fit cover decoding, `liquid_glass.frag` SDF/DPR/GLES shader & lifecycle fixes, layout overflow & CJK font/locale fixes, plus standalone Web UI status-badge, dark `<select>`, IME, polling, and async-race fixes.
 
 ## 0.1.2 — 2026-12-14
 

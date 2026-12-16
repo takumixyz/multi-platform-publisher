@@ -38,7 +38,9 @@ def _bootstrap() -> None:
     candidates = []
     if os.environ.get("FAMA_HOME"):
         candidates.append(Path(os.environ["FAMA_HOME"]))
-    candidates.append(Path(__file__).resolve().parents[3])  # repo root
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 3:
+        candidates.append(parents[3])  # repo root
     candidates.append(Path.cwd())
     for c in candidates:
         if (c / "publisher" / "__init__.py").is_file():
@@ -146,16 +148,28 @@ def cmd_fill(args):
              3)
     run = engine.new_run("fill", "fill", episode, ids,
                          parallel=not args.serial, lang=args.lang)
-    filler.run_real_fill(run, d.parent, episode)
-    failed = [p["id"] for p in run["platforms"]
-              if p["status_key"] == "failed"]
-    emit({"run_id": run["id"], "status": run["status"],
-          "platforms": [{"id": p["id"], "status_key": p["status_key"],
-                         "steps": p["steps"]} for p in run["platforms"]],
-          "log": run["log"],
-          "next": "Pages stay open in the browser. The user reviews each "
-                  "page and clicks Publish themselves."},
-         1 if failed or run["status"] == "error" else 0)
+    try:
+        filler.run_real_fill(run, d.parent, episode)
+        failed = [p["id"] for p in run["platforms"]
+                  if p["status_key"] == "failed"]
+        payload = {"run_id": run["id"], "status": run["status"],
+                   "platforms": [{"id": p["id"], "status_key": p["status_key"],
+                                  "steps": p["steps"]} for p in run["platforms"]],
+                   "log": run["log"],
+                   "next": "Pages stay open in the browser. The user reviews each "
+                           "page and clicks Publish themselves."}
+        if getattr(args, "hold", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+            print("Pages stay open. Press Enter to close the browser…",
+                  file=sys.stderr, flush=True)
+            try:
+                input()
+            except (EOFError, KeyboardInterrupt):
+                pass
+            raise SystemExit(1 if failed or run["status"] == "error" else 0)
+        emit(payload, 1 if failed or run["status"] == "error" else 0)
+    finally:
+        filler.SESSION.close()
 
 
 def cmd_check_login(args):
@@ -165,11 +179,24 @@ def cmd_check_login(args):
     if not ok:
         emit({"error": message}, 3)
     run = engine.new_run("login", "fill", None, ids, lang="en")
-    filler.check_login(run, ids)
-    emit({"login": run["login_results"], "log": run["log"],
-          "note": "heuristic only; if signed out, the user signs in "
-                  "(QR/OAuth) in the opened browser — never ask for "
-                  "their password"})
+    try:
+        filler.check_login(run, ids)
+        payload = {"login": run["login_results"], "log": run["log"],
+                   "note": "heuristic only; if signed out, the user signs in "
+                           "(QR/OAuth) in the opened browser — never ask for "
+                           "their password"}
+        if getattr(args, "hold", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+            print("Browser stays open for sign-in. Press Enter to close the browser…",
+                  file=sys.stderr, flush=True)
+            try:
+                input()
+            except (EOFError, KeyboardInterrupt):
+                pass
+            raise SystemExit(0)
+        emit(payload)
+    finally:
+        filler.SESSION.close()
 
 
 def cmd_links(args):
@@ -238,7 +265,11 @@ def main(argv=None) -> int:
         if name == "fill":
             p.add_argument("--serial", action="store_true",
                            help="fill one platform at a time")
+            p.add_argument("--hold", action="store_true",
+                           help="keep browser open until Enter is pressed")
     p = sub.add_parser("check-login"); p.add_argument("platforms", nargs="+")
+    p.add_argument("--hold", action="store_true",
+                   help="keep browser open until Enter is pressed")
     p = sub.add_parser("links")
     p.add_argument("episode"); p.add_argument("pairs", nargs="*")
     p = sub.add_parser("init")

@@ -94,7 +94,7 @@ if [ "$DRY_RUN" = 1 ]; then echo "(dry run: nothing will actually be removed)"; 
 echo
 
 if [ "$DRY_RUN" = 0 ] && command -v pkill >/dev/null 2>&1; then
-  pkill -x "multi_platform_publisher" 2>/dev/null || true
+  pkill -f '(^|/)multi_platform_publisher([[:space:]]|$)' 2>/dev/null || true
   sleep 1
 fi
 

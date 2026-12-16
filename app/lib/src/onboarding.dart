@@ -370,9 +370,29 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
         const SizedBox(height: 12),
         Text(store.s.t('setup.enginePath'), style: mac.headline),
         const SizedBox(height: 8),
-        MacTextField(
-          controller: engineCtl,
-          placeholder: store.s.t('setup.enginePathHint'),
+        Row(
+          children: [
+            Expanded(
+              child: MacTextField(
+                controller: engineCtl,
+                placeholder: store.s.t('setup.enginePathHint'),
+              ),
+            ),
+            if (store.fs.isDesktop) ...[
+              const SizedBox(width: 8),
+              GlassButton(
+                label: store.s.t('choose'),
+                onTap: () async {
+                  final picked = await store.fs.pickFolder(
+                    store.s.t('setup.enginePath'),
+                  );
+                  if (picked != null && picked.trim().isNotEmpty && mounted) {
+                    setState(() => engineCtl.text = picked.trim());
+                  }
+                },
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -411,7 +431,10 @@ class _OnboardingSheetState extends State<_OnboardingSheet> {
                         height: 7,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: loginColor(store.loginStatus(id)),
+                          color: loginColor(
+                            store.loginStatus(id),
+                            dark: mac.dark,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),

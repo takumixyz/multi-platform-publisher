@@ -11,12 +11,41 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 from .i18n import pick
 from .platforms import PLATFORMS, PlatformDef
 
 _HIGH_BIT_RE = re.compile(r"(?:^|[a-z0-9_])(10|12|16)(?:le|be)?$|p(10|12|16)", re.IGNORECASE)
+_CACHE_MAX = 128
+_CACHE_LOCK = threading.Lock()
+_PROBE_CACHE: OrderedDict[tuple, dict] = OrderedDict()
+_DURATION_CACHE: OrderedDict[tuple, float] = OrderedDict()
+
+
+def _win_no_window_kwargs() -> dict:
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def _stat_cache_key(path, exe: str) -> tuple | None:
+    try:
+        p = Path(str(path))
+        st = p.stat()
+        return (os.path.abspath(str(p)), st.st_mtime_ns, st.st_size, exe)
+    except OSError:
+        return None
+
+
+def clear_probe_cache() -> None:
+    """Clear cached ffprobe results (useful for tests)."""
+    with _CACHE_LOCK:
+        _PROBE_CACHE.clear()
+        _DURATION_CACHE.clear()
 
 
 def _fmt_bytes(n: int | float) -> str:
@@ -64,14 +93,34 @@ def probe_duration(path) -> float | None:
     exe = shutil.which("ffprobe")
     if not exe or not path:
         return None
+    cache_key = _stat_cache_key(path, exe)
+    if cache_key is not None:
+        with _CACHE_LOCK:
+            if cache_key in _DURATION_CACHE:
+                _DURATION_CACHE.move_to_end(cache_key)
+                return _DURATION_CACHE[cache_key]
+            cached_media = _PROBE_CACHE.get(cache_key)
+            if cached_media is not None:
+                _PROBE_CACHE.move_to_end(cache_key)
+                return cached_media.get("duration")
     try:
         out = subprocess.run(
             [exe, "-v", "error", "-show_entries", "format=duration",
              "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=8)
-        return float(out.stdout.strip())
-    except (ValueError, OSError, subprocess.TimeoutExpired):
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=8,
+            **_win_no_window_kwargs())
+        dur = float((out.stdout or "").strip())
+    except (ValueError, UnicodeError, OSError, subprocess.TimeoutExpired):
         return None
+    if cache_key is not None:
+        with _CACHE_LOCK:
+            _DURATION_CACHE[cache_key] = dur
+            _DURATION_CACHE.move_to_end(cache_key)
+            while len(_DURATION_CACHE) > _CACHE_MAX:
+                _DURATION_CACHE.popitem(last=False)
+    return dur
 
 
 def probe_media(path) -> dict:
@@ -86,13 +135,30 @@ def probe_media(path) -> dict:
     ext = p.suffix.lower() if p else ""
     exists = bool(p and p.is_file())
     size_bytes = None
+    st = None
     if exists:
         try:
-            size_bytes = os.path.getsize(p)
+            st = p.stat()
+            size_bytes = st.st_size
         except OSError:
             size_bytes = None
 
     exe = shutil.which("ffprobe")
+    cache_key = None
+    if exists and exe and st is not None:
+        try:
+            cache_key = (os.path.abspath(str(p)), st.st_mtime_ns, st.st_size, exe)
+        except OSError:
+            cache_key = None
+    if cache_key is not None:
+        with _CACHE_LOCK:
+            cached = _PROBE_CACHE.get(cache_key)
+            if cached is not None:
+                _PROBE_CACHE.move_to_end(cache_key)
+                result = dict(cached)
+                result["path"] = raw_path
+                return result
+
     info = {
         "path": raw_path,
         "exists": exists,
@@ -121,8 +187,11 @@ def probe_media(path) -> dict:
         proc = subprocess.run(
             [exe, "-v", "error", "-print_format", "json",
              "-show_format", "-show_streams", str(p)],
-            capture_output=True, text=True, timeout=8)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+            stdin=subprocess.DEVNULL, timeout=8,
+            **_win_no_window_kwargs())
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
         info["error"] = str(exc)
         return info
 
@@ -177,6 +246,18 @@ def probe_media(path) -> dict:
     if audio_stream:
         acodec = str(audio_stream.get("codec_name") or "").strip().lower()
         info["audio_codec"] = acodec or None
+
+    if cache_key is not None:
+        with _CACHE_LOCK:
+            _PROBE_CACHE[cache_key] = dict(info)
+            _PROBE_CACHE.move_to_end(cache_key)
+            while len(_PROBE_CACHE) > _CACHE_MAX:
+                _PROBE_CACHE.popitem(last=False)
+            if info["duration"] is not None:
+                _DURATION_CACHE[cache_key] = info["duration"]
+                _DURATION_CACHE.move_to_end(cache_key)
+                while len(_DURATION_CACHE) > _CACHE_MAX:
+                    _DURATION_CACHE.popitem(last=False)
 
     return info
 

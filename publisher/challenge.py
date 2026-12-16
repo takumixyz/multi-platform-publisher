@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .engine import app_home
+from .engine import _FILE_LOCK, app_home
 from .i18n import pick
 
 CHALLENGE_KINDS: tuple[str, ...] = (
@@ -508,6 +508,31 @@ def redact_html(html: str, max_chars: int = 200_000) -> str:
     return text
 
 
+_SNAPSHOT_MAX_FILES = 100
+
+
+def _prune_snapshots(snap_dir: Path, max_files: int = _SNAPSHOT_MAX_FILES) -> None:
+    try:
+        files = [p for p in snap_dir.iterdir() if p.is_file()]
+        if len(files) <= max_files:
+            return
+
+        def _mtime(p: Path) -> int:
+            try:
+                return p.stat().st_mtime_ns
+            except OSError:
+                return 0
+
+        files.sort(key=_mtime, reverse=True)
+        for old in files[max_files:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 async def capture_redacted_snapshot(
     page,
     platform_id: str,
@@ -540,6 +565,8 @@ async def capture_redacted_snapshot(
                 saved.append(str(base) + ".html")
             except Exception:
                 pass
+        if saved:
+            _prune_snapshots(snap_dir)
         return saved[0] if saved else ""
     except Exception:
         return ""
@@ -965,16 +992,22 @@ def load_cooldowns() -> dict:
 
 
 def _save_cooldowns(data: dict) -> None:
-    f = cooldowns_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    from .engine import write_json_atomic
+    write_json_atomic(cooldowns_file(), data, trailing_newline=True)
 
 
 def _parse_iso(raw: str | None) -> datetime | None:
     if not raw:
         return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if "T" not in s and " " in s:
+        s = s.replace(" ", "T", 1)
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(str(raw).strip())
+        dt = datetime.fromisoformat(s)
     except ValueError:
         return None
     if dt.tzinfo is None:
@@ -997,18 +1030,19 @@ def record_cooldown(
     dur = int(seconds if seconds is not None else COOLDOWN_SECONDS.get(kind, 180))
     until = cur + timedelta(seconds=max(1, dur))
     until_iso = until.isoformat(timespec="seconds")
-    data = load_cooldowns()
-    data[platform_id] = {
-        "cooldown_until": until_iso,
-        "kind": kind,
-        "reason": kind,
-        "detail": detail,
-        "recorded_at": cur.isoformat(timespec="seconds"),
-    }
-    try:
-        _save_cooldowns(data)
-    except OSError:
-        pass
+    with _FILE_LOCK:
+        data = load_cooldowns()
+        data[platform_id] = {
+            "cooldown_until": until_iso,
+            "kind": kind,
+            "reason": kind,
+            "detail": detail,
+            "recorded_at": cur.isoformat(timespec="seconds"),
+        }
+        try:
+            _save_cooldowns(data)
+        except OSError:
+            pass
     return until_iso
 
 

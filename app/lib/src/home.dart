@@ -131,9 +131,16 @@ class _HomePageState extends State<HomePage> {
                                             ),
                                             curve: Motion.curveInOut,
                                             width: _sidebarVisible ? 260 : 0,
-                                            child: _sidebarVisible
-                                                ? _Sidebar(store: store)
-                                                : const SizedBox.shrink(),
+                                            child: ClipRect(
+                                              child: OverflowBox(
+                                                minWidth: 260,
+                                                maxWidth: 260,
+                                                alignment: Alignment.topLeft,
+                                                child: _sidebarVisible
+                                                    ? _Sidebar(store: store)
+                                                    : const SizedBox.shrink(),
+                                              ),
+                                            ),
                                           ),
                                           if (_sidebarVisible)
                                             const SizedBox(width: 12),
@@ -297,8 +304,7 @@ class _Sidebar extends StatelessWidget {
         ? store.s.t('notSelected')
         : store.rootPath
               .split(RegExp(r'[/\\]'))
-              .where((s) => s.isNotEmpty)
-              .last;
+              .lastWhere((s) => s.isNotEmpty, orElse: () => store.rootPath);
     return LiquidGlass(
       radius: Radii.panel,
       padding: EdgeInsets.zero,
@@ -391,95 +397,90 @@ class _Sidebar extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final ep = store.episodes[i];
                       final selected = ep.id == store.selectedEpisodeId;
-                      return FadeSlideIn(
+                      return Padding(
                         key: ValueKey(ep.id),
-                        index: i,
-                        offset: const Offset(0, 8),
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Pressable(
-                            onTap: () => store.selectEpisode(ep.id),
-                            borderRadius: Radii.rowR,
-                            hoverTint: !selected,
-                            semanticLabel: ep.displayTitle,
-                            child: AnimatedContainer(
-                              duration: context.motion(Motion.base),
-                              curve: Motion.curve,
-                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                              decoration: BoxDecoration(
-                                // Platform list is the key pane (accent);
-                                // episode selection is unemphasized
-                                // neutral, no shadow (audit §5).
-                                color: selected
-                                    ? mac.selectionUnemphasized
-                                    : Colors.transparent,
-                                borderRadius: Radii.rowR,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: ep.videoName != null
-                                              ? mac.greenC
-                                              : mac.redC,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 7),
-                                      Expanded(
-                                        child: AnimatedDefaultTextStyle(
-                                          duration: context.motion(Motion.base),
-                                          curve: Motion.curve,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            height: 16 / 13,
-                                            fontWeight: selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                            color: mac.label,
-                                          ),
-                                          child: Text(
-                                            ep.displayTitle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Padding(
-                                    padding: const EdgeInsets.only(left: 13),
-                                    child: Text(
-                                      [
-                                        if (store.developerMode) 'id: ${ep.id}',
-                                        ep.name,
-                                        '${ep.mtime.month}/${ep.mtime.day} '
-                                            '${ep.mtime.hour.toString().padLeft(2, '0')}:${ep.mtime.minute.toString().padLeft(2, '0')}',
-                                        ep.videoName != null
-                                            ? store.s.t('hasVideo')
-                                            : store.s.t('noVideo'),
-                                        if (ep.metaSource != null)
-                                          ep.metaSource!,
-                                        if (ep.meta['schedule'] != null)
-                                          store.s.t('scheduledChip'),
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        height: 14 / 11,
-                                        color: mac.secondary,
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Pressable(
+                          onTap: () => store.selectEpisode(ep.id),
+                          borderRadius: Radii.rowR,
+                          hoverTint: !selected,
+                          semanticLabel: ep.displayTitle,
+                          child: AnimatedContainer(
+                            duration: context.motion(Motion.base),
+                            curve: Motion.curve,
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                            decoration: BoxDecoration(
+                              // Platform list is the key pane (accent);
+                              // episode selection is unemphasized
+                              // neutral, no shadow (audit §5).
+                              color: selected
+                                  ? mac.selectionUnemphasized
+                                  : Colors.transparent,
+                              borderRadius: Radii.rowR,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: ep.videoName != null
+                                            ? mac.greenC
+                                            : mac.redC,
                                       ),
                                     ),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: AnimatedDefaultTextStyle(
+                                        duration: context.motion(Motion.base),
+                                        curve: Motion.curve,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          height: 16 / 13,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: mac.label,
+                                        ),
+                                        child: Text(
+                                          ep.displayTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 13),
+                                  child: Text(
+                                    [
+                                      if (store.developerMode) 'id: ${ep.id}',
+                                      ep.name,
+                                      '${ep.mtime.month}/${ep.mtime.day} '
+                                          '${ep.mtime.hour.toString().padLeft(2, '0')}:${ep.mtime.minute.toString().padLeft(2, '0')}',
+                                      ep.videoName != null
+                                          ? store.s.t('hasVideo')
+                                          : store.s.t('noVideo'),
+                                      if (ep.metaSource != null) ep.metaSource!,
+                                      if (ep.meta['schedule'] != null)
+                                        store.s.t('scheduledChip'),
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      height: 14 / 11,
+                                      color: mac.secondary,
+                                    ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -584,9 +585,13 @@ class _MiddleState extends State<_Middle> {
                         ],
                       ),
                     ),
-                    GlassButton(
-                      label: store.s.t('fileCheck'),
-                      onTap: () => _validate(context),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: GlassButton(
+                        label: store.s.t('fileCheck'),
+                        onTap: () => _validate(context),
+                      ),
                     ),
                   ],
                 ),
@@ -595,19 +600,34 @@ class _MiddleState extends State<_Middle> {
                 const SizedBox(height: 20),
                 Row(
                   children: [
-                    Text(store.s.t('platforms'), style: mac.title),
-                    const SizedBox(width: 10),
-                    FadeSlideSwitcher(
-                      begin: const Offset(0, 0.3),
-                      child: Text(
-                        store.s.t('selectedCount', {
-                          'n': store.included.length,
-                        }),
-                        key: ValueKey(store.included.length),
-                        style: mac.caption,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              store.s.t('platforms'),
+                              style: mac.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FadeSlideSwitcher(
+                            begin: const Offset(0, 0.3),
+                            child: Text(
+                              store.s.t('selectedCount', {
+                                'n': store.included.length,
+                              }),
+                              key: ValueKey(store.included.length),
+                              style: mac.caption,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Pressable(
                       borderRadius: Radii.microR,
                       onTap: () {
@@ -619,7 +639,7 @@ class _MiddleState extends State<_Middle> {
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
+                          horizontal: 6,
                           vertical: 8,
                         ),
                         child: Text(
@@ -632,13 +652,13 @@ class _MiddleState extends State<_Middle> {
                         ),
                       ),
                     ),
-                    Text('  ·  ', style: mac.caption),
+                    Text(' · ', style: mac.caption),
                     Pressable(
                       borderRadius: Radii.microR,
                       onTap: () => store.selectAll(false),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
+                          horizontal: 6,
                           vertical: 8,
                         ),
                         child: Text(
@@ -708,78 +728,89 @@ class _MiddleState extends State<_Middle> {
             left: 12,
             right: 12,
             bottom: 12,
-            child: FadeSlideIn(
+            child: LiquidGlass(
               key: const ValueKey('actionbar'),
-              offset: const Offset(0, 18),
-              child: LiquidGlass(
-                radius: Radii.panel,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        MacSegmented(
+              radius: Radii.panel,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: MacSegmented(
                           labels: [store.s.t('parallel'), store.s.t('serial')],
                           index: store.parallel ? 0 : 1,
                           onChanged: (i) => store.setParallel(i == 0),
                         ),
-                        const Spacer(),
-                        Text(store.s.t('log'), style: mac.body),
-                        const SizedBox(width: 8),
-                        MacSwitch(
-                          value: store.debugLog,
-                          onChanged: store.setDebugLog,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      ep.meta['schedule'] != null
-                          ? store.s.t('scheduledAt', {
-                              'time': ep.meta['schedule'],
-                            })
-                          : store.s.t('noSchedule'),
-                      style: mac.caption,
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: GlassButton(
-                            label: store.s.t('fill'),
-                            prominent: true,
-                            onTap: store.included.isEmpty
-                                ? null
-                                : () async {
-                                    final warn = store.loginWarnings;
-                                    if (warn.isNotEmpty) {
-                                      final go = await showLoginWarning(
-                                        context,
-                                        store,
-                                        warn,
-                                        fillGate: true,
-                                      );
-                                      if (!go || !context.mounted) return;
-                                    }
-                                    var sheetOpened = false;
-                                    await store.runFill(
-                                      onStarted: () {
-                                        if (context.mounted && !sheetOpened) {
-                                          sheetOpened = true;
-                                          showProgress(context, store);
-                                        }
-                                      },
-                                    );
-                                    if (!sheetOpened && context.mounted) {
-                                      showProgress(context, store);
-                                    }
-                                  },
+                      ),
+                      const SizedBox(width: 12),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(store.s.t('log'), style: mac.body),
+                          const SizedBox(width: 8),
+                          MacSwitch(
+                            value: store.debugLog,
+                            onChanged: store.setDebugLog,
                           ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    ep.meta['schedule'] != null
+                        ? store.s.t('scheduledAt', {
+                            'time': ep.meta['schedule'],
+                          })
+                        : store.s.t('noSchedule'),
+                    style: mac.caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: GlassButton(
+                          label: store.s.t('fill'),
+                          prominent: true,
+                          onTap: store.included.isEmpty
+                              ? null
+                              : () async {
+                                  final warn = store.loginWarnings;
+                                  if (warn.isNotEmpty) {
+                                    final go = await showLoginWarning(
+                                      context,
+                                      store,
+                                      warn,
+                                      fillGate: true,
+                                    );
+                                    if (!go || !context.mounted) return;
+                                  }
+                                  var sheetOpened = false;
+                                  await store.runFill(
+                                    onStarted: () {
+                                      if (context.mounted && !sheetOpened) {
+                                        sheetOpened = true;
+                                        showProgress(context, store);
+                                      }
+                                    },
+                                  );
+                                  if (!sheetOpened && context.mounted) {
+                                    showProgress(context, store);
+                                  }
+                                },
                         ),
-                        const SizedBox(width: 10),
-                        GlassButton(
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: GlassButton(
                           label: store.s.t('loginStatus'),
                           onTap: () async {
                             if (store.included.isEmpty) {
@@ -797,15 +828,18 @@ class _MiddleState extends State<_Middle> {
                             );
                           },
                         ),
-                        const SizedBox(width: 10),
-                        GlassButton(
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        flex: 2,
+                        child: GlassButton(
                           label: store.s.t('publishLinks'),
                           onTap: () => showLinks(context, store),
                         ),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -1010,7 +1044,10 @@ class _MiddleState extends State<_Middle> {
                 ),
               ),
               const SizedBox(width: 12),
-              CoverStrip(episode: ep, s: store.s),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 235),
+                child: CoverStrip(episode: ep, s: store.s),
+              ),
             ],
           ),
         ],
@@ -1058,18 +1095,24 @@ class _MiddleState extends State<_Middle> {
                 children: [
                   Row(
                     children: [
-                      AnimatedDefaultTextStyle(
-                        duration: context.motion(Motion.base),
-                        curve: Motion.curve,
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 16 / 13,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: selected ? Colors.white : mac.label,
+                      Flexible(
+                        child: AnimatedDefaultTextStyle(
+                          duration: context.motion(Motion.base),
+                          curve: Motion.curve,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 16 / 13,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: selected ? Colors.white : mac.label,
+                          ),
+                          child: Text(
+                            store.s.platformName(p.id),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        child: Text(store.s.platformName(p.id)),
                       ),
                       if (dirty) ...[
                         const SizedBox(width: 6),
@@ -1126,40 +1169,47 @@ class _MiddleState extends State<_Middle> {
               ),
             ),
             const SizedBox(width: 8),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: context.motion(Motion.base),
-                  curve: Motion.curve,
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: selected
-                        ? Colors.white
-                        : readiness?.ready == true
-                        ? mac.greenC
-                        : mac.redC,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 112),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration: context.motion(Motion.base),
+                    curve: Motion.curve,
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected
+                          ? Colors.white
+                          : readiness?.ready == true
+                          ? mac.greenC
+                          : mac.redC,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  readiness?.ready == true
-                      ? store.s.t('ready')
-                      : (readiness == null || readiness.issues.isEmpty
-                            ? store.s.t('needsAttention')
-                            : store.s.t(
-                                readiness.issues.first.step.labelKey,
-                                readiness.issues.first.step.labelParams,
-                              )),
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 15 / 12,
-                    color: selected ? Colors.white : mac.secondary,
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      readiness?.ready == true
+                          ? store.s.t('ready')
+                          : (readiness == null || readiness.issues.isEmpty
+                                ? store.s.t('needsAttention')
+                                : store.s.t(
+                                    readiness.issues.first.step.labelKey,
+                                    readiness.issues.first.step.labelParams,
+                                  )),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 15 / 12,
+                        color: selected ? Colors.white : mac.secondary,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             MacCheck(
               value: included,
@@ -1223,7 +1273,12 @@ class _MiddleState extends State<_Middle> {
                       store.s.t('videoFile'),
                       ep.videoName ?? store.s.t('noVideoExt'),
                     ),
-                    for (final ratio in ['4x3', '3x4', '16x9'])
+                    for (final ratio in [
+                      '4x3',
+                      '3x4',
+                      '16x9',
+                      if (ep.covers['6x7'] != null) '6x7',
+                    ])
                       _checkRow(
                         context,
                         ep.covers[ratio] != null,

@@ -20,12 +20,16 @@ Hard invariants:
 """
 from __future__ import annotations
 
+import errno
 import importlib
 import importlib.metadata
 import ipaddress
 import json
 import os
+import re
 import shutil
+import socket
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -322,7 +326,12 @@ def chrome_available() -> bool:
     return False
 
 
-def resolve_engine(s: BrowserSettings | None = None) -> tuple[str, str]:
+def resolve_engine(
+    s: BrowserSettings | None = None,
+    *,
+    cam_status: dict | None = None,
+    chrome_ok: bool | None = None,
+) -> tuple[str, str]:
     """Resolve effective browser engine and fallback reason (empty if none).
 
     Fallback chain for ``camoucat``: ``camoucat`` -> ``chrome`` -> ``chromium``.
@@ -336,16 +345,18 @@ def resolve_engine(s: BrowserSettings | None = None) -> tuple[str, str]:
     if requested == "chromium":
         return "chromium", ""
     if requested == "chrome":
-        if chrome_available():
+        has_chrome = chrome_available() if chrome_ok is None else bool(chrome_ok)
+        if has_chrome:
             return "chrome", ""
         return "chromium", "chrome_not_found"
 
     # requested == "camoucat"
-    status = camoucat_status()
+    status = cam_status if cam_status is not None else camoucat_status()
     if status["python_ok"] and status["installed"] and status["browser_fetched"]:
         return "camoucat", ""
     reason = status.get("reason") or "not_installed"
-    if chrome_available():
+    has_chrome = chrome_available() if chrome_ok is None else bool(chrome_ok)
+    if has_chrome:
         return "chrome", reason
     return "chromium", reason
 
@@ -495,14 +506,210 @@ def _is_windows_file_locked(path: Path) -> bool:
         os.close(fd)
 
 
+def _is_posix_file_locked(path: Path) -> bool:
+    """Return True if *path* is currently held by another process via flock/fcntl."""
+    if sys.platform.startswith("win"):
+        return False
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    writable = True
+    try:
+        fd = os.open(str(path), os.O_RDWR)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False
+        writable = False
+        try:
+            fd = os.open(str(path), os.O_RDONLY)
+        except OSError as ro_exc:
+            if ro_exc.errno == errno.ENOENT:
+                return False
+            return True
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                return True
+            return False
+        lockf_op = fcntl.LOCK_EX if writable else fcntl.LOCK_SH
+        try:
+            fcntl.lockf(fd, lockf_op | fcntl.LOCK_NB)
+            fcntl.lockf(fd, fcntl.LOCK_UN)
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                return True
+            return False
+        return False
+    finally:
+        os.close(fd)
+
+
+_FIREFOX_LOCK_TARGET_RE = re.compile(r"^([^:]+):\+(\d+)$")
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Return True if *pid* refers to a live local process."""
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            ERROR_ACCESS_DENIED = 5
+            STILL_ACTIVE = 259
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            is_real_dll = isinstance(kernel32, ctypes.CDLL)
+            if is_real_dll:
+                kernel32.OpenProcess.argtypes = [
+                    ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32,
+                ]
+                kernel32.OpenProcess.restype = ctypes.c_void_p
+                kernel32.GetExitCodeProcess.argtypes = [
+                    ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+                ]
+                kernel32.GetExitCodeProcess.restype = ctypes.c_int
+                kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+                kernel32.CloseHandle.restype = ctypes.c_int
+            handle = kernel32.OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid)
+            )
+            if not handle:
+                return ctypes.get_last_error() == ERROR_ACCESS_DENIED
+            try:
+                if is_real_dll:
+                    exit_code = ctypes.c_uint32(0)
+                    if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                        return int(exit_code.value) == STILL_ACTIVE
+                return True
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _is_local_host(host: str) -> bool:
+    h = (host or "").strip().lower()
+    if not h:
+        return False
+    if h in ("localhost", "127.0.0.1", "127.0.1.1", "::1"):
+        return True
+    local_names = set()
+    try:
+        hn = socket.gethostname().strip().lower()
+        if hn:
+            local_names.add(hn)
+            local_names.add(hn.split(".")[0])
+    except OSError:
+        pass
+    try:
+        fq = socket.getfqdn().strip().lower()
+        if fq:
+            local_names.add(fq)
+            local_names.add(fq.split(".")[0])
+    except OSError:
+        pass
+    if h in local_names or h.split(".")[0] in local_names:
+        return True
+    # Firefox POSIX lock symlinks often encode a local IPv4 address.
+    try:
+        ip = ipaddress.ip_address(h)
+        if ip.is_loopback:
+            return True
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None):
+                if info[4][0] == str(ip):
+                    return True
+        except OSError:
+            pass
+    except ValueError:
+        pass
+    return False
+
+
+def _is_stale_firefox_lock(lock_path: Path) -> bool:
+    """Return True iff *lock_path* is a Firefox symlink pointing to a dead local PID."""
+    if not os.path.islink(str(lock_path)):
+        return False
+    try:
+        target = os.readlink(str(lock_path))
+    except OSError:
+        return False
+    m = _FIREFOX_LOCK_TARGET_RE.match(target.strip())
+    if not m:
+        return False
+    host, pid_str = m.group(1), m.group(2)
+    if not _is_local_host(host):
+        return False
+    return not _pid_is_alive(int(pid_str))
+
+
+def _is_stale_chromium_singleton_lock(lock_path: Path) -> bool:
+    """Return True iff *lock_path* is a Chromium SingletonLock symlink for a dead local PID."""
+    if not os.path.islink(str(lock_path)):
+        return False
+    try:
+        target = os.readlink(str(lock_path))
+    except OSError:
+        return False
+    host, sep, pid_str = target.strip().rpartition("-")
+    if not sep or not pid_str.isdigit():
+        return False
+    if not _is_local_host(host):
+        return False
+    return not _pid_is_alive(int(pid_str))
+
+
+def _is_live_unix_socket(path: Path) -> bool:
+    if sys.platform.startswith("win") or not hasattr(socket, "AF_UNIX"):
+        return True
+    try:
+        st = os.stat(str(path))
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return True
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(0.2)
+        sock.connect(str(path))
+        return True
+    except (ConnectionRefusedError, FileNotFoundError):
+        return False
+    except OSError:
+        return True
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 def check_profile_lock(profile_path: Path, engine: str) -> None:
     """Raise ``RuntimeError('profile_locked: ...')`` if profile is in use.
 
     On Windows, Firefox/Camoucat leaves an empty 0-byte ``parent.lock`` file
     on disk after a clean exit while holding an exclusive OS file lock only
-    while running. Treat ``parent.lock`` on Windows as locked when an OS lock
-    is actively held (or the file is non-empty); treat POSIX ``lock`` and
-    Chromium ``SingletonLock`` as locked whenever present.
+    while running. On POSIX (macOS/Linux), Firefox ``lock`` and Chromium
+    ``SingletonLock`` symlinks carry the owning host and PID; when the owning
+    local PID is confirmed dead, stale lock symlinks are cleaned up so a
+    previous crash does not permanently lock the profile.
     """
     if not profile_path.is_dir():
         return
@@ -510,35 +717,82 @@ def check_profile_lock(profile_path: Path, engine: str) -> None:
     if eng == "camoucat":
         posix_lock = profile_path / "lock"
         if os.path.lexists(str(posix_lock)):
-            raise RuntimeError(
-                f"profile_locked: {eng} profile appears to be in use "
-                f"({posix_lock}). Close the other browser window and retry."
-            )
+            if _is_stale_firefox_lock(posix_lock):
+                try:
+                    posix_lock.unlink()
+                except OSError:
+                    pass
+            else:
+                raise RuntimeError(
+                    f"profile_locked: {eng} profile appears to be in use "
+                    f"({posix_lock}). Close the other browser window and retry."
+                )
         parent_lock = profile_path / "parent.lock"
         if os.path.lexists(str(parent_lock)):
-            if sys.platform.startswith("win"):
-                try:
-                    non_empty = parent_lock.is_file() and parent_lock.stat().st_size > 0
-                except OSError:
-                    non_empty = True
-                if non_empty or _is_windows_file_locked(parent_lock):
-                    raise RuntimeError(
-                        f"profile_locked: {eng} profile appears to be in use "
-                        f"({parent_lock}). Close the other browser window and retry."
-                    )
-            else:
+            try:
+                non_empty = parent_lock.is_file() and parent_lock.stat().st_size > 0
+            except OSError:
+                non_empty = True
+            locked = (
+                _is_windows_file_locked(parent_lock)
+                if sys.platform.startswith("win")
+                else _is_posix_file_locked(parent_lock)
+            )
+            if non_empty or locked:
                 raise RuntimeError(
                     f"profile_locked: {eng} profile appears to be in use "
                     f"({parent_lock}). Close the other browser window and retry."
                 )
         return
 
-    for name in _CHROMIUM_LOCK_FILES:
-        candidate = profile_path / name
-        if os.path.lexists(str(candidate)):
+    singleton_lock = profile_path / "SingletonLock"
+    if os.path.lexists(str(singleton_lock)):
+        if _is_stale_chromium_singleton_lock(singleton_lock):
+            # Owning Chromium PID is confirmed dead: clean up stale lock artifacts.
+            for name in _CHROMIUM_LOCK_FILES:
+                p = profile_path / name
+                if os.path.lexists(str(p)):
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+        else:
             raise RuntimeError(
                 f"profile_locked: {eng} profile appears to be in use "
-                f"({candidate}). Close the other browser window and retry."
+                f"({singleton_lock}). Close the other browser window and retry."
+            )
+
+    singleton_socket = profile_path / "SingletonSocket"
+    if os.path.lexists(str(singleton_socket)):
+        # No live SingletonLock present: if socket is dangling or refused, clean up.
+        if (os.path.islink(str(singleton_socket)) and not os.path.exists(str(singleton_socket))) or (
+            not _is_live_unix_socket(singleton_socket)
+        ):
+            try:
+                singleton_socket.unlink()
+            except OSError:
+                pass
+        else:
+            raise RuntimeError(
+                f"profile_locked: {eng} profile appears to be in use "
+                f"({singleton_socket}). Close the other browser window and retry."
+            )
+
+    singleton_cookie = profile_path / "SingletonCookie"
+    if os.path.lexists(str(singleton_cookie)):
+        if (
+            not os.path.lexists(str(singleton_lock))
+            and not os.path.lexists(str(singleton_socket))
+            and os.path.islink(str(singleton_cookie))
+        ):
+            try:
+                singleton_cookie.unlink()
+            except OSError:
+                pass
+        else:
+            raise RuntimeError(
+                f"profile_locked: {eng} profile appears to be in use "
+                f"({singleton_cookie}). Close the other browser window and retry."
             )
 
     win_lock = profile_path / "lockfile"
@@ -642,7 +896,18 @@ async def launch_context(pw: Any, s: BrowserSettings | None = None) -> LaunchedC
     profile = _engine.profile_dir(effective)
     check_profile_lock(profile, effective)
     kwargs = chromium_launch_kwargs(settings, effective)
-    context = await pw.chromium.launch_persistent_context(str(profile), **kwargs)
+    try:
+        context = await pw.chromium.launch_persistent_context(str(profile), **kwargs)
+    except Exception:
+        if effective != "chrome":
+            raise
+        # Non-standard Chrome install paths found on PATH/LOCALAPPDATA may not
+        # match Playwright's fixed channel="chrome" locations; fall back to
+        # bundled Chromium cleanly.
+        effective = "chromium"
+        fallback_reason = fallback_reason or "chrome_launch_failed"
+        kwargs = chromium_launch_kwargs(settings, "chromium")
+        context = await pw.chromium.launch_persistent_context(str(profile), **kwargs)
     closed = False
 
     async def _close_chromium() -> None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from . import engine
@@ -17,6 +18,41 @@ from .platforms import PLATFORM_ORDER, platform_readiness
 from .scan import scan_root
 
 _WATCHED_META_FILES = ("publish.json", "metadata.md", "发布素材.md", "links.json")
+_WATCH_EVENTS_MAX = 500
+
+
+def _fast_tree_stamp(root: str) -> tuple:
+    """Cheap mtime/size/inode fingerprint of root and 1-level episode entries."""
+    base = Path(root)
+    try:
+        entries = sorted(base.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return ()
+    stamps = []
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if entry.is_dir():
+            sub_stamps = []
+            try:
+                for child in sorted(entry.iterdir(), key=lambda p: p.name):
+                    if child.name.startswith("."):
+                        continue
+                    try:
+                        cst = child.stat()
+                        sub_stamps.append((child.name, cst.st_mtime_ns, cst.st_size, cst.st_ino))
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+            stamps.append((entry.name, "d", st.st_mtime_ns, tuple(sub_stamps)))
+        elif entry.is_file():
+            stamps.append((entry.name, "f", st.st_mtime_ns, st.st_size, st.st_ino))
+    return tuple(stamps)
 
 
 def _meta_file_stamps(ep_path: str) -> tuple:
@@ -115,14 +151,18 @@ def watch_root(root, platform_ids=None, *, interval: float = 2.0,
     root_str = str(Path(root).expanduser().resolve())
     ids = [pid for pid in (platform_ids or PLATFORM_ORDER) if pid in PLATFORM_ORDER]
     sleep_s = max(0.05, float(interval))
-    events: list[dict] = []
+    cap = max(_WATCH_EVENTS_MAX, int(max_events or 0))
+    events: deque[dict] = deque(maxlen=cap)
+    emitted = [0]
 
     def emit(ev: dict) -> bool:
+        emitted[0] += 1
         events.append(ev)
         if on_event is not None:
             on_event(ev)
-        return bool(max_events and len(events) >= max_events)
+        return bool(max_events and emitted[0] >= max_events)
 
+    prev_stamp = _fast_tree_stamp(root_str)
     prev = snapshot_episodes(root_str, ids, lang=lang)
     initial = {
         "event": "snapshot",
@@ -132,7 +172,7 @@ def watch_root(root, platform_ids=None, *, interval: float = 2.0,
         "episodes": [prev[k]["summary"] for k in sorted(prev.keys())],
     }
     if emit(initial) or once:
-        return events
+        return list(events)
 
     while not (stop_event and stop_event.is_set()):
         if stop_event is not None:
@@ -140,10 +180,14 @@ def watch_root(root, platform_ids=None, *, interval: float = 2.0,
                 break
         else:
             time.sleep(sleep_s)
+        curr_stamp = _fast_tree_stamp(root_str)
+        if curr_stamp == prev_stamp:
+            continue
+        prev_stamp = curr_stamp
         curr = snapshot_episodes(root_str, ids, lang=lang)
         deltas = diff_snapshots(prev, curr, root_str)
         prev = curr
         for ev in deltas:
             if emit(ev):
-                return events
-    return events
+                return list(events)
+    return list(events)

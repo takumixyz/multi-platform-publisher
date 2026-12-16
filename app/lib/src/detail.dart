@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'cover_image.dart';
 import 'glass.dart';
 import 'l10n.dart';
 import 'logic.dart';
@@ -80,13 +81,13 @@ class _PlatformDetailState extends State<PlatformDetail> {
       _shownKey = shownKey;
     }
     return _FloatingCard(
-      child: FadeSlideSwitcher(
-        expand: true,
-        begin: Offset(0.02 * _direction, _direction == 0 ? 0.01 : 0),
-        child: Stack(
-          key: ValueKey(shownKey),
-          children: [
-            ListView(
+      child: Stack(
+        children: [
+          FadeSlideSwitcher(
+            expand: true,
+            begin: Offset(0.02 * _direction, _direction == 0 ? 0.01 : 0),
+            child: ListView(
+              key: ValueKey(shownKey),
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 104),
               children: [
                 Row(
@@ -224,14 +225,15 @@ class _PlatformDetailState extends State<PlatformDetail> {
                     ],
                   ),
                 const SizedBox(height: 18),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     GlassButton(
                       label: store.s.t('uploadPage'),
                       icon: CupertinoIcons.arrow_up_right_square,
                       onTap: () => store.fs.openUrl(p.uploadUrl),
                     ),
-                    const SizedBox(width: 10),
                     GlassButton(
                       label: store.s.t('copyTextBtn'),
                       icon: CupertinoIcons.doc_on_clipboard,
@@ -248,88 +250,88 @@ class _PlatformDetailState extends State<PlatformDetail> {
                 ),
               ],
             ),
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 14,
-              child: LiquidGlass(
-                radius: Radii.panel,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    GlassButton(
-                      capsule: true,
-                      label: store.s.t('revert'),
-                      onTap: dirty
-                          ? () {
-                              store.discardDraft(p.id);
-                              showToast(context, store.s.t('reverted'));
-                            }
-                          : null,
-                    ),
-                    const Spacer(),
-                    if (dirty)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: mac.orangeC,
-                              ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 14,
+            child: LiquidGlass(
+              radius: Radii.panel,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 8,
+              ),
+              child: Row(
+                children: [
+                  GlassButton(
+                    capsule: true,
+                    label: store.s.t('revert'),
+                    onTap: dirty
+                        ? () {
+                            store.discardDraft(p.id);
+                            showToast(context, store.s.t('reverted'));
+                          }
+                        : null,
+                  ),
+                  const Spacer(),
+                  if (dirty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: mac.orangeC,
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              store.s.t('unsaved'),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: mac.secondary,
-                              ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            store.s.t('unsaved'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: mac.secondary,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    GlassButton(
-                      label: store.s.t('save'),
-                      prominent: true,
-                      onTap: dirty
-                          ? () async {
-                              try {
-                                final note = await store.saveDraft(p.id);
-                                if (context.mounted) {
-                                  showToast(
-                                    context,
-                                    store.s.localizeError(note),
-                                    success: true,
-                                  );
-                                }
-                              } catch (e) {
-                                if (context.mounted) {
-                                  showToast(
-                                    context,
-                                    store.s.t('saveFailed', {
-                                      'error': store.s.localizeError(e),
-                                    }),
-                                    error: true,
-                                  );
-                                }
+                    ),
+                  GlassButton(
+                    label: store.s.t('save'),
+                    prominent: true,
+                    onTap: dirty
+                        ? () async {
+                            try {
+                              final note = await store.saveDraft(p.id);
+                              if (context.mounted) {
+                                showToast(
+                                  context,
+                                  store.s.localizeError(note),
+                                  success: true,
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                showToast(
+                                  context,
+                                  store.s.t('saveFailed', {
+                                    'error': store.s.localizeError(e),
+                                  }),
+                                  error: true,
+                                );
                               }
                             }
-                          : null,
-                    ),
-                  ],
-                ),
+                          }
+                        : null,
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -465,7 +467,7 @@ class _FieldRowState extends State<_FieldRow> {
                       ? TimeOfDay.fromDateTime(existing)
                       : const TimeOfDay(hour: 20, minute: 0),
                 );
-                if (time == null) return;
+                if (time == null || !mounted || !context.mounted) return;
                 final dt = DateTime(
                   date.year,
                   date.month,
@@ -473,9 +475,9 @@ class _FieldRowState extends State<_FieldRow> {
                   time.hour,
                   time.minute,
                 );
-                final s = dt.toIso8601String();
-                _controller!.text = s;
-                widget.store.setDraftValue(widget.platform.id, f.key, s);
+                final formatted = dt.toIso8601String();
+                _controller?.text = formatted;
+                widget.store.setDraftValue(widget.platform.id, f.key, formatted);
               },
             ),
           ],
@@ -503,25 +505,42 @@ class _FieldRowState extends State<_FieldRow> {
           Row(
             children: [
               Expanded(
+                flex: f.type == 'select' ? 3 : 1,
                 child: Text(
                   s.t(f.labelKey, f.labelParams),
                   style: mac.headline,
                 ),
               ),
-              if (f.limit > 0)
+              if (f.limit > 0) ...[
+                const SizedBox(width: 8),
                 AnimatedDefaultTextStyle(
                   duration: context.motion(Motion.base),
                   curve: Motion.curve,
                   style: TextStyle(
                     fontSize: 11,
                     fontFamily: 'monospace',
+                    fontFamilyFallback: mac.mono.fontFamilyFallback,
                     fontFeatures: const [FontFeature.tabularFigures()],
                     color: over ? mac.redText : mac.secondary,
                     fontWeight: over ? FontWeight.w600 : FontWeight.w400,
                   ),
                   child: Text('$textLen / ${f.limit}'),
                 ),
-              if (isRowControl) control,
+              ],
+              if (f.type == 'toggle') ...[
+                const SizedBox(width: 8),
+                control,
+              ],
+              if (f.type == 'select') ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: control,
+                  ),
+                ),
+              ],
             ],
           ),
           if (!isRowControl) ...[const SizedBox(height: 9), control],
@@ -615,83 +634,109 @@ class _CoverSlotState extends State<CoverSlot> {
     final s = widget.s;
     final parts = ratio.split('x');
     final aspect = int.parse(parts[0]) / int.parse(parts[1]);
+    final width = height * aspect;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
     final path = episode.covers[ratio];
-    final bytes = episode.coverBytes[ratio];
+    final cacheW = width >= height
+        ? (width * dpr).round().clamp(32, 1024)
+        : null;
+    final cacheH = height > width
+        ? (height * dpr).round().clamp(32, 1024)
+        : null;
+    final provider = coverImageProvider(
+      episode,
+      ratio,
+      cacheWidth: cacheW,
+      cacheHeight: cacheH,
+    );
     final color = episode.coverColors[ratio];
     final missing = path == null;
+    final missingLabel = s.t('missingCoverFile', {'ratio': ratio});
     return Column(
       children: [
         MouseRegion(
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
-          child: AnimatedScale(
-            scale: 1.0,
+          child: AnimatedContainer(
             duration: context.motion(Motion.base),
             curve: Motion.curve,
-            child: AnimatedContainer(
-              duration: context.motion(Motion.base),
-              curve: Motion.curve,
-              width: height * aspect,
-              height: height,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(Radii.cover(height)),
-                color: missing ? mac.groupBg2 : (color ?? mac.fillTertiary),
-                border: Border.all(
-                  color: missing
-                      ? mac.redC.withValues(alpha: 0.55)
-                      : _hover
-                      ? mac.label.withValues(alpha: 0.25)
-                      : mac.separator,
-                  width: missing ? 1 : Radii.hairline,
-                ),
-                image: bytes != null
-                    ? DecorationImage(
-                        image: MemoryImage(bytes),
-                        fit: BoxFit.cover,
-                      )
-                    : null,
+            width: width,
+            height: height,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(Radii.cover(height)),
+              color: missing ? mac.groupBg2 : (color ?? mac.fillTertiary),
+              border: Border.all(
+                color: missing
+                    ? mac.redC.withValues(alpha: 0.55)
+                    : _hover
+                    ? mac.label.withValues(alpha: 0.25)
+                    : mac.separator,
+                width: missing ? 1 : Radii.hairline,
               ),
-              alignment: Alignment.center,
-              child: missing
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          CupertinoIcons.photo,
-                          size: 22,
-                          color: mac.redC.withValues(alpha: 0.8),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          s.t('missingCoverFile', {'ratio': ratio}),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w400,
-                            color: mac.redText,
-                          ),
-                        ),
-                      ],
+              image: provider != null
+                  ? DecorationImage(
+                      image: provider,
+                      fit: BoxFit.cover,
+                      onError: (_, _) {},
                     )
-                  : (bytes == null && color != null
-                        ? Padding(
-                            padding: EdgeInsets.all(height > 70 ? 10 : 6),
-                            child: Align(
-                              alignment: Alignment.bottomLeft,
+                  : null,
+            ),
+            alignment: Alignment.center,
+            child: missing
+                ? Tooltip(
+                    message: missingLabel,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            CupertinoIcons.photo,
+                            size: height > 70 ? 20 : 14,
+                            color: mac.redC.withValues(alpha: 0.8),
+                          ),
+                          if (height > 64) ...[
+                            const SizedBox(height: 4),
+                            Flexible(
                               child: Text(
-                                episode.displayTitle,
-                                maxLines: 3,
+                                missingLabel,
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: height > 70 ? 13 : 10,
-                                  height: 1.25,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 10,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w400,
+                                  color: mac.redText,
                                 ),
                               ),
                             ),
-                          )
-                        : null),
-            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                : (provider == null && color != null
+                      ? Padding(
+                          padding: EdgeInsets.all(height > 70 ? 10 : 6),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: Text(
+                              episode.displayTitle,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: height > 70 ? 13 : 10,
+                                height: 1.25,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        )
+                      : null),
           ),
         ),
         const SizedBox(height: 6),
@@ -700,6 +745,7 @@ class _CoverSlotState extends State<CoverSlot> {
           style: TextStyle(
             fontSize: 11,
             fontFamily: 'monospace',
+            fontFamilyFallback: mac.mono.fontFamilyFallback,
             color: mac.secondary,
           ),
         ),

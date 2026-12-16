@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import 'glass.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'l10n.dart';
@@ -538,49 +537,44 @@ class _MacSwitchState extends State<MacSwitch> {
           onTapDown: enabled ? (_) => setState(() => _press = true) : null,
           onTapUp: enabled ? (_) => setState(() => _press = false) : null,
           onTapCancel: enabled ? () => setState(() => _press = false) : null,
-          child: AnimatedScale(
-            scale: 1.0,
-            duration: context.motion(Motion.fast),
+          child: AnimatedContainer(
+            duration: context.motion(Motion.base),
             curve: Motion.curve,
-            child: AnimatedContainer(
-              duration: context.motion(Motion.base),
-              curve: Motion.curve,
-              width: 38,
-              height: 22,
-              decoration: BoxDecoration(
-                borderRadius: Radii.capsuleR,
-                color: widget.value ? mac.greenC : mac.fillTertiary,
-                border: Border.all(
-                  color: _focused
-                      ? mac.accentC.withValues(alpha: 0.55)
-                      : Colors.transparent,
-                  width: 2,
-                ),
+            width: 38,
+            height: 22,
+            decoration: BoxDecoration(
+              borderRadius: Radii.capsuleR,
+              color: widget.value ? mac.greenC : mac.fillTertiary,
+              border: Border.all(
+                color: _focused
+                    ? mac.accentC.withValues(alpha: 0.55)
+                    : Colors.transparent,
+                width: 2,
               ),
-              child: AnimatedAlign(
-                duration: context.motion(Motion.base),
-                curve: Motion.curveInOut,
-                alignment: widget.value
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                child: AnimatedContainer(
-                  duration: context.motion(Motion.fast),
-                  curve: Motion.curve,
-                  // Press widens the thumb; it never scales the switch.
-                  width: _press ? 22 : 18,
-                  height: 18,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    borderRadius: Radii.capsuleR,
-                    color: Colors.white,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1.5),
-                      ),
-                    ],
-                  ),
+            ),
+            child: AnimatedAlign(
+              duration: context.motion(Motion.base),
+              curve: Motion.curveInOut,
+              alignment: widget.value
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              child: AnimatedContainer(
+                duration: context.motion(Motion.fast),
+                curve: Motion.curve,
+                // Press widens the thumb; it never scales the switch.
+                width: _press ? 22 : 18,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  borderRadius: Radii.capsuleR,
+                  color: Colors.white,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -643,52 +637,47 @@ class _MacCheckState extends State<MacCheck> {
           behavior: HitTestBehavior.opaque,
           child: Padding(
             padding: const EdgeInsets.all(6), // 28 pt hit area
-            child: AnimatedScale(
-              scale: 1.0,
-              duration: context.motion(Motion.fast),
+            child: AnimatedContainer(
+              duration: context.motion(Motion.base),
               curve: Motion.curve,
-              child: AnimatedContainer(
-                duration: context.motion(Motion.base),
-                curve: Motion.curve,
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(Radii.icon(16)),
-                  color: widget.value
+              width: 16,
+              height: 16,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(Radii.icon(16)),
+                color: widget.value
+                    ? mac.accentC
+                    : _press
+                    ? mac.fillSecondary
+                    : mac.fieldBg,
+                border: Border.all(
+                  color: _focused
+                      ? mac.accentC.withValues(alpha: 0.55)
+                      : widget.value
                       ? mac.accentC
-                      : _press
-                      ? mac.fillSecondary
-                      : mac.fieldBg,
-                  border: Border.all(
-                    color: _focused
-                        ? mac.accentC.withValues(alpha: 0.55)
-                        : widget.value
-                        ? mac.accentC
-                        : mac.label.withValues(alpha: 0.25),
-                    width: _focused ? 2 : 1,
-                  ),
+                      : mac.label.withValues(alpha: 0.25),
+                  width: _focused ? 2 : 1,
                 ),
-                child: AnimatedSwitcher(
-                  duration: context.motion(Motion.base),
-                  switchInCurve: Motion.curvePop,
-                  switchOutCurve: Motion.curveExit,
-                  transitionBuilder: (child, animation) => ScaleTransition(
-                    scale: animation,
-                    child: FadeTransition(opacity: animation, child: child),
-                  ),
-                  child: widget.value
-                      ? const Icon(
-                          CupertinoIcons.check_mark,
-                          key: ValueKey('on'),
-                          size: 11,
-                          color: Colors.white,
-                        )
-                      : const SizedBox(
-                          key: ValueKey('off'),
-                          width: 11,
-                          height: 11,
-                        ),
+              ),
+              child: AnimatedSwitcher(
+                duration: context.motion(Motion.base),
+                switchInCurve: Motion.curvePop,
+                switchOutCurve: Motion.curveExit,
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
                 ),
+                child: widget.value
+                    ? const Icon(
+                        CupertinoIcons.check_mark,
+                        key: ValueKey('on'),
+                        size: 11,
+                        color: Colors.white,
+                      )
+                    : const SizedBox(
+                        key: ValueKey('off'),
+                        width: 11,
+                        height: 11,
+                      ),
               ),
             ),
           ),
@@ -717,7 +706,7 @@ class MacSegmented extends StatelessWidget {
     final mac = context.mac;
     final n = labels.length;
     return Container(
-      height: 28,
+      constraints: const BoxConstraints(minHeight: 28),
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: mac.label.withValues(alpha: mac.dark ? 0.10 : 0.06),
@@ -836,43 +825,37 @@ class _SegmentState extends State<_Segment> {
           onTapUp: (_) => setState(() => _press = false),
           onTapCancel: () => setState(() => _press = false),
           behavior: HitTestBehavior.opaque,
-          child: AnimatedScale(
-            scale: 1.0,
+          child: AnimatedContainer(
             duration: context.motion(Motion.fast),
             curve: Motion.curve,
-            child: AnimatedContainer(
-              duration: context.motion(Motion.fast),
-              curve: Motion.curve,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-              decoration: BoxDecoration(
-                borderRadius: Radii.capsuleR,
-                color: _press
-                    ? mac.label.withValues(alpha: 0.10)
-                    : _hover && !widget.selected
-                    ? mac.label.withValues(alpha: 0.06)
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: BoxDecoration(
+              borderRadius: Radii.capsuleR,
+              color: _press
+                  ? mac.label.withValues(alpha: 0.10)
+                  : _hover && !widget.selected
+                  ? mac.label.withValues(alpha: 0.06)
+                  : Colors.transparent,
+              border: Border.all(
+                color: _focused
+                    ? mac.accentC.withValues(alpha: 0.55)
                     : Colors.transparent,
-                border: Border.all(
-                  color: _focused
-                      ? mac.accentC.withValues(alpha: 0.55)
-                      : Colors.transparent,
-                  width: 2,
-                ),
+                width: 2,
               ),
-              child: AnimatedDefaultTextStyle(
-                duration: context.motion(Motion.base),
-                curve: Motion.curve,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: widget.selected
-                      ? FontWeight.w600
-                      : FontWeight.w400,
-                  color: mac.label,
-                ),
-                child: Text(
-                  widget.label,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                ),
+            ),
+            child: AnimatedDefaultTextStyle(
+              duration: context.motion(Motion.base),
+              curve: Motion.curve,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w400,
+                color: mac.label,
+              ),
+              child: Text(
+                widget.label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
@@ -1122,7 +1105,13 @@ class _MacPopupState extends State<MacPopup> {
                         )
                       : null,
                 ),
-                Text(widget.labelOf(o.$2), style: mac.body),
+                Flexible(
+                  child: Text(
+                    widget.labelOf(o.$2),
+                    style: mac.body,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1137,64 +1126,69 @@ class _MacPopupState extends State<MacPopup> {
         child: Listener(
           onPointerDown: (_) => setState(() => _press = true),
           onPointerUp: (_) => setState(() => _press = false),
-          child: AnimatedScale(
-            scale: 1.0,
+          child: AnimatedContainer(
             duration: context.motion(Motion.fast),
             curve: Motion.curve,
-            child: AnimatedContainer(
-              duration: context.motion(Motion.fast),
-              curve: Motion.curve,
-              padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
-              decoration: BoxDecoration(
-                color: _press || _open
-                    ? mac.label.withValues(alpha: mac.dark ? 0.20 : 0.14)
-                    : _hover
-                    ? mac.label.withValues(alpha: mac.dark ? 0.17 : 0.11)
-                    : mac.controlFill,
-                borderRadius: Radii.fieldR,
-                border: Border.all(
-                  color: _open
-                      ? mac.accentC.withValues(alpha: 0.55)
-                      : Colors.transparent,
-                  width: 2,
-                ),
+            padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+            decoration: BoxDecoration(
+              color: _press || _open
+                  ? mac.label.withValues(alpha: mac.dark ? 0.20 : 0.14)
+                  : _hover
+                  ? mac.label.withValues(alpha: mac.dark ? 0.17 : 0.11)
+                  : mac.controlFill,
+              borderRadius: Radii.fieldR,
+              border: Border.all(
+                color: _open
+                    ? mac.accentC.withValues(alpha: 0.55)
+                    : Colors.transparent,
+                width: 2,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedSwitcher(
-                    duration: context.motion(Motion.base),
-                    switchInCurve: Motion.curve,
-                    switchOutCurve: Motion.curveExit,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.25),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final switcher = AnimatedSwitcher(
+                  duration: context.motion(Motion.base),
+                  switchInCurve: Motion.curve,
+                  switchOutCurve: Motion.curveExit,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.25),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: Text(
+                    label,
+                    key: ValueKey(label),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: mac.label),
+                  ),
+                );
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (constraints.maxWidth.isFinite)
+                      Flexible(child: switcher)
+                    else
+                      switcher,
+                    const SizedBox(width: 5),
+                    AnimatedRotation(
+                      turns: _open ? 0.5 : 0,
+                      duration: context.motion(Motion.base),
+                      curve: Motion.curveInOut,
+                      child: Icon(
+                        CupertinoIcons.chevron_up_chevron_down,
+                        size: 11,
+                        color: mac.secondary,
                       ),
                     ),
-                    child: Text(
-                      label,
-                      key: ValueKey(label),
-                      style: TextStyle(fontSize: 13, color: mac.label),
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  AnimatedRotation(
-                    turns: _open ? 0.5 : 0,
-                    duration: context.motion(Motion.base),
-                    curve: Motion.curveInOut,
-                    child: Icon(
-                      CupertinoIcons.chevron_up_chevron_down,
-                      size: 11,
-                      color: mac.secondary,
-                    ),
-                  ),
-                ],
-              ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -1322,6 +1316,8 @@ class _ChipsEditorState extends State<ChipsEditor> {
                   ),
                   onSubmitted: _add,
                   onChanged: (s) {
+                    final composing = _controller.value.composing;
+                    if (composing.isValid && !composing.isCollapsed) return;
                     if (s.endsWith(' ') || s.endsWith(',')) _add(s);
                   },
                 ),
@@ -1356,53 +1352,48 @@ class _ChipState extends State<_Chip> {
         _hover = false;
         _press = false;
       }),
-      child: AnimatedScale(
-        scale: 1.0,
+      child: AnimatedContainer(
         duration: context.motion(Motion.fast),
         curve: Motion.curve,
-        child: AnimatedContainer(
-          duration: context.motion(Motion.fast),
-          curve: Motion.curve,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: mac.accentC.withValues(
-              alpha:
-                  (mac.dark ? 0.28 : 0.14) +
-                  (_press
-                      ? 0.10
-                      : _hover
-                      ? 0.06
-                      : 0),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: mac.accentC.withValues(
+            alpha:
+                (mac.dark ? 0.28 : 0.14) +
+                (_press
+                    ? 0.10
+                    : _hover
+                    ? 0.06
+                    : 0),
+          ),
+          borderRadius: Radii.capsuleR,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w400,
+                color: fg,
+              ),
             ),
-            borderRadius: Radii.capsuleR,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w400,
-                  color: fg,
-                ),
+            const SizedBox(width: 5),
+            GestureDetector(
+              onTap: widget.onRemove,
+              onTapDown: (_) => setState(() => _press = true),
+              onTapUp: (_) => setState(() => _press = false),
+              onTapCancel: () => setState(() => _press = false),
+              behavior: HitTestBehavior.opaque,
+              child: AnimatedRotation(
+                turns: _hover ? 0.25 : 0,
+                duration: context.motion(Motion.base),
+                curve: Motion.curveInOut,
+                child: Icon(CupertinoIcons.xmark, size: 11, color: fg),
               ),
-              const SizedBox(width: 5),
-              GestureDetector(
-                onTap: widget.onRemove,
-                onTapDown: (_) => setState(() => _press = true),
-                onTapUp: (_) => setState(() => _press = false),
-                onTapCancel: () => setState(() => _press = false),
-                behavior: HitTestBehavior.opaque,
-                child: AnimatedRotation(
-                  turns: _hover ? 0.25 : 0,
-                  duration: context.motion(Motion.base),
-                  curve: Motion.curveInOut,
-                  child: Icon(CupertinoIcons.xmark, size: 11, color: fg),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1528,9 +1519,26 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
       },
       child: GestureDetector(
         onTap: _leave,
-        child: LiquidGlass(
-          radius: Radii.capsule,
+        // Avoid wrapping BackdropFilter inside an animating Opacity layer;
+        // use an elevated high-opacity translucent capsule instead.
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: Radii.capsuleR,
+            color: (mac.dark ? const Color(0xFF2C2C2E) : Colors.white)
+                .withValues(alpha: 0.94),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: mac.dark ? 0.16 : 0.55),
+              width: Radii.hairline,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: mac.dark ? 0.42 : 0.18),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

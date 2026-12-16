@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from . import challenge, pacing
-from .engine import app_home, load_config, load_selector_overrides, make_log, profile_dir
+from .engine import (REGISTRY, app_home, load_config, load_selector_overrides,
+                     make_log, profile_dir)
 from .i18n import (
     AUTO_RESUME_WAIT_EN,
     AUTO_RESUME_WAIT_ZH,
@@ -256,11 +257,34 @@ class _BrowserSession:
         self.launch_info: dict = {}
         self.pages = {}          # platform_id -> page
         self._ready = threading.Event()
+        self._start_lock = threading.Lock()
+        self._ctx_lock = None
+        self._ctx_lock_loop = None
+        self._job_lock = None
+        self._job_lock_loop = None
         self._error = None
 
     @property
     def owns_context(self) -> bool:
         return self._owns_context
+
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and self._loop is not None)
+
+    def _get_ctx_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._ctx_lock is None or self._ctx_lock_loop is not loop:
+            self._ctx_lock = asyncio.Lock()
+            self._ctx_lock_loop = loop
+        return self._ctx_lock
+
+    def job_lock(self) -> asyncio.Lock:
+        """Asyncio lock serializing active browser fill / login-check jobs."""
+        loop = asyncio.get_running_loop()
+        if self._job_lock is None or self._job_lock_loop is not loop:
+            self._job_lock = asyncio.Lock()
+            self._job_lock_loop = loop
+        return self._job_lock
 
     def _on_context_closed(self, *_args):
         self._context = None
@@ -269,20 +293,42 @@ class _BrowserSession:
         self.pages.clear()
 
     def ensure_started(self):
-        if self._thread and self._thread.is_alive():
+        if self._thread and self._thread.is_alive() and self._loop is not None:
             return self._error
-        self._error = None
-        self._ready.clear()
-        self._thread = threading.Thread(target=self._run_loop, daemon=True)
-        self._thread.start()
-        self._ready.wait(timeout=60)
-        return self._error
+        with self._start_lock:
+            if self._thread and self._thread.is_alive() and self._loop is not None:
+                return self._error
+            self._error = None
+            self._ready.clear()
+            self._thread = threading.Thread(target=self._run_loop, daemon=True)
+            self._thread.start()
+            if not self._ready.wait(timeout=60):
+                self._error = "Browser event loop failed to start"
+            return self._error
 
     def _run_loop(self):
-        self._loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self._loop)
+        loop = asyncio.new_event_loop()
+        self._loop = loop
+        asyncio.set_event_loop(loop)
         self._ready.set()
-        self._loop.run_forever()
+        try:
+            loop.run_forever()
+        finally:
+            try:
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(
+                        asyncio.gather(*pending, return_exceptions=True)
+                    )
+            except Exception:
+                pass
+            try:
+                loop.close()
+            except Exception:
+                pass
+            self._loop = None
 
     async def _close_active(self):
         """Close or disconnect the active session without closing user CDP tabs."""
@@ -305,6 +351,44 @@ class _BrowserSession:
                 await ctx.close()
             except Exception:
                 pass
+
+    async def _shutdown_async(self):
+        async with self._get_ctx_lock():
+            await self._close_active()
+            pw = self._pw
+            self._pw = None
+            if pw is not None:
+                stop_fn = getattr(pw, "stop", None)
+                if callable(stop_fn):
+                    try:
+                        await stop_fn()
+                    except Exception:
+                        pass
+
+    def close(self, timeout: float = 10.0) -> None:
+        """Gracefully close browser context, Playwright driver, and loop thread."""
+        with self._start_lock:
+            thread = self._thread
+            loop = self._loop
+            if not (thread and thread.is_alive() and loop is not None and not loop.is_closed()):
+                self._thread = None
+                self._loop = None
+                return
+            try:
+                fut = asyncio.run_coroutine_threadsafe(self._shutdown_async(), loop)
+                try:
+                    fut.result(timeout=timeout)
+                except Exception:
+                    fut.cancel()
+            except Exception:
+                pass
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                pass
+            thread.join(timeout=min(5.0, max(1.0, timeout)))
+            self._thread = None
+            self._loop = None
 
     async def _launch(self):
         settings = self._pending_settings
@@ -345,36 +429,75 @@ class _BrowserSession:
 
     async def ensure_context(self, settings=None):
         """Return active browser context, relaunching if launch settings changed."""
-        if settings is not None:
-            new_sig = _settings_signature(settings)
-            if (
-                self._context is not None
-                and self._active_signature is not None
-                and new_sig != self._active_signature
-            ):
-                await self._close_active()
-            self._pending_settings = settings
-        if self._context is None:
-            try:
-                await self._launch()
-            finally:
-                self._pending_settings = None
-        return self._context
+        async with self._get_ctx_lock():
+            if settings is not None:
+                new_sig = _settings_signature(settings)
+                if (
+                    self._context is not None
+                    and self._active_signature is not None
+                    and new_sig != self._active_signature
+                ):
+                    await self._close_active()
+                self._pending_settings = settings
+            if self._context is None:
+                try:
+                    await self._launch()
+                finally:
+                    self._pending_settings = None
+            return self._context
 
-    def submit(self, coro_factory):
+    def submit(self, coro_factory, timeout: float = 1800):
         """Run a coroutine on the browser thread and block for its result
         (called from the server thread)."""
         err = self.ensure_started()
         if err:
             raise RuntimeError(err)
-        future = asyncio.run_coroutine_threadsafe(coro_factory(), self._loop)
-        return future.result(timeout=1800)
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            raise RuntimeError("Browser event loop is not running")
+        future = asyncio.run_coroutine_threadsafe(coro_factory(), loop)
+        try:
+            return future.result(timeout=timeout)
+        except BaseException:
+            future.cancel()
+            raise
 
 
 SESSION = _BrowserSession()
 
 
+class _NullAsyncLock:
+    async def __aenter__(self):
+        return None
+
+    async def __aexit__(self, *_args):
+        return False
+
+
+def _session_job_lock():
+    lock_fn = getattr(SESSION, "job_lock", None)
+    return lock_fn() if callable(lock_fn) else _NullAsyncLock()
+
+
 # ---------------------------------------------------------------- page helpers
+
+_SNAPSHOT_MAX_FILES = 100
+
+
+def _prune_snapshots(snap_dir: Path, max_files: int = _SNAPSHOT_MAX_FILES) -> None:
+    try:
+        files = [p for p in snap_dir.iterdir() if p.is_file()]
+        if len(files) <= max_files:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[max_files:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
 
 async def _snapshot(page, platform_id: str, step_key: str, lang="zh") -> str:
     """On failure, save a redacted page snapshot (screenshot + HTML) and return a
@@ -389,6 +512,7 @@ async def _snapshot(page, platform_id: str, step_key: str, lang="zh") -> str:
         Path(str(base) + ".html").write_text(
             challenge.redact_html(html, max_chars=200_000), encoding="utf-8"
         )
+        _prune_snapshots(snap_dir)
         return pick(lang, f"（页面快照：{base}.png / .html，照着它校准选择器）",
                     f" (page snapshot: {base}.png / .html; calibrate selectors from it)")
     except Exception as exc:
@@ -756,7 +880,8 @@ async def _fill_platform(
     """Fill one platform in one page; return step results. Never publishes."""
     resolved = resolve_for_platform(meta, platform.id)
     results = steps_out if steps_out is not None else []
-    results.clear()
+    with REGISTRY._lock:
+        results.clear()
 
     pname = platform.localized_name(lang)
     resume_count = 0
@@ -766,7 +891,8 @@ async def _fill_platform(
         entry = {"key": step.key, "label": label,
                  "label_zh": step.label_zh, "label_en": step.label_en,
                  "kind": step.kind, "status": status, "note": note}
-        results.append(entry)
+        with REGISTRY._lock:
+            results.append(entry)
         mark = {"done": "✓", "skip": "–", "fail": "✗"}[status]
         log(f"{mark} {label}" + (f" · {note}" if note else ""), pname)
         if on_step is not None:
@@ -789,9 +915,10 @@ async def _fill_platform(
         await pacing.bring_page_to_front(page)
 
         if card is not None:
-            card["status_key"] = "needs_human"
-            card["status"] = status_text("needs_human", lang)
-            card["challenge"] = hit.to_card_dict()
+            with REGISTRY._lock:
+                card["status_key"] = "needs_human"
+                card["status"] = status_text("needs_human", lang)
+                card["challenge"] = hit.to_card_dict()
 
         log(
             pick(
@@ -806,12 +933,13 @@ async def _fill_platform(
             hit.kind, auto_resume=bool(auto_resume), resume_count=resume_count
         ):
             if card is not None:
-                card["waiting"] = True
-                card["challenge"]["waiting"] = True
-                card["challenge"]["timeout_s"] = int(resume_timeout_s)
-                card["challenge"]["wait_started_at"] = (
-                    datetime.now().astimezone().isoformat(timespec="seconds")
-                )
+                with REGISTRY._lock:
+                    card["waiting"] = True
+                    card["challenge"]["waiting"] = True
+                    card["challenge"]["timeout_s"] = int(resume_timeout_s)
+                    card["challenge"]["wait_started_at"] = (
+                        datetime.now().astimezone().isoformat(timespec="seconds")
+                    )
             log(
                 pick(lang, AUTO_RESUME_WAIT_ZH, AUTO_RESUME_WAIT_EN),
                 pname,
@@ -829,10 +957,11 @@ async def _fill_platform(
             if resumed:
                 resume_count += 1
                 if card is not None:
-                    card["status_key"] = "running"
-                    card["status"] = status_text("running", lang)
-                    card.pop("waiting", None)
-                    card.pop("challenge", None)
+                    with REGISTRY._lock:
+                        card["status_key"] = "running"
+                        card["status"] = status_text("running", lang)
+                        card.pop("waiting", None)
+                        card.pop("challenge", None)
                 log(
                     pick(
                         lang,
@@ -844,20 +973,22 @@ async def _fill_platform(
                 return True
             # Timed out or hit a non-resumable challenge while waiting.
             if card is not None:
-                card.pop("waiting", None)
-                if isinstance(card.get("challenge"), dict):
-                    card["challenge"].pop("waiting", None)
+                with REGISTRY._lock:
+                    card.pop("waiting", None)
+                    if isinstance(card.get("challenge"), dict):
+                        card["challenge"].pop("waiting", None)
 
         cooldown_until = challenge.record_cooldown(
             platform.id, hit.kind, detail=hit.detail
         )
         if card is not None:
-            card["status_key"] = "needs_human"
-            card["status"] = status_text("needs_human", lang)
-            card.pop("waiting", None)
-            if isinstance(card.get("challenge"), dict):
-                card["challenge"].pop("waiting", None)
-            card["cooldown_until"] = cooldown_until
+            with REGISTRY._lock:
+                card["status_key"] = "needs_human"
+                card["status"] = status_text("needs_human", lang)
+                card.pop("waiting", None)
+                if isinstance(card.get("challenge"), dict):
+                    card["challenge"].pop("waiting", None)
+                card["cooldown_until"] = cooldown_until
 
         skip_note = pick(
             lang,
@@ -1445,14 +1576,15 @@ def _record_browser_info(run: dict, settings, log, lang: str) -> None:
     info = dict(SESSION.launch_info or {})
     req = str(getattr(settings, "engine", eff) or eff)
     reason = str(info.get("fallback_reason") or "")
-    run["browser_info"] = {
-        **info,
-        "requested_engine": req,
-        "effective_engine": eff,
-        "identity": getattr(settings, "identity", "passthrough"),
-        "pacing": getattr(settings, "pacing", "safe"),
-        "fallback_reason": reason,
-    }
+    with REGISTRY._lock:
+        run["browser_info"] = {
+            **info,
+            "requested_engine": req,
+            "effective_engine": eff,
+            "identity": getattr(settings, "identity", "passthrough"),
+            "pacing": getattr(settings, "pacing", "safe"),
+            "fallback_reason": reason,
+        }
     if reason and eff != req:
         log(pick(
             lang,
@@ -1486,13 +1618,16 @@ def run_real_fill(run: dict, root, episode: dict,
     ok, message = playwright_status(lang)
     if not ok:
         log(message)
-        for card in run["platforms"]:
-            card["status_key"] = "failed"
-            card["status"] = status_text("failed", lang)
-            card["steps"] = [{"key": "env",
-                              "label": pick(lang, "环境", "Environment"),
-                              "kind": "env", "status": "fail", "note": message}]
-        run["status"] = "error"
+        with REGISTRY._lock:
+            for card in run["platforms"]:
+                card["status_key"] = "failed"
+                card["status"] = status_text("failed", lang)
+                card["steps"] = [{"key": "env",
+                                  "label": pick(lang, "环境", "Environment"),
+                                  "kind": "env", "status": "fail", "note": message}]
+            run["error"] = message
+            run["status"] = "error"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         _emit_progress(1, 1, message)
         return
     meta = meta_override if meta_override is not None else load_meta(episode["path"], lang)
@@ -1522,74 +1657,106 @@ def run_real_fill(run: dict, root, episode: dict,
                        f"{pname}: {entry.get('label', entry.get('key', ''))} ({entry.get('status', '')})")
 
     async def job():
-        ctx = await SESSION.ensure_context(settings)
-        _record_browser_info(run, settings, log, lang)
+        async with _session_job_lock():
+            ctx = await SESSION.ensure_context(settings)
+            _record_browser_info(run, settings, log, lang)
 
-        controller = pacing.PacingController(
-            profile=profile,
-            engine=SESSION.effective_engine,
-            humanize=bool(getattr(settings, "humanize", True)),
-        )
-        sem = asyncio.Semaphore(max_conc)
+            controller = pacing.PacingController(
+                profile=profile,
+                engine=SESSION.effective_engine,
+                humanize=bool(getattr(settings, "humanize", True)),
+            )
+            sem = asyncio.Semaphore(max_conc)
 
-        async def one(card):
-            platform = PLATFORMS[card["id"]]
-            async with sem:
-                page = SESSION.pages.get(card["id"])
-                if page is None or page.is_closed():
-                    page = await ctx.new_page()
-                    SESSION.pages[card["id"]] = page
-                await controller.before_platform(platform.id, page)
-                steps = card.setdefault("steps", [])
-                try:
-                    await _fill_platform(
-                        page,
-                        platform,
-                        episode,
-                        meta,
-                        log,
-                        run["debug"],
-                        lang,
-                        steps_out=steps,
-                        on_step=on_step,
-                        pacing_ctrl=controller,
-                        card=card,
-                        auto_resume=auto_resume,
-                    )
-                finally:
-                    controller.mark_platform_done(platform.id)
+            async def one(card):
+                platform = PLATFORMS[card["id"]]
+                async with sem:
+                    try:
+                        page = SESSION.pages.get(card["id"])
+                        if page is None or page.is_closed():
+                            page = await ctx.new_page()
+                            SESSION.pages[card["id"]] = page
+                        await controller.before_platform(platform.id, page)
+                        steps = card.setdefault("steps", [])
+                        try:
+                            await _fill_platform(
+                                page,
+                                platform,
+                                episode,
+                                meta,
+                                log,
+                                run["debug"],
+                                lang,
+                                steps_out=steps,
+                                on_step=on_step,
+                                pacing_ctrl=controller,
+                                card=card,
+                                auto_resume=auto_resume,
+                            )
+                        finally:
+                            controller.mark_platform_done(platform.id)
 
-                if card.get("status_key") == "needs_human":
-                    card["status"] = status_text("needs_human", lang)
-                    log(pick(
-                        lang,
-                        f"已暂停：{card['status']}。请在前台浏览器标签页处理后重试。",
-                        f"Paused: {card['status']}. Handle it in the front tab, then retry.",
-                    ), platform.localized_name(lang))
-                    return
+                        if card.get("status_key") == "needs_human":
+                            with REGISTRY._lock:
+                                card["status"] = status_text("needs_human", lang)
+                            log(pick(
+                                lang,
+                                f"已暂停：{card['status']}。请在前台浏览器标签页处理后重试。",
+                                f"Paused: {card['status']}. Handle it in the front tab, then retry.",
+                            ), platform.localized_name(lang))
+                            return
 
-                critical = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
-                               for s in card["steps"])
-                card["status_key"] = "failed" if critical else "pending"
-                card["status"] = status_text(card["status_key"], lang)
-                log(pick(lang,
-                         f"完成：{card['status']}。页面保持打开，检查无误后请你自己点发布。",
-                         f"Done: {card['status']}. The page stays open; "
-                         f"click Publish yourself after checking."),
-                    platform.localized_name(lang))
+                        critical = any(s["status"] == "fail" and s["kind"] in CRITICAL_KINDS
+                                       for s in card["steps"])
+                        with REGISTRY._lock:
+                            card["status_key"] = "failed" if critical else "pending"
+                            card["status"] = status_text(card["status_key"], lang)
+                        log(pick(lang,
+                                 f"完成：{card['status']}。页面保持打开，检查无误后请你自己点发布。",
+                                 f"Done: {card['status']}. The page stays open; "
+                                 f"click Publish yourself after checking."),
+                            platform.localized_name(lang))
+                    except Exception as exc:
+                        err_note = pick(lang, f"填写异常：{exc}", f"Fill error: {exc}")
+                        log(err_note, platform.localized_name(lang))
+                        with REGISTRY._lock:
+                            card.setdefault("steps", []).append({
+                                "key": "error",
+                                "label": pick(lang, "异常", "Error"),
+                                "kind": "env",
+                                "status": "fail",
+                                "note": err_note,
+                            })
+                            card["status_key"] = "failed"
+                            card["status"] = status_text("failed", lang)
 
-        if max_conc > 1:
-            await asyncio.gather(*(one(c) for c in run["platforms"]))
-        else:
-            for card in run["platforms"]:
-                await one(card)
+            if max_conc > 1:
+                await asyncio.gather(*(one(c) for c in run["platforms"]),
+                                     return_exceptions=True)
+            else:
+                for card in run["platforms"]:
+                    await one(card)
 
     try:
         SESSION.submit(job)
     except Exception as exc:
         err_msg = pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}")
         log(err_msg)
-        run["status"] = "error"
+        with REGISTRY._lock:
+            for card in run["platforms"]:
+                if card.get("status_key") == "running":
+                    card["status_key"] = "failed"
+                    card["status"] = status_text("failed", lang)
+                    card.setdefault("steps", []).append({
+                        "key": "launch",
+                        "label": pick(lang, "启动浏览器", "Browser launch"),
+                        "kind": "env",
+                        "status": "fail",
+                        "note": err_msg,
+                    })
+            run["error"] = err_msg
+            run["status"] = "error"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         _emit_progress(max(done_units[0] + 1, total_units), total_units, err_msg)
         return
     _finish_run(run, root)
@@ -1620,35 +1787,45 @@ def retry_platform_real(run: dict, root, episode: dict, platform_id: str,
             )
             pname = PLATFORMS[platform_id].localized_name(lang) if platform_id in PLATFORMS else platform_id
             log(msg, pname)
-            for card in cards:
-                card["status_key"] = "needs_human"
-                card["status"] = status_text("needs_human", lang)
-                card["cooldown_until"] = until
-                card["retry_refused"] = {
-                    "reason": "cooldown_active",
-                    "cooldown_until": until,
-                    "remaining_seconds": rem,
-                    "message": msg,
-                }
-            run["status"] = "error"
-            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            with REGISTRY._lock:
+                for card in cards:
+                    card["status_key"] = "needs_human"
+                    card["status"] = status_text("needs_human", lang)
+                    card["cooldown_until"] = until
+                    card["retry_refused"] = {
+                        "reason": "cooldown_active",
+                        "cooldown_until": until,
+                        "remaining_seconds": rem,
+                        "message": msg,
+                    }
+                run["error"] = msg
+                run["status"] = "error"
+                run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
             return
 
-    sub = dict(run)
-    sub["platforms"] = cards
-    for card in sub["platforms"]:
-        card["status_key"] = "running"
-        card["status"] = status_text("running", lang)
-        card["steps"] = []
-        card.pop("retry_refused", None)
-        card.pop("challenge", None)
-        card.pop("waiting", None)
-        card.pop("cooldown_until", None)
+    with REGISTRY._lock:
+        sub = dict(run)
+        sub["platforms"] = cards
+        sub.pop("error", None)
+        run.pop("error", None)
+        for card in sub["platforms"]:
+            card["status_key"] = "running"
+            card["status"] = status_text("running", lang)
+            card["steps"] = []
+            card.pop("retry_refused", None)
+            card.pop("challenge", None)
+            card.pop("waiting", None)
+            card.pop("cooldown_until", None)
     run_real_fill(sub, root, episode, meta_override=meta_override)
-    run["status"] = sub["status"]
-    run["finished_at"] = sub.get("finished_at")
-    if "browser_info" in sub:
-        run["browser_info"] = sub["browser_info"]
+    with REGISTRY._lock:
+        run["status"] = sub["status"]
+        run["finished_at"] = sub.get("finished_at")
+        if sub.get("error"):
+            run["error"] = sub["error"]
+        else:
+            run.pop("error", None)
+        if "browser_info" in sub:
+            run["browser_info"] = sub["browser_info"]
 
 
 def check_login(run: dict, platform_ids, on_progress=None) -> None:
@@ -1667,9 +1844,12 @@ def check_login(run: dict, platform_ids, on_progress=None) -> None:
     ok, message = playwright_status(lang)
     if not ok:
         log(message)
-        run["login_results"] = {pid: {"logged_in": None, "note": message}
-                                for pid in platform_ids}
-        run["status"] = "error"
+        with REGISTRY._lock:
+            run["login_results"] = {pid: {"logged_in": None, "note": message}
+                                    for pid in platform_ids}
+            run["error"] = message
+            run["status"] = "error"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         _emit_progress(1, 1, message)
         return
 
@@ -1677,71 +1857,90 @@ def check_login(run: dict, platform_ids, on_progress=None) -> None:
     total = max(1, len(platform_ids))
 
     async def job():
-        ctx = await SESSION.ensure_context(settings)
-        _record_browser_info(run, settings, log, lang)
-        for idx, pid in enumerate(platform_ids, start=1):
-            platform = PLATFORMS[pid]
-            page = SESSION.pages.get(pid)
-            if page is None or page.is_closed():
-                page = await ctx.new_page()
-                SESSION.pages[pid] = page
-            await pacing.bring_page_to_front(page)
-            try:
-                await page.goto(platform.upload_url,
-                                wait_until="domcontentloaded", timeout=60000)
-                await page.wait_for_timeout(2500)
+        async with _session_job_lock():
+            ctx = await SESSION.ensure_context(settings)
+            _record_browser_info(run, settings, log, lang)
+            for idx, pid in enumerate(platform_ids, start=1):
+                platform = PLATFORMS[pid]
+                page = SESSION.pages.get(pid)
+                if page is None or page.is_closed():
+                    page = await ctx.new_page()
+                    SESSION.pages[pid] = page
+                await pacing.bring_page_to_front(page)
                 try:
-                    text = await page.inner_text("body", timeout=5000)
-                except Exception:
-                    text = ""
-                verdict = classify_login(page.url, text, platform.login_markers)
-                hit = await challenge.detect(page, platform, lang=lang)
-                notes = {True: pick(lang, "疑似未登录：请在打开的浏览器里扫码/登录",
-                                    "Probably signed out: sign in in the opened browser"),
-                         False: pick(lang, "看起来已登录（启发式判断，以页面实际为准）",
-                                     "Looks signed in (heuristic; trust the page itself)"),
-                         None: pick(lang, "登录状态未知", "Sign-in state unknown")}
-                entry = {
-                    "logged_in": None if verdict is None else not verdict,
-                    "note": notes[verdict],
-                    "url": challenge.redact_url(page.url),
-                }
-                if hit is not None and hit.kind != "login_wall":
-                    entry["challenge"] = hit.kind
-                    entry["note"] = f"{entry['note']} ({hit.detail})"
-                run["login_results"][pid] = entry
-                log(entry["note"], platform.localized_name(lang))
-                _emit_progress(idx, total,
-                               f"{platform.localized_name(lang)}: {entry['note']}")
-            except Exception as exc:
-                note = pick(lang, f"页面打不开：{exc}",
-                            f"Could not open page: {exc}")
-                run["login_results"][pid] = {"logged_in": None, "note": note}
-                log(note, platform.localized_name(lang))
-                _emit_progress(idx, total,
-                               f"{platform.localized_name(lang)}: {note}")
+                    await page.goto(platform.upload_url,
+                                    wait_until="domcontentloaded", timeout=60000)
+                    await page.wait_for_timeout(2500)
+                    try:
+                        text = await page.inner_text("body", timeout=5000)
+                    except Exception:
+                        text = ""
+                    verdict = classify_login(page.url, text, platform.login_markers)
+                    hit = await challenge.detect(page, platform, lang=lang)
+                    notes = {True: pick(lang, "疑似未登录：请在打开的浏览器里扫码/登录",
+                                        "Probably signed out: sign in in the opened browser"),
+                             False: pick(lang, "看起来已登录（启发式判断，以页面实际为准）",
+                                         "Looks signed in (heuristic; trust the page itself)"),
+                             None: pick(lang, "登录状态未知", "Sign-in state unknown")}
+                    entry = {
+                        "logged_in": None if verdict is None else not verdict,
+                        "note": notes[verdict],
+                        "url": challenge.redact_url(page.url),
+                    }
+                    if hit is not None and hit.kind != "login_wall":
+                        entry["challenge"] = hit.kind
+                        entry["note"] = f"{entry['note']} ({hit.detail})"
+                    with REGISTRY._lock:
+                        run["login_results"][pid] = entry
+                    log(entry["note"], platform.localized_name(lang))
+                    _emit_progress(idx, total,
+                                   f"{platform.localized_name(lang)}: {entry['note']}")
+                except Exception as exc:
+                    note = pick(lang, f"页面打不开：{exc}",
+                                f"Could not open page: {exc}")
+                    with REGISTRY._lock:
+                        run["login_results"][pid] = {"logged_in": None, "note": note}
+                    log(note, platform.localized_name(lang))
+                    _emit_progress(idx, total,
+                                   f"{platform.localized_name(lang)}: {note}")
 
     try:
         SESSION.submit(job)
-        run["status"] = "done"
+        with REGISTRY._lock:
+            run["status"] = "done"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     except Exception as exc:
         err_msg = pick(lang, f"启动失败：{exc}", f"Failed to start: {exc}")
         log(err_msg)
-        run["status"] = "error"
+        with REGISTRY._lock:
+            results = run.setdefault("login_results", {})
+            for pid in platform_ids:
+                results.setdefault(pid, {"logged_in": None, "note": err_msg})
+            run["error"] = err_msg
+            run["status"] = "error"
+            run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         _emit_progress(total, total, err_msg)
 
 
 def bring_to_front(platform_id: str, lang="zh") -> dict:
-    """View: bring that platform's tab to the front."""
-    page = SESSION.pages.get(platform_id)
-    if page is None:
+    """View: bring that platform's tab to the front (thread-safe on browser loop)."""
+    if not SESSION.is_running():
         return {"ok": False, "message": pick(lang, "页面未打开",
                                              "Page is not open")}
+
     async def job():
+        page = SESSION.pages.get(platform_id)
+        if page is None or (callable(getattr(page, "is_closed", None)) and page.is_closed()):
+            SESSION.pages.pop(platform_id, None)
+            return None
         await page.bring_to_front()
         return page.url
+
     try:
-        url = SESSION.submit(job)
+        url = SESSION.submit(job, timeout=30)
+        if url is None:
+            return {"ok": False, "message": pick(lang, "页面未打开",
+                                                 "Page is not open")}
         name = PLATFORMS[platform_id].localized_name(lang)
         return {"ok": True,
                 "message": pick(lang, f"已切到{name}标签页",

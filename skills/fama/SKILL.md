@@ -10,7 +10,7 @@ description: >
 license: MIT
 metadata:
   author: takumixyz
-  version: "0.1.3-rc"
+  version: "0.1.3"
   source: https://github.com/takumixyz/multi-platform-publisher
 ---
 

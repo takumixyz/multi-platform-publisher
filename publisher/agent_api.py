@@ -36,7 +36,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import calibrate, engine
+from . import engine
 from .metadata import (clear_platform_override, load_meta,
                        resolve_for_platform, save_platform_override)
 from .platforms import (DEFAULT_PLATFORMS, PLATFORM_ORDER, PLATFORMS,
@@ -350,7 +350,12 @@ def browser_status_data(overrides: dict | None = None) -> tuple[dict, list[str]]
         settings_obj = mod.load_settings(overrides)
         cam_status = mod.camoucat_status()
         chrome_ok = bool(mod.chrome_available())
-        effective, fallback_reason = mod.resolve_engine(settings_obj)
+        try:
+            effective, fallback_reason = mod.resolve_engine(
+                settings_obj, cam_status=cam_status, chrome_ok=chrome_ok
+            )
+        except TypeError:
+            effective, fallback_reason = mod.resolve_engine(settings_obj)
         settings_dict = {
             "engine": settings_obj.engine,
             "identity": settings_obj.identity,
@@ -739,8 +744,7 @@ def workspace_switch(path=None, migrate=True) -> dict:
                              f"Folder does not exist: {path}",
                              {"root": str(target_p)})
         target = str(target_p.resolve())
-        cfg = engine.load_config()
-        current = cfg.get("root") or ""
+        current = engine.load_config().get("root") or ""
         migration = None
         if migrate and current and target != str(Path(current).expanduser().resolve()):
             try:
@@ -749,8 +753,10 @@ def workspace_switch(path=None, migrate=True) -> dict:
                 raise AgentError(ERR_INVALID_ARGUMENT,
                                  f"Migration rejected: {exc}",
                                  {"reason": str(exc)})
-        cfg["root"] = target
-        engine.save_config(cfg)
+        with engine._FILE_LOCK:
+            cfg = engine.load_config()
+            cfg["root"] = target
+            engine.save_config(cfg)
         return _ok("workspace_switch", {
             "root": target,
             "previous_root": current or None,
@@ -813,6 +819,7 @@ def selectors_set(platform_id=None, selectors=None, clear=None,
 def selectors_snapshots(platform_id=None) -> dict:
     """List saved Playwright failure snapshots available for inspection."""
     def run():
+        from . import calibrate
         pid = _platform_ids([platform_id])[0] if platform_id is not None else None
         snaps = calibrate.list_snapshots(platform_id=pid)
         return _ok("selectors_snapshots", {
@@ -827,6 +834,7 @@ def selectors_inspect(snapshot=None, html=None, platform_id=None,
                       step_key=None) -> dict:
     """Inspect snapshot HTML or raw HTML and suggest safe selector candidates."""
     def run():
+        from . import calibrate
         pid = _platform_ids([platform_id])[0] if platform_id is not None else None
         if html is not None and str(html).strip():
             report = calibrate.inspect_snapshot(
@@ -855,6 +863,7 @@ def selectors_test(platform_id=None, step_keys=None, lang="en",
     lang = _lang(lang)
 
     def run():
+        from . import calibrate
         pid = _platform_ids([platform_id] if platform_id else [])[0]
         if step_keys is None:
             keys = None
@@ -1031,13 +1040,19 @@ def _load_agent_runs(root_path: Path) -> dict:
     return {}
 
 
+_AGENT_RUNS_MAX = 500
+
+
 def _record_agent_run(root_path: Path, key: str, record: dict) -> None:
-    runs = _load_agent_runs(root_path)
-    runs[key] = record
-    f = _agent_runs_file(root_path)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(runs, ensure_ascii=False, indent=2),
-                 encoding="utf-8")
+    with engine._FILE_LOCK:
+        runs = _load_agent_runs(root_path)
+        runs[key] = record
+        while len(runs) > _AGENT_RUNS_MAX:
+            oldest = next(iter(runs))
+            if oldest == key:
+                break
+            runs.pop(oldest, None)
+        engine.write_json_atomic(_agent_runs_file(root_path), runs)
 
 
 load_agent_runs = _load_agent_runs
@@ -1087,21 +1102,22 @@ def browser_set(engine_name=None, identity=None, pacing=None, cdp_url=None,
             raise AgentError(
                 ERR_INVALID_ARGUMENT,
                 "Provide at least one of engine, identity, pacing, cdp_url, or auto_resume")
-        cfg = engine.load_config()
-        if "engine" in clean:
-            cfg["browser_engine"] = clean["engine"]
-        if "identity" in clean:
-            cfg["camoucat_identity"] = clean["identity"]
-        if "pacing" in clean:
-            cfg["pacing"] = clean["pacing"]
-        if "cdp_url" in clean:
-            cfg["cdp_url"] = clean["cdp_url"]
-        if "auto_resume" in clean:
-            cfg["auto_resume_after_verify"] = clean["auto_resume"]
-            if clean["auto_resume"]:
-                cfg["auto_resume_accepted_at"] = (
-                    datetime.now().astimezone().isoformat(timespec="seconds"))
-        engine.save_config(cfg)
+        with engine._FILE_LOCK:
+            cfg = engine.load_config()
+            if "engine" in clean:
+                cfg["browser_engine"] = clean["engine"]
+            if "identity" in clean:
+                cfg["camoucat_identity"] = clean["identity"]
+            if "pacing" in clean:
+                cfg["pacing"] = clean["pacing"]
+            if "cdp_url" in clean:
+                cfg["cdp_url"] = clean["cdp_url"]
+            if "auto_resume" in clean:
+                cfg["auto_resume_after_verify"] = clean["auto_resume"]
+                if clean["auto_resume"]:
+                    cfg["auto_resume_accepted_at"] = (
+                        datetime.now().astimezone().isoformat(timespec="seconds"))
+            engine.save_config(cfg)
         data, warnings = browser_status_data()
         if clean.get("identity") == "rotate" and ROTATE_IDENTITY_WARNING not in warnings:
             warnings.append(ROTATE_IDENTITY_WARNING)

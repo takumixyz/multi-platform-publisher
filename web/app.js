@@ -2,18 +2,32 @@
 const $ = (id) => document.getElementById(id);
 const state = {
   root: "", episodes: [], platforms: [], selectedId: null,
-  runId: null, pollTimer: null, parallel: true,
+  runId: null, pollTimer: null, pollGen: 0, parallel: true,
   loginToastShownFor: null,
   included: null,          // Set<platformId>: platforms taking part in filling (independent of the edit selection)
   detail: null,            // episode detail returned by /api/episode
   detailPid: null, detailValues: null, detailInitial: null,
+  savingDetail: false,
   drafts: {},              // pid -> {values, initial} unsaved drafts (kept across platform switches)
+  linksEpisodeId: null,
   fillToastShownFor: null,
   browser: null,           // GET /api/browser payload
   installRunId: null,
   installPollTimer: null,
+  installPollGen: 0,
   waitingSince: {},        // `${runId}:${pid}` -> epoch ms when challenge waiting started
+  lastRunRenderKey: null,  // diff key to avoid rebuilding progress DOM when unchanged
+  currentRunId: null,
+  refreshSeq: 0,
+  detailSeq: 0,
+  detailPromise: null,
+  detailPromiseKey: null,
+  validateSeq: 0,
+  browserSeq: 0,
+  calibSeq: 0,
+  calibInspectSeq: 0,
 };
+let closeSettingsModalFn = null;
 
 
 /* ------------------------------------------------------------ i18n (en default, zh toggle, persisted) */
@@ -366,9 +380,33 @@ const avatar = (p, cls = "") => {
   const color = p.color || "#6f6c63";
   const letter = p.letter || (pName(p) || "?").slice(0, 1);
   const icon = p.icon || `/icons/${p.id}.svg`;
-  return `<span class="avatar ${cls}" style="background:linear-gradient(160deg, color-mix(in srgb, ${color} 62%, white), ${color} 58%, color-mix(in srgb, ${color} 82%, black))"><img class="avatar-icon" src="${esc(icon)}" alt="" onerror="this.remove()">${esc(letter)}</span>`;
+  return `<span class="avatar ${cls}" style="background:${color};background-image:linear-gradient(160deg, color-mix(in srgb, ${color} 62%, white), ${color} 58%, color-mix(in srgb, ${color} 82%, black))"><img class="avatar-icon" src="${esc(icon)}" alt="" onload="this.parentElement.classList.add('has-icon')" onerror="this.remove()"><span class="avatar-letter">${esc(letter)}</span></span>`;
 };
 const platformColor = (p) => p.color || "#6f6c63";
+
+async function copyText(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {
@@ -377,8 +415,17 @@ async function api(path, body) {
   };
   const url = body === undefined
     ? path + (path.includes("?") ? "&" : "?") + "lang=" + lang : path;
-  const res = await fetch(url, opts);
-  return res.json();
+  try {
+    const res = await fetch(url, opts);
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { ok: false, message: `HTTP ${res.status}` };
+    }
+  } catch (err) {
+    return { ok: false, networkError: true, message: (err && err.message) || "Network error" };
+  }
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -425,9 +472,16 @@ const toastError = (m) => toast(m, "error", 6000);
 
 /* ------------------------------------------------------------ rendering */
 function renderState(data) {
+  if (!data || !data.ok) {
+    if (data && data.message) toastError(data.message);
+    return;
+  }
+  const prevRoot = state.root;
+  const prevSelectedId = state.selectedId;
   state.root = data.root || "";
   state.episodes = data.episodes || [];
   state.platforms = data.platforms || state.platforms;
+  const rootChanged = prevRoot !== state.root;
   $("root-name").textContent = data.root_name || t("notSetParen");
   $("root-path").textContent = state.root || t("notSet");
   $("set-root-path").textContent = state.root || t("notSet");
@@ -438,8 +492,32 @@ function renderState(data) {
     ? t("pwNote")
     : (pw.message || "");
   if (data.browser) renderBrowserStatus(data.browser);
-  if (!state.episodes.find((e) => e.id === state.selectedId)) {
+  if (rootChanged || !state.episodes.find((e) => e.id === state.selectedId)) {
     state.selectedId = state.episodes.length ? state.episodes[0].id : null;
+  }
+  if (rootChanged || state.selectedId !== prevSelectedId) {
+    state.detailSeq += 1;
+    state.validateSeq += 1;
+    state.detail = null;
+    state.drafts = {};
+    state.detailValues = null;
+    state.detailInitial = null;
+    state.linksEpisodeId = null;
+    if (!$("sheet").classList.contains("hidden") &&
+        (!$("links-card").classList.contains("hidden") || !$("validate-card").classList.contains("hidden"))) {
+      closeSheet();
+    }
+    $("validate-result").innerHTML = "";
+    if (state.selectedId !== null) {
+      $("detail-content").innerHTML = `<div class="detail-empty"><p>${esc(t("loading"))}</p></div>`;
+    }
+  } else {
+    Object.keys(state.drafts).forEach((pid) => {
+      const d = state.drafts[pid];
+      if (!d || !d.values || JSON.stringify(d.values) === d.initial) {
+        delete state.drafts[pid];
+      }
+    });
   }
   if (!state.included) {
     state.included = new Set(state.platforms.filter((p) => p.default).map((p) => p.id));
@@ -447,7 +525,7 @@ function renderState(data) {
   renderEpisodes();
   renderPlatforms();
   renderCurrent();
-  loadHistory();
+  if (!$("history-block").classList.contains("hidden")) loadHistory();
   loadDetail();
 }
 
@@ -471,11 +549,23 @@ function renderEpisodes() {
   const pick = (el) => {
     if (el.dataset.id === state.selectedId) return;
     state.selectedId = el.dataset.id;
+    state.detailSeq += 1;
+    state.validateSeq += 1;
     state.detail = null;
     state.drafts = {};
     state.detailValues = null;
+    state.detailInitial = null;
+    state.linksEpisodeId = null;
+    if (!$("sheet").classList.contains("hidden") &&
+        (!$("links-card").classList.contains("hidden") || !$("validate-card").classList.contains("hidden"))) {
+      closeSheet();
+    }
     $("validate-result").innerHTML = "";
-    renderEpisodes(); renderCurrent(); renderPlatforms();
+    $("detail-content").innerHTML = `<div class="detail-empty"><p>${esc(t("loading"))}</p></div>`;
+    renderEpisodes();
+    const refocused = box.querySelector(`.episode[data-id="${CSS.escape(state.selectedId)}"]`);
+    if (refocused) refocused.focus();
+    renderCurrent(); renderPlatforms();
     loadDetail();
   };
   box.querySelectorAll(".episode").forEach((el) => {
@@ -514,9 +604,19 @@ const draftDirty = (pid) => {
 
 function renderPlatforms() {
   if (!state.platforms.length) return;
+  const groupsEl = $("platform-groups");
+  const active = document.activeElement;
+  let restoreSelector = null;
+  if (active && groupsEl.contains(active)) {
+    if (active.dataset && active.dataset.include) {
+      restoreSelector = `[data-include="${CSS.escape(active.dataset.include)}"]`;
+    } else if (active.dataset && active.dataset.pid) {
+      restoreSelector = `.prow[data-pid="${CSS.escape(active.dataset.pid)}"]`;
+    }
+  }
   const groups = {};
   state.platforms.forEach((p) => { const g = loc(p, "group"); (groups[g] = groups[g] || []).push(p); });
-  $("platform-groups").innerHTML = Object.entries(groups).map(([group, ps]) => `
+  groupsEl.innerHTML = Object.entries(groups).map(([group, ps]) => `
     <div class="group-name">${esc(t("groupPlatforms", { group }))} <span class="group-count">${String(ps.length).padStart(2, "0")}</span></div>
     <div class="platform-rows">${ps.map((p) => {
       const on = state.included.has(p.id);
@@ -550,6 +650,7 @@ function renderPlatforms() {
       selectPlatform(el.dataset.pid);
     });
     el.addEventListener("keydown", (e) => {
+      if (e.target.closest("[data-include]")) return;
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectPlatform(el.dataset.pid); }
     });
   });
@@ -561,6 +662,10 @@ function renderPlatforms() {
       renderPlatforms();
       if (state.detailPid === pid) renderDetailInclude();
     }));
+  if (restoreSelector) {
+    const target = groupsEl.querySelector(restoreSelector);
+    if (target) target.focus();
+  }
   renderSelectedCount();
 }
 
@@ -586,13 +691,16 @@ function renderAssets() {
   const d = state.detail;
   if (!d) { box.innerHTML = `<span class="assets-loading">${t("loading")}</span>`; return; }
   const v = d.assets.video;
-  const coverTiles = d.assets.covers.filter((c) => c.ratio !== "any").map((c) => `
+  const coverTiles = d.assets.covers.filter((c) => c.ratio !== "any").map((c) => {
+    const pretty = c.ratio.replace("x", ":");
+    return `
     <figure class="asset-cover ratio-${c.ratio} ${c.url ? "" : "missing"}"
             title="${c.url ? esc(c.name) : t("missingCoverFile", { ratio: c.ratio })}">
-      ${c.url ? `<img src="${esc(c.url)}" alt="${t("coverAlt", { ratio: c.ratio.replace("x", ":") })}">`
-              : `<span class="asset-missing">${t("missingCoverRatio", { ratio: c.ratio.replace("x", ":") })}</span>`}
-      <figcaption>${c.ratio.replace("x", ":")}</figcaption>
-    </figure>`).join("");
+      ${c.url ? `<img src="${esc(c.url)}" alt="${t("coverAlt", { ratio: pretty })}">`
+              : `<span class="asset-missing">${esc(t("missing"))}</span>`}
+      <figcaption>${pretty}</figcaption>
+    </figure>`;
+  }).join("");
   box.innerHTML = `
     <div class="asset-video">
       <span class="asset-video-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="5" width="15" height="14" rx="3"/><path d="M17.5 10.5 21.5 8v8l-4-2.5" fill="currentColor" stroke="none"/></svg></span>
@@ -631,22 +739,56 @@ function renderCurrent() {
   renderAssets();
 }
 
-async function loadDetail() {
-  if (state.selectedId === null) { state.detail = null; renderAssets(); return; }
-  const forId = state.selectedId;
-  const data = await api(`/api/episode?episode_id=${encodeURIComponent(forId)}`);
-  if (state.selectedId !== forId) return;   // episode switched meanwhile; drop the stale result
-  if (!data.ok) { toastError(data.message); return; }
-  state.detail = data;
-  renderAssets();
-  if (!state.detailPid || !state.platforms.find((p) => p.id === state.detailPid)) {
-    const first = state.platforms.find((p) => state.included.has(p.id)) || state.platforms[0];
-    state.detailPid = first ? first.id : null;
+function loadDetail() {
+  if (state.selectedId === null) {
+    state.detailSeq += 1;
+    state.detailPromise = null;
+    state.detailPromiseKey = null;
+    state.detail = null;
     state.detailValues = null;
+    state.detailInitial = null;
+    renderAssets();
+    $("detail-content").innerHTML = `<div class="detail-empty"><p>${esc(t("noPlatformSelected"))}</p></div>`;
+    return Promise.resolve();
   }
-  if (state.detailPid && !state.detailValues) initDetailValues(state.detailPid);
-  renderPlatforms();
-  renderDetail();
+  const forId = state.selectedId;
+  const forRoot = state.root;
+  const key = `${forRoot}\0${forId}\0${lang}`;
+  const seq = ++state.detailSeq;
+  const promise = (async () => {
+    const data = await api(`/api/episode?episode_id=${encodeURIComponent(forId)}`);
+    if (seq !== state.detailSeq || state.selectedId !== forId || state.root !== forRoot) return;   // episode/workspace switched or superseded
+    if (!data.ok) {
+      toastError(data.message);
+      if (!state.detail) {
+        $("detail-content").innerHTML = `<div class="detail-empty"><p>${esc(t("noPlatformSelected"))}</p></div>`;
+      }
+      return;
+    }
+    state.detail = data;
+    renderAssets();
+    if (!state.detailPid || !state.platforms.find((p) => p.id === state.detailPid)) {
+      const first = state.platforms.find((p) => state.included.has(p.id)) || state.platforms[0];
+      state.detailPid = first ? first.id : null;
+      state.detailValues = null;
+      state.detailInitial = null;
+    } else if (!detailDirty()) {
+      state.detailValues = null;
+      state.detailInitial = null;
+    }
+    if (state.detailPid && !state.detailValues) initDetailValues(state.detailPid);
+    renderPlatforms();
+    renderDetail();
+  })();
+  state.detailPromise = promise;
+  state.detailPromiseKey = key;
+  promise.finally(() => {
+    if (state.detailPromise === promise) {
+      state.detailPromise = null;
+      state.detailPromiseKey = null;
+    }
+  });
+  return promise;
 }
 
 /* Segmented control (fill mode) */
@@ -664,7 +806,13 @@ bindSegmented("seg-parallel", (v) => {
 });
 
 /* ------------------------------------------------------------ actions */
-async function refresh() { renderState(await api("/api/state")); }
+async function refresh() {
+  const seq = ++state.refreshSeq;
+  const data = await api("/api/state");
+  if (seq !== state.refreshSeq) return null;
+  renderState(data);
+  return data;
+}
 
 $("btn-refresh").addEventListener("click", async () => {
   await refresh();
@@ -684,6 +832,7 @@ async function switchRoot(path, migrate) {
   const data = await api("/api/root", { path, migrate });
   if (!data.ok) return toastError(data.message);
   $("root-editor").classList.add("hidden");
+  state.refreshSeq += 1;
   renderState(data);
   const m = data.migration;
   if (m) {
@@ -697,9 +846,11 @@ async function switchRoot(path, migrate) {
     toast(t("scannedN", { n: data.episodes.length }), "success");
   }
 }
+let workspaceCloseTimer = null;
 function requestRootSwitch(path) {
   if (!path || path === state.root) return;
   if (!state.root) return switchRoot(path, false);
+  clearTimeout(workspaceCloseTimer);
   pendingRoot = path;
   $("workspace-intro").textContent = t("workspaceSwitchIntro", { to: path });
   const check = $("workspace-migrate-check");
@@ -715,11 +866,12 @@ function updateWorkspaceSub() {
     : t("workspaceNoMigrateSub");
 }
 function closeWorkspaceModal() {
+  clearTimeout(workspaceCloseTimer);
   $("workspace-modal").classList.remove("open");
-  setTimeout(() => {
+  workspaceCloseTimer = setTimeout(() => {
     $("workspace-modal").classList.add("hidden");
     $("workspace-backdrop").classList.add("hidden");
-  }, 200);
+  }, 240);
   pendingRoot = "";
 }
 $("workspace-migrate-check").addEventListener("change", updateWorkspaceSub);
@@ -734,19 +886,21 @@ $("workspace-confirm").addEventListener("click", async () => {
 $("btn-root-save").addEventListener("click", () =>
   requestRootSwitch($("root-input").value.trim()));
 $("btn-settings-root").addEventListener("click", () => {
-  closeSheet();
+  if (typeof closeSettingsModalFn === "function") closeSettingsModalFn();
   const ed = $("root-editor");
   ed.classList.remove("hidden");
   $("root-input").focus();
   $("root-input").select();
 });
 $("root-input").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter") $("btn-root-save").click();
 });
 $("btn-sample").addEventListener("click", async () => {
   const data = await api("/api/make-sample", {});
   if (!data.ok) return toastError(data.message);
   $("root-editor").classList.add("hidden");
+  state.refreshSeq += 1;
   renderState(data);
   toast(t("exampleLoaded"), "success");
 });
@@ -759,14 +913,17 @@ $("btn-select-none").addEventListener("click", () => {
   renderPlatforms();
 });
 
+let sheetCloseTimer = null;
 function openSheet(title) {
+  clearTimeout(sheetCloseTimer);
   $("sheet-title").textContent = title;
   $("sheet").classList.remove("hidden");
   requestAnimationFrame(() => $("sheet").classList.add("open"));
 }
 function closeSheet() {
+  clearTimeout(sheetCloseTimer);
   $("sheet").classList.remove("open");
-  setTimeout(() => $("sheet").classList.add("hidden"), 200);
+  sheetCloseTimer = setTimeout(() => $("sheet").classList.add("hidden"), 240);
 }
 $("btn-sheet-back").addEventListener("click", closeSheet);
 document.addEventListener("keydown", (e) => {
@@ -776,12 +933,20 @@ document.addEventListener("keydown", (e) => {
 function showSheetSection(id) {
   ["progress-section", "links-card", "validate-card"].forEach((x) =>
     $(x).classList.toggle("hidden", x !== id));
+  if (id !== "progress-section") {
+    $("log-card").classList.add("hidden");
+    $("progress-state").classList.add("hidden");
+  }
 }
 
 $("btn-validate").addEventListener("click", async () => {
   if (state.selectedId === null) return toastError(t("nothingSelected"));
+  const seq = ++state.validateSeq;
+  const forId = state.selectedId;
+  const forRoot = state.root;
   const data = await api("/api/validate",
-    { episode_id: state.selectedId, platforms: selectedPlatforms() });
+    { episode_id: forId, platforms: selectedPlatforms() });
+  if (seq !== state.validateSeq || state.selectedId !== forId || state.root !== forRoot) return;
   if (!data.ok) return toastError(data.message);
   const mark = { ok: "✓", warn: "!", error: "✗" };
   const checkDetails = new Set((data.checks || []).map((c) => c.detail || ""));
@@ -804,124 +969,204 @@ $("btn-validate").addEventListener("click", async () => {
         errors ? "error" : "success");
 });
 
+/* Event delegation on #progress-cards so clicks are never lost across polls. */
+$("progress-cards").addEventListener("click", async (e) => {
+  const viewBtn = e.target.closest("[data-view]");
+  if (viewBtn) {
+    const data = await api("/api/view", { platform: viewBtn.dataset.view });
+    toast(data.message, data.ok ? "" : "error");
+    return;
+  }
+  const retryBtn = e.target.closest("[data-retry]");
+  if (retryBtn && state.currentRunId) {
+    const rid = state.currentRunId;
+    const data = await api("/api/retry", { run_id: rid, platform: retryBtn.dataset.retry });
+    if (!data.ok) return toastError(data.message);
+    toast(t("retrying"));
+    pollRun(rid);
+  }
+});
+
+function _effectiveCardStatusKey(run, card) {
+  const raw = card.status_key || STATUS_KEY_BY_TEXT[card.status];
+  if (run.status !== "running" && raw === "running") return "failed";
+  return raw;
+}
+
+function _runStructureKey(run) {
+  return JSON.stringify({
+    lang,
+    id: run.id,
+    status: run.status,
+    error: run.error || "",
+    warnings: run.warnings || [],
+    platforms: (run.platforms || []).map((c) => ({
+      id: c.id,
+      status_key: _effectiveCardStatusKey(run, c),
+      status: c.status,
+      steps: c.steps,
+      challenge: c.challenge ? {
+        kind: c.challenge.kind,
+        detail: c.challenge.detail,
+        snapshot: c.challenge.snapshot,
+        waiting: !!c.challenge.waiting,
+      } : null,
+      waiting: !!c.waiting,
+      retry_refused: c.retry_refused ? c.retry_refused.message : null,
+    })),
+  });
+}
+
+function _updateWaitingCountdowns(run) {
+  (run.platforms || []).forEach((card) => {
+    const ch = card.challenge || null;
+    const waiting = !!(card.waiting || (ch && ch.waiting));
+    const waitKey = `${run.id}:${card.id}`;
+    if (!waiting) {
+      delete state.waitingSince[waitKey];
+      return;
+    }
+    const timeoutS = Number((ch && ch.timeout_s) || 600);
+    const startedMs = ch && ch.wait_started_at ? Date.parse(ch.wait_started_at) : NaN;
+    if (!Number.isNaN(startedMs)) {
+      state.waitingSince[waitKey] = startedMs;
+    } else if (!state.waitingSince[waitKey]) {
+      state.waitingSince[waitKey] = Date.now();
+    }
+    const elapsed = (Date.now() - state.waitingSince[waitKey]) / 1000;
+    const remain = (ch && typeof ch.wait_remaining_s === "number")
+      ? ch.wait_remaining_s
+      : Math.max(0, timeoutS - elapsed);
+    const codeEl = $("progress-cards").querySelector(`[data-wait-countdown="${CSS.escape(card.id)}"]`);
+    if (codeEl) codeEl.textContent = t("waitingCountdown", { time: fmtCountdown(remain) });
+  });
+}
+
 function renderRun(run) {
+  state.currentRunId = run.id;
   $("progress-section").classList.remove("hidden");
   $("progress-title").textContent = run.episode_name || t("loginStatus");
   const time = run.finished_at ? run.finished_at.slice(11, 19) : "";
   $("progress-state").classList.remove("hidden");
   $("progress-state").textContent =
-    run.status === "running" ? t("filling") : t("finishedAt", { time });
+    run.status === "running"
+      ? t("filling")
+      : (time ? t("finishedAt", { time }) : (run.status === "error" ? t("statusFailed") : t("finishedAt", { time: "" })));
   $("btn-fill").disabled = run.status === "running";
   const runWarnEl = $("run-warnings");
   if (runWarnEl) {
-    const rWarnings = run.warnings || [];
-    if (rWarnings.length) {
-      runWarnEl.classList.remove("hidden");
-      runWarnEl.innerHTML = rWarnings.map((w) =>
-        `<div class="preflight-item"><span>!</span><span>${esc(w)}</span></div>`).join("");
-    } else {
-      runWarnEl.classList.add("hidden");
-      runWarnEl.innerHTML = "";
+    const rWarnings = [...(run.warnings || [])];
+    if (run.error && !rWarnings.includes(run.error)) rWarnings.unshift(run.error);
+    const warnKey = JSON.stringify(rWarnings);
+    if (runWarnEl.dataset.warnKey !== warnKey) {
+      runWarnEl.dataset.warnKey = warnKey;
+      if (rWarnings.length) {
+        runWarnEl.classList.remove("hidden");
+        runWarnEl.innerHTML = rWarnings.map((w) =>
+          `<div class="preflight-item"><span>!</span><span>${esc(w)}</span></div>`).join("");
+      } else {
+        runWarnEl.classList.add("hidden");
+        runWarnEl.innerHTML = "";
+      }
     }
   }
-  const mark = { done: "✓", skip: "–", fail: "✗" };
-  $("progress-cards").innerHTML = run.platforms.map((card) => {
-    const p = state.platforms.find((x) => x.id === card.id) || { id: card.id, name: card.name };
-    const skey = card.status_key || STATUS_KEY_BY_TEXT[card.status];
-    const cls = skey === "pending" ? "done"
-              : skey === "failed" ? "failed"
-              : skey === "needs_human" ? "needs-human"
-              : skey === "running" ? "running" : "";
-    const ch = card.challenge || null;
-    const waitKey = `${run.id}:${card.id}`;
-    let challengeHtml = "";
-    if (skey === "needs_human" || ch) {
-      const kind = (ch && ch.kind) || "";
-      const detail = (ch && ch.detail) || "";
-      const snap = (ch && ch.snapshot) || "";
-      const waiting = !!(card.waiting || (ch && ch.waiting));
-      let waitingHtml = "";
-      if (waiting) {
-        const timeoutS = Number((ch && ch.timeout_s) || 600);
-        const startedMs = ch && ch.wait_started_at ? Date.parse(ch.wait_started_at) : NaN;
-        if (!Number.isNaN(startedMs)) {
-          state.waitingSince[waitKey] = startedMs;
-        } else if (!state.waitingSince[waitKey]) {
-          state.waitingSince[waitKey] = Date.now();
+  const structKey = _runStructureKey(run);
+  if (structKey !== state.lastRunRenderKey) {
+    state.lastRunRenderKey = structKey;
+    const mark = { done: "✓", skip: "–", fail: "✗" };
+    $("progress-cards").innerHTML = (run.platforms || []).map((card) => {
+      const p = state.platforms.find((x) => x.id === card.id) || { id: card.id, name: card.name };
+      const skey = _effectiveCardStatusKey(run, card);
+      const displayCard = skey !== card.status_key ? { ...card, status_key: skey } : card;
+      const cls = skey === "pending" ? "done"
+                : skey === "failed" ? "failed"
+                : skey === "needs_human" ? "needs-human"
+                : skey === "running" ? "running" : "";
+      const ch = card.challenge || null;
+      const waitKey = `${run.id}:${card.id}`;
+      let challengeHtml = "";
+      if (skey === "needs_human" || ch) {
+        const kind = (ch && ch.kind) || "";
+        const detail = (ch && ch.detail) || "";
+        const snap = (ch && ch.snapshot) || "";
+        const waiting = !!(card.waiting || (ch && ch.waiting));
+        let waitingHtml = "";
+        if (waiting) {
+          const timeoutS = Number((ch && ch.timeout_s) || 600);
+          const startedMs = ch && ch.wait_started_at ? Date.parse(ch.wait_started_at) : NaN;
+          if (!Number.isNaN(startedMs)) {
+            state.waitingSince[waitKey] = startedMs;
+          } else if (!state.waitingSince[waitKey]) {
+            state.waitingSince[waitKey] = Date.now();
+          }
+          const elapsed = (Date.now() - state.waitingSince[waitKey]) / 1000;
+          const remain = (ch && typeof ch.wait_remaining_s === "number")
+            ? ch.wait_remaining_s
+            : Math.max(0, timeoutS - elapsed);
+          waitingHtml = `<div class="challenge-waiting">
+            <span>${esc(t("waitingAutoResume"))}</span>
+            <code data-wait-countdown="${esc(card.id)}">${esc(t("waitingCountdown", { time: fmtCountdown(remain) }))}</code>
+          </div>`;
+        } else {
+          delete state.waitingSince[waitKey];
         }
-        const elapsed = (Date.now() - state.waitingSince[waitKey]) / 1000;
-        const remain = (ch && typeof ch.wait_remaining_s === "number")
-          ? ch.wait_remaining_s
-          : Math.max(0, timeoutS - elapsed);
-        waitingHtml = `<div class="challenge-waiting">
-          <span>${esc(t("waitingAutoResume"))}</span>
-          <code>${esc(t("waitingCountdown", { time: fmtCountdown(remain) }))}</code>
+        const refusedMsg = card.retry_refused && card.retry_refused.message
+          ? `<div class="challenge-detail">${esc(card.retry_refused.message)}</div>`
+          : "";
+        const hint = kind === "browser_unsupported"
+          ? t("challengeBrowserUnsupportedHint")
+          : t("challengeActionHint");
+        challengeHtml = `<div class="challenge-box">
+          <div class="challenge-head">
+            ${kind ? `<span class="challenge-kind">${esc(challengeKindLabel(kind))}</span>` : ""}
+          </div>
+          ${waitingHtml}
+          ${detail ? `<div class="challenge-detail">${esc(detail)}</div>` : ""}
+          ${refusedMsg}
+          ${snap ? `<div class="challenge-snap">${esc(t("challengeSnapshot", { name: snap }))}</div>` : ""}
+          <div class="challenge-hint">${esc(hint)}</div>
+          <div class="challenge-actions">
+            <button class="btn outline small" data-view="${esc(card.id)}">${esc(t("viewTab"))}</button>
+            <button class="btn primary small" data-retry="${esc(card.id)}">${esc(t("retryAfterVerify"))}</button>
+          </div>
         </div>`;
       } else {
         delete state.waitingSince[waitKey];
       }
-      const refusedMsg = card.retry_refused && card.retry_refused.message
-        ? `<div class="challenge-detail">${esc(card.retry_refused.message)}</div>`
-        : "";
-      const hint = kind === "browser_unsupported"
-        ? t("challengeBrowserUnsupportedHint")
-        : t("challengeActionHint");
-      challengeHtml = `<div class="challenge-box">
-        <div class="challenge-head">
-          ${kind ? `<span class="challenge-kind">${esc(challengeKindLabel(kind))}</span>` : ""}
+      return `
+      <div class="platform-card ${cls}">
+        <div class="head">
+          ${avatar(p)}
+          <span class="pname">${esc(pName(p) || loc(card, "name"))}</span>
+          <span class="status ${esc(skey || "")}">${esc(statusLabel(displayCard))}</span>
+          <span class="btns">
+            <button class="btn ghost small" data-view="${esc(card.id)}">${t("view")}</button>
+            <button class="btn ghost small" data-retry="${esc(card.id)}" ${skey === "running" ? "disabled" : ""}>${t("retry")}</button>
+          </span>
         </div>
-        ${waitingHtml}
-        ${detail ? `<div class="challenge-detail">${esc(detail)}</div>` : ""}
-        ${refusedMsg}
-        ${snap ? `<div class="challenge-snap">${esc(t("challengeSnapshot", { name: snap }))}</div>` : ""}
-        <div class="challenge-hint">${esc(hint)}</div>
-        <div class="challenge-actions">
-          <button class="btn outline small" data-view="${esc(card.id)}">${esc(t("viewTab"))}</button>
-          <button class="btn primary small" data-retry="${esc(card.id)}">${esc(t("retryAfterVerify"))}</button>
+        ${challengeHtml}
+        <div class="steps">${(card.steps || []).map((s) => `
+          <div class="step ${s.status}">
+            <span class="mark">${mark[s.status] || "•"}</span>
+            <div class="min0">${esc(loc(s, "label"))}${s.status === "skip" ? t("skippedSuffix") : ""}
+              ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}</div>
+          </div>`).join("")}
         </div>
       </div>`;
-    } else {
-      delete state.waitingSince[waitKey];
-    }
-    return `
-    <div class="platform-card ${cls}">
-      <div class="head">
-        ${avatar(p)}
-        <span class="pname">${esc(pName(p) || loc(card, "name"))}</span>
-        <span class="status ${esc(skey || "")}">${esc(statusLabel(card))}</span>
-        <span class="btns">
-          <button class="btn ghost small" data-view="${esc(card.id)}">${t("view")}</button>
-          <button class="btn ghost small" data-retry="${esc(card.id)}">${t("retry")}</button>
-        </span>
-      </div>
-      ${challengeHtml}
-      <div class="steps">${card.steps.map((s) => `
-        <div class="step ${s.status}">
-          <span class="mark">${mark[s.status]}</span>
-          <div class="min0">${esc(loc(s, "label"))}${s.status === "skip" ? t("skippedSuffix") : ""}
-            ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}</div>
-        </div>`).join("")}
-      </div>
-    </div>`;
-  }).join("");
-  $("progress-cards").querySelectorAll("[data-view]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      const data = await api("/api/view", { platform: btn.dataset.view });
-      toast(data.message, data.ok ? "" : "error");
-    }));
-  $("progress-cards").querySelectorAll("[data-retry]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      const data = await api("/api/retry", { run_id: run.id, platform: btn.dataset.retry });
-      if (!data.ok) return toastError(data.message);
-      toast(t("retrying"));
-      pollRun(run.id);
-    }));
-  if ($("opt-debug").checked || run.log.length) {
+    }).join("");
+  } else {
+    _updateWaitingCountdowns(run);
+  }
+  const logs = run.log || [];
+  if ($("opt-debug").checked || logs.length) {
     $("log-card").classList.remove("hidden");
-    const problems = run.log.filter((l) => l.includes("✗")).length;
+    const problems = logs.filter((l) => l.includes("✗")).length;
     $("log-summary").textContent =
-      t("logSummary", { n: run.log.length, p: problems });
-    $("log-body").textContent = run.log.join("\n");
+      t("logSummary", { n: logs.length, p: problems });
+    const logText = logs.join("\n");
+    if ($("log-body").textContent !== logText) {
+      $("log-body").textContent = logText;
+    }
   }
   if (run.kind === "login" && run.status !== "running" &&
       state.loginToastShownFor !== run.id) {
@@ -930,17 +1175,23 @@ function renderRun(run) {
       const p = state.platforms.find((x) => x.id === pid);
       return `${p ? pName(p) : pid}: ${r.logged_in === null ? t("loginUnknown") : r.logged_in ? t("signedIn") : t("notSignedIn")}`;
     });
-    if (lines.length) toast(lines.join("\n"), "", 9000);
+    if (lines.length) toast(lines.join("\n"), run.status === "error" ? "error" : "", 9000);
+    else if (run.error) toastError(run.error);
   }
-  if (run.kind === "fill" && run.status !== "running" && run.finished_at &&
-      state.fillToastShownFor !== run.id + run.finished_at) {
-    state.fillToastShownFor = run.id + run.finished_at;
-    const keyOf = (c) => c.status_key || STATUS_KEY_BY_TEXT[c.status];
-    const ok = run.platforms.filter((c) => keyOf(c) === "pending").length;
-    const nh = run.platforms.filter((c) => keyOf(c) === "needs_human").length;
-    const bad = run.platforms.filter((c) => keyOf(c) === "failed").length;
-    if (nh) {
+  const fillDoneKey = run.id + ":" + (run.finished_at || run.status);
+  if (run.kind === "fill" && run.status !== "running" &&
+      state.fillToastShownFor !== fillDoneKey) {
+    state.fillToastShownFor = fillDoneKey;
+    const keyOf = (c) => _effectiveCardStatusKey(run, c);
+    const ok = (run.platforms || []).filter((c) => keyOf(c) === "pending").length;
+    const nh = (run.platforms || []).filter((c) => keyOf(c) === "needs_human").length;
+    const bad = (run.platforms || []).filter((c) => keyOf(c) === "failed").length;
+    if (run.status === "error" && !ok && !nh && run.error) {
+      toastError(run.error);
+    } else if (nh) {
       toast(t("fillSummaryNeedsHuman", { ok, nh, bad }), "error", 8000);
+    } else if (run.status === "error" && !bad) {
+      toastError(run.error || t("statusFailed"));
     } else {
       toast(bad ? t("fillSummaryBad", { ok, bad }) : t("fillSummaryOk", { ok }),
             bad ? "error" : "success", 7000);
@@ -950,19 +1201,51 @@ function renderRun(run) {
 
 function pollRun(runId) {
   state.runId = runId;
-  clearInterval(state.pollTimer);
+  state.lastRunRenderKey = null;
+  clearTimeout(state.pollTimer);
+  const myGen = ++state.pollGen;
+  let consecutiveErrors = 0;
   const tick = async () => {
+    if (myGen !== state.pollGen) return;
     const data = await api(`/api/run?id=${encodeURIComponent(runId)}`);
-    if (!data.ok) { clearInterval(state.pollTimer); return; }
+    if (myGen !== state.pollGen) return;
+    if (!data || !data.ok) {
+      consecutiveErrors += 1;
+      const retryable = !data || !!data.networkError;
+      if (consecutiveErrors >= 5 || !retryable) {
+        $("btn-fill").disabled = false;
+        const pState = $("progress-state");
+        if (pState && !pState.classList.contains("hidden")) {
+          pState.textContent = t("statusFailed");
+        }
+        $("progress-cards").querySelectorAll(".platform-card.running").forEach((cardEl) => {
+          cardEl.classList.remove("running");
+          cardEl.classList.add("failed");
+          const stEl = cardEl.querySelector(".status");
+          if (stEl) {
+            stEl.classList.remove("running");
+            stEl.classList.add("failed");
+            stEl.textContent = t("statusFailed");
+          }
+          const retryEl = cardEl.querySelector("[data-retry]");
+          if (retryEl) retryEl.disabled = false;
+        });
+        toastError((data && data.message) || "Network error");
+        return;
+      }
+      state.pollTimer = setTimeout(tick, 1200);
+      return;
+    }
+    consecutiveErrors = 0;
     renderRun(data.run);
     if (data.run.status !== "running") {
-      clearInterval(state.pollTimer);
       $("btn-fill").disabled = false;
-      loadHistory();
+      if (!$("history-block").classList.contains("hidden")) loadHistory();
+      return;
     }
+    state.pollTimer = setTimeout(tick, 600);
   };
   tick();
-  state.pollTimer = setInterval(tick, 600);
 }
 
 $("btn-fill").addEventListener("click", async () => {
@@ -1003,7 +1286,12 @@ $("btn-login").addEventListener("click", async () => {
 /* ------------------------------------------------------------ report links */
 $("btn-links").addEventListener("click", async () => {
   if (state.selectedId === null) return toastError(t("nothingSelected"));
-  const data = await api(`/api/links?episode_id=${encodeURIComponent(state.selectedId)}`);
+  const forId = state.selectedId;
+  const forRoot = state.root;
+  const data = await api(`/api/links?episode_id=${encodeURIComponent(forId)}`);
+  if (state.selectedId !== forId || state.root !== forRoot) return;
+  if (!data.ok) return toastError(data.message);
+  state.linksEpisodeId = forId;
   const links = data.links || {};
   $("links-form").innerHTML = state.platforms.map((p) => `
     <div class="link-row">
@@ -1030,23 +1318,25 @@ function renderSavedLinks(links) {
 }
 
 $("btn-links-save").addEventListener("click", async () => {
+  const targetId = state.linksEpisodeId;
+  if (targetId === null) return toastError(t("nothingSelected"));
   const links = {};
-  document.querySelectorAll(".link-input").forEach((el) => {
-    if (el.value.trim()) links[el.dataset.platform] = el.value.trim();
+  $("links-form").querySelectorAll(".link-input").forEach((el) => {
+    if (el.dataset.platform && el.value.trim()) links[el.dataset.platform] = el.value.trim();
   });
-  const data = await api("/api/links", { episode_id: state.selectedId, links, replace: true });
+  const data = await api("/api/links", { episode_id: targetId, links, replace: true });
   if (!data.ok) return toastError(data.message);
-  renderSavedLinks(data.links);
-  loadHistory();
+  if (state.linksEpisodeId === targetId) {
+    renderSavedLinks(data.links);
+  }
+  if (!$("history-block").classList.contains("hidden")) loadHistory();
   toast(t("saved"), "success");
 });
 
 /* ------------------------------------------------------------ log/history */
 $("btn-copy-log").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText($("log-body").textContent);
-    toast(t("copied"), "success");
-  } catch { toastError(t("copyFailed")); }
+  const ok = await copyText($("log-body").textContent);
+  ok ? toast(t("copied"), "success") : toastError(t("copyFailed"));
 });
 $("btn-toggle-log").addEventListener("click", () => {
   const body = $("log-body");
@@ -1104,8 +1394,9 @@ function fieldValue(pid, field) {
 
 function initDetailValues(pid) {
   const p = state.platforms.find((x) => x.id === pid);
+  if (!p || !state.detail) return;
   const draft = state.drafts[pid];
-  if (draft) {
+  if (draft && draft.values) {
     state.detailValues = draft.values;
     state.detailInitial = draft.initial;
     return;
@@ -1116,19 +1407,32 @@ function initDetailValues(pid) {
 }
 
 function stashDraft() {
-  if (state.detailPid && state.detailValues) {
+  if (!state.detailPid || !state.detailValues) return;
+  if (JSON.stringify(state.detailValues) !== state.detailInitial) {
     state.drafts[state.detailPid] =
       { values: state.detailValues, initial: state.detailInitial };
+  } else {
+    delete state.drafts[state.detailPid];
   }
 }
 
 function selectPlatform(pid) {
-  if (!state.detail) { toast(t("loading")); loadDetail(); return; }
+  if (!state.detail) {
+    toast(t("loading"));
+    state.detailPid = pid;
+    const key = `${state.root}\0${state.selectedId}\0${lang}`;
+    if (!state.detailPromise || state.detailPromiseKey !== key) {
+      loadDetail();
+    }
+    return;
+  }
   if (pid === state.detailPid) return;
   stashDraft();
   state.detailPid = pid;
   initDetailValues(pid);
   renderPlatforms();
+  const refocused = $("platform-groups").querySelector(`.prow[data-pid="${CSS.escape(pid)}"]`);
+  if (refocused) refocused.focus();
   renderDetail();
 }
 
@@ -1267,8 +1571,12 @@ function renderDetailInclude() {
 
 function renderDetail() {
   const pid = state.detailPid;
+  if (!state.detail || !pid) return;
   const p = state.platforms.find((x) => x.id === pid);
-  const r = state.detail.readiness[pid];
+  const r = state.detail.readiness && state.detail.readiness[pid];
+  if (!p || !r) return;
+  if (!state.detailValues) initDetailValues(pid);
+  if (!state.detailValues) return;
   const color = platformColor(p);
   const issues = r.issues.length
     ? `<div class="drawer-issues">${r.issues.map((i) =>
@@ -1322,6 +1630,7 @@ function renderDetail() {
     </div>`;
   renderDetailInclude();
   $("detail-revert").addEventListener("click", () => {
+    if (!state.detail) return;
     delete state.drafts[pid];
     state.detailValues = null;
     initDetailValues(pid);
@@ -1332,10 +1641,8 @@ function renderDetail() {
   $("detail-copy").addEventListener("click", async () => {
     const text = buildCopyText(pid, state.detailValues || {});
     if (!text) return toast(t("noCopy"));
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(t("copied"), "success");
-    } catch { toastError(t("copyFailed")); }
+    const ok = await copyText(text);
+    ok ? toast(t("copied"), "success") : toastError(t("copyFailed"));
   });
   $("detail-include").addEventListener("click", () => {
     state.included.has(pid) ? state.included.delete(pid) : state.included.add(pid);
@@ -1348,13 +1655,42 @@ function renderDetail() {
 
 function updateDetailDirty() {
   const dirty = detailDirty();
-  const row = document.querySelector(`.prow[data-pid="${state.detailPid}"] .draft-dot`);
-  if (dirty && !row) renderPlatforms();
-  if (!dirty && row) renderPlatforms();
+  const prow = document.querySelector(`.prow[data-pid="${CSS.escape(state.detailPid || "")}"]`);
+  if (prow) {
+    const line1 = prow.querySelector(".prow-line1");
+    const existingDot = line1 && line1.querySelector(".draft-dot");
+    if (dirty && line1 && !existingDot) {
+      const dot = document.createElement("span");
+      dot.className = "draft-dot";
+      dot.title = t("unsaved");
+      line1.appendChild(dot);
+    } else if (!dirty && existingDot) {
+      existingDot.remove();
+    }
+  }
   const badge = $("detail-dirty");
   if (badge) badge.classList.toggle("hidden", !dirty);
   const save = $("detail-save");
-  if (save) save.disabled = !dirty;
+  if (save) save.disabled = !dirty || state.savingDetail;
+}
+
+function _refreshChipsInPlace(editorEl, p, key) {
+  const arr = (state.detailValues && Array.isArray(state.detailValues[key])) ? state.detailValues[key] : [];
+  const prefix = (key === "tags" && ["douyin","xiaohongshu","shipinhao","kuaishou","weibo","zhihu","tiktok","instagram"].includes(p.id)) ? "#" : "";
+  const input = editorEl.querySelector("[data-chip-input]");
+  editorEl.querySelectorAll(".tag-chip").forEach((n) => n.remove());
+  arr.forEach((tag) => {
+    const span = document.createElement("span");
+    span.className = "tag-chip";
+    span.appendChild(document.createTextNode(prefix + tag + " "));
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.dataset.removeChip = tag;
+    rm.setAttribute("aria-label", t("removeChip", { t: tag }));
+    rm.textContent = "×";
+    span.appendChild(rm);
+    editorEl.insertBefore(span, input);
+  });
 }
 
 function bindDetailFields(p) {
@@ -1362,6 +1698,7 @@ function bindDetailFields(p) {
     const key = el.dataset.field;
     const field = p.fields.find((f) => f.key === key);
     el.addEventListener("input", () => {
+      if (!state.detailValues) return;
       state.detailValues[key] = el.type === "checkbox" ? el.checked : el.value;
       const counter = $("detail-content").querySelector(`[data-counter="${CSS.escape(key)}"]`);
       if (counter && field.limit) {
@@ -1372,41 +1709,52 @@ function bindDetailFields(p) {
       updateDetailDirty();
     });
     el.addEventListener("change", () => {
+      if (!state.detailValues) return;
       state.detailValues[key] = el.type === "checkbox" ? el.checked : el.value;
       updateDetailDirty();
     });
   });
-  $("detail-content").querySelectorAll("[data-chip-input]").forEach((input) => {
-    const key = input.dataset.chipInput;
+  $("detail-content").querySelectorAll("[data-chips]").forEach((editor) => {
+    const key = editor.dataset.chips;
     const field = p.fields.find((f) => f.key === key);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === "," || e.key === "，") {
-        e.preventDefault();
-        let val = input.value.trim();
-        if (key === "tags") val = val.replace(/^#+/, "").trim();
-        if (key === "mentions" || key === "collab") val = val.replace(/^@+/, "").trim();
-        if (!val) return;
-        if (field.max_items && state.detailValues[key].length >= field.max_items) {
-          return toastError(t("maxItems", { label: loc(field, "label"), n: field.max_items }));
-        }
-        if (!state.detailValues[key].includes(val)) state.detailValues[key].push(val);
-        renderDetail();
-        const again = $("detail-content").querySelector(`[data-chip-input="${CSS.escape(key)}"]`);
-        if (again) again.focus();
-      } else if (e.key === "Backspace" && !input.value && state.detailValues[key].length) {
-        state.detailValues[key].pop();
-        renderDetail();
-        const again = $("detail-content").querySelector(`[data-chip-input="${CSS.escape(key)}"]`);
-        if (again) again.focus();
-      }
+    const input = editor.querySelector("[data-chip-input]");
+    editor.addEventListener("click", (e) => {
+      const rmBtn = e.target.closest("[data-remove-chip]");
+      if (!rmBtn || !state.detailValues) return;
+      const cur = Array.isArray(state.detailValues[key]) ? state.detailValues[key] : [];
+      state.detailValues[key] = cur.filter((x) => x !== rmBtn.dataset.removeChip);
+      _refreshChipsInPlace(editor, p, key);
+      updateDetailDirty();
+      if (input) input.focus();
     });
+    if (input) {
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (!state.detailValues) return;
+        if (!Array.isArray(state.detailValues[key])) state.detailValues[key] = [];
+        if (e.key === "Enter" || e.key === "," || e.key === "，") {
+          e.preventDefault();
+          let val = input.value.trim();
+          if (key === "tags") val = val.replace(/^#+/, "").trim();
+          if (key === "mentions" || key === "collab") val = val.replace(/^@+/, "").trim();
+          if (!val) return;
+          if (field.max_items && state.detailValues[key].length >= field.max_items) {
+            return toastError(t("maxItems", { label: loc(field, "label"), n: field.max_items }));
+          }
+          if (!state.detailValues[key].includes(val)) state.detailValues[key].push(val);
+          input.value = "";
+          _refreshChipsInPlace(editor, p, key);
+          updateDetailDirty();
+          input.focus();
+        } else if (e.key === "Backspace" && !input.value && state.detailValues[key].length) {
+          state.detailValues[key].pop();
+          _refreshChipsInPlace(editor, p, key);
+          updateDetailDirty();
+          input.focus();
+        }
+      });
+    }
   });
-  $("detail-content").querySelectorAll("[data-remove-chip]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const key = btn.closest("[data-chips]").dataset.chips;
-      state.detailValues[key] = state.detailValues[key].filter((x) => x !== btn.dataset.removeChip);
-      renderDetail();
-    }));
 }
 
 function buildCopyText(pid, values) {
@@ -1433,21 +1781,52 @@ function buildCopyText(pid, values) {
 }
 
 async function saveDetail() {
+  if (state.savingDetail || state.selectedId === null || !state.detailPid || !state.detailValues) return;
+  const forEpisodeId = state.selectedId;
+  const forRoot = state.root;
   const pid = state.detailPid;
-  const p = state.platforms.find((x) => x.id === pid);
+  const savedSnapshot = JSON.stringify(state.detailValues);
   const values = { ...state.detailValues };
   if (values.schedule) values.schedule = values.schedule.replace("T", " ") + ":00";
   else if ("schedule" in values) values.schedule = null;
-  const data = await api("/api/platform-config",
-    { episode_id: state.selectedId, platform: pid, values });
-  if (!data.ok) return toastError(data.message);
-  state.detail = data;
-  state.detailInitial = JSON.stringify(state.detailValues);
-  delete state.drafts[pid];
-  toast(data.note || t("saved"), "success", 6000);
-  renderDetail();
-  renderPlatforms();
-  renderAssets();
+  state.savingDetail = true;
+  updateDetailDirty();
+  try {
+    const data = await api("/api/platform-config",
+      { episode_id: forEpisodeId, platform: pid, values });
+    if (!data.ok) return toastError(data.message);
+    if (state.selectedId !== forEpisodeId || state.root !== forRoot) {
+      toast(data.note || t("saved"), "success", 5000);
+      return;
+    }
+    state.detailSeq += 1;
+    state.detail = data;
+    if (state.detailPid === pid) {
+      state.detailInitial = savedSnapshot;
+      const unchangedDuringSave = JSON.stringify(state.detailValues) === savedSnapshot;
+      if (unchangedDuringSave) {
+        delete state.drafts[pid];
+      } else if (state.drafts[pid]) {
+        state.drafts[pid].initial = savedSnapshot;
+      }
+      toast(data.note || t("saved"), "success", 6000);
+      if (unchangedDuringSave) renderDetail();
+      else updateDetailDirty();
+    } else {
+      const stashed = state.drafts[pid];
+      if (stashed && stashed.values && JSON.stringify(stashed.values) !== savedSnapshot) {
+        stashed.initial = savedSnapshot;
+      } else {
+        delete state.drafts[pid];
+      }
+      toast(data.note || t("saved"), "success", 6000);
+    }
+    renderPlatforms();
+    renderAssets();
+  } finally {
+    state.savingDetail = false;
+    updateDetailDirty();
+  }
 }
 
 
@@ -1540,12 +1919,16 @@ function renderBrowserStatus(data) {
 }
 
 async function loadBrowserStatus() {
+  const seq = ++state.browserSeq;
   const data = await api("/api/browser");
+  if (seq !== state.browserSeq) return;
   if (data && data.ok) renderBrowserStatus(data);
 }
 
 async function saveBrowserSetting(patch, successToast = "") {
+  const seq = ++state.browserSeq;
   const data = await api("/api/browser", patch);
+  if (seq !== state.browserSeq) return false;
   if (!data.ok) {
     toastError(data.message || data.error || "Failed");
     if (state.browser) renderBrowserStatus(state.browser);
@@ -1558,7 +1941,8 @@ async function saveBrowserSetting(patch, successToast = "") {
 
 function pollInstallRun(runId) {
   state.installRunId = runId;
-  clearInterval(state.installPollTimer);
+  clearTimeout(state.installPollTimer);
+  const myGen = ++state.installPollGen;
   const btn = $("btn-install-camoucat");
   const box = $("camoucat-install-box");
   const logEl = $("camoucat-install-log");
@@ -1566,21 +1950,35 @@ function pollInstallRun(runId) {
   if (box) box.classList.remove("hidden");
   if (btn) btn.disabled = true;
   if (stateEl) stateEl.textContent = t("installingCamoucat");
+  let consecutiveErrors = 0;
 
   const tick = async () => {
+    if (myGen !== state.installPollGen) return;
     const data = await api(`/api/run?id=${encodeURIComponent(runId)}`);
-    if (!data.ok) {
-      clearInterval(state.installPollTimer);
-      if (btn) btn.disabled = false;
+    if (myGen !== state.installPollGen) return;
+    if (!data || !data.ok) {
+      consecutiveErrors += 1;
+      const retryable = !data || !!data.networkError;
+      if (consecutiveErrors >= 5 || !retryable) {
+        if (btn) btn.disabled = false;
+        const errMsg = (data && data.message) || "Network error";
+        if (stateEl) stateEl.textContent = t("installCamoucatFail", { error: errMsg });
+        toastError(t("installCamoucatFail", { error: errMsg }));
+        return;
+      }
+      state.installPollTimer = setTimeout(tick, 1200);
       return;
     }
+    consecutiveErrors = 0;
     const run = data.run || {};
     if (logEl) {
-      logEl.textContent = (run.log || []).join("\n");
-      logEl.scrollTop = logEl.scrollHeight;
+      const text = (run.log || []).join("\n");
+      if (logEl.textContent !== text) {
+        logEl.textContent = text;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
     }
     if (run.status !== "running") {
-      clearInterval(state.installPollTimer);
       if (btn) btn.disabled = false;
       const ok = run.status === "done";
       const err = (run.result && run.result.error) || "";
@@ -1588,10 +1986,11 @@ function pollInstallRun(runId) {
       await loadBrowserStatus();
       toast(ok ? t("installCamoucatDone") : t("installCamoucatFail", { error: err || "error" }),
             ok ? "success" : "error", 7000);
+      return;
     }
+    state.installPollTimer = setTimeout(tick, 600);
   };
   tick();
-  state.installPollTimer = setInterval(tick, 600);
 }
 
 async function startCamoucatInstall() {
@@ -1651,6 +2050,7 @@ async function startCamoucatInstall() {
 
   /* ---- Glass opacity (macOS 27): controls --glass-a, persisted ---- */
   const glassSlider = $("set-glass");
+  let glassSaveTimer = null;
   const applyGlass = (v) => {
     document.documentElement.style.setProperty("--glass-a", String(v / 100));
     if (glassSlider) glassSlider.value = String(v);
@@ -1658,10 +2058,17 @@ async function startCamoucatInstall() {
     if (lab) lab.textContent = v <= 78 ? t("glassClearer") : v >= 112 ? t("glassOpaque") : t("glassStandard");
   };
   applyGlass(Math.min(130, Math.max(45, parseInt(loadPref("glass", "100"), 10) || 100)));
-  if (glassSlider) glassSlider.addEventListener("input", (e) => {
-    applyGlass(parseInt(e.target.value, 10));
-    savePref("glass", e.target.value);
-  });
+  if (glassSlider) {
+    glassSlider.addEventListener("input", (e) => {
+      applyGlass(parseInt(e.target.value, 10));
+      clearTimeout(glassSaveTimer);
+      glassSaveTimer = setTimeout(() => savePref("glass", e.target.value), 250);
+    });
+    glassSlider.addEventListener("change", (e) => {
+      clearTimeout(glassSaveTimer);
+      savePref("glass", e.target.value);
+    });
+  }
 
   /* ---- Browser engine controls + C8 auto-resume risk modal ---- */
   const engSel = $("set-browser-engine");
@@ -1683,23 +2090,27 @@ async function startCamoucatInstall() {
   if (cdpSaveBtn) cdpSaveBtn.addEventListener("click", saveCdp);
   const cdpInput = $("set-cdp-url");
   if (cdpInput) cdpInput.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") { e.preventDefault(); saveCdp(); }
   });
   const installBtn = $("btn-install-camoucat");
   if (installBtn) installBtn.addEventListener("click", startCamoucatInstall);
 
+  let autoResumeCloseTimer = null;
   const closeAutoResumeModal = (revertCheckbox = true) => {
+    clearTimeout(autoResumeCloseTimer);
     $("auto-resume-modal").classList.remove("open");
-    setTimeout(() => {
+    autoResumeCloseTimer = setTimeout(() => {
       $("auto-resume-modal").classList.add("hidden");
       $("auto-resume-backdrop").classList.add("hidden");
-    }, 200);
+    }, 240);
     if (revertCheckbox) {
       const box = $("set-auto-resume");
       if (box) box.checked = !!(state.browser && state.browser.settings && state.browser.settings.auto_resume);
     }
   };
   const openAutoResumeModal = () => {
+    clearTimeout(autoResumeCloseTimer);
     $("auto-resume-backdrop").classList.remove("hidden");
     $("auto-resume-modal").classList.remove("hidden");
     requestAnimationFrame(() => $("auto-resume-modal").classList.add("open"));
@@ -1744,7 +2155,9 @@ async function startCamoucatInstall() {
     const body = $("calib-body");
     const summary = $("calib-snap-summary");
     if (!body) return;
+    const seq = ++state.calibSeq;
     const data = await api("/api/snapshots");
+    if (seq !== state.calibSeq) return;
     const snaps = (data && data.snapshots) || [];
     if (summary) summary.textContent = snaps.length ? t("calibCount", { n: snaps.length }) : t("calibHint");
     if (!snaps.length) {
@@ -1761,9 +2174,11 @@ async function startCamoucatInstall() {
       </div>`).join("") + `<div id="calib-result"></div>`;
     body.querySelectorAll("[data-inspect-snap]").forEach((btn) =>
       btn.addEventListener("click", async () => {
+        const inspectSeq = ++state.calibInspectSeq;
         const snap = btn.dataset.inspectSnap;
         const plat = btn.dataset.inspectPlat || state.detailPid || "";
         const res = await api("/api/snapshots/inspect", { snapshot: snap, platform: plat || undefined });
+        if (inspectSeq !== state.calibInspectSeq || seq !== state.calibSeq) return;
         if (!res.ok) return toastError(res.message);
         const resultEl = $("calib-result");
         if (!resultEl) return;
@@ -1809,7 +2224,9 @@ async function startCamoucatInstall() {
   if (calibRefresh) calibRefresh.addEventListener("click", loadCalibration);
 
   /* ---- Settings dialog open/close ---- */
+  let settingsCloseTimer = null;
   const open = () => {
+    clearTimeout(settingsCloseTimer);
     $("settings-modal").classList.remove("hidden");
     $("settings-backdrop").classList.remove("hidden");
     requestAnimationFrame(() => $("settings-modal").classList.add("open"));
@@ -1817,10 +2234,14 @@ async function startCamoucatInstall() {
     loadCalibration();
   };
   const close = () => {
+    clearTimeout(settingsCloseTimer);
     $("settings-modal").classList.remove("open");
-    $("settings-backdrop").classList.add("hidden");
-    setTimeout(() => $("settings-modal").classList.add("hidden"), 200);
+    settingsCloseTimer = setTimeout(() => {
+      $("settings-modal").classList.add("hidden");
+      $("settings-backdrop").classList.add("hidden");
+    }, 240);
   };
+  closeSettingsModalFn = close;
   $("btn-settings").addEventListener("click", open);
   $("settings-close").addEventListener("click", close);
   $("settings-backdrop").addEventListener("click", close);
@@ -1837,4 +2258,3 @@ async function startCamoucatInstall() {
 
 applyStaticI18n();
 refresh();
-loadBrowserStatus();

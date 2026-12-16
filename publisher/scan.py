@@ -9,10 +9,10 @@ from .metadata import META_JSON, META_MD_NAMES, load_meta
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 COVER_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-COVER_RATIOS = ("4x3", "3x4", "16x9")
+COVER_RATIOS = ("4x3", "3x4", "16x9", "6x7")
 
 _COVER_RE = re.compile(
-    r"^(?:封面|cover)[-_ ]?(4x3|3x4|16x9|4:3|3:4|16:9)?$", re.IGNORECASE)
+    r"^(?:封面|cover)[-_ ]?(4x3|3x4|16x9|6x7|4:3|3:4|16:9|6:7)?$", re.IGNORECASE)
 
 
 def classify_cover(filename: str):
@@ -32,23 +32,33 @@ def classify_cover(filename: str):
 
 def _episode_files(d: Path):
     videos, covers, mtimes = [], {}, []
-    for child in sorted(d.iterdir()):
-        if not child.is_file() or child.name.startswith("."):
+    try:
+        children = sorted(d.iterdir())
+    except OSError:
+        return videos, covers, mtimes
+    for child in children:
+        if child.name.startswith("."):
+            continue
+        try:
+            if not child.is_file():
+                continue
+            st = child.stat()
+        except OSError:
             continue
         ext = child.suffix.lower()
         if ext in VIDEO_EXTS:
-            videos.append(child)
-            mtimes.append(child.stat().st_mtime)
+            videos.append((st.st_size, child))
+            mtimes.append(st.st_mtime)
         elif ext in COVER_EXTS:
             ratio = classify_cover(child.name)
             if ratio and ratio not in covers:
                 covers[ratio] = child
-                mtimes.append(child.stat().st_mtime)
+                mtimes.append(st.st_mtime)
         elif child.name == META_JSON or child.name in META_MD_NAMES:
-            mtimes.append(child.stat().st_mtime)
+            mtimes.append(st.st_mtime)
     # Main video: the largest file (usually the feature; trailers/clips are smaller)
-    videos.sort(key=lambda p: p.stat().st_size, reverse=True)
-    return videos, covers, mtimes
+    videos.sort(key=lambda item: item[0], reverse=True)
+    return [p for _, p in videos], covers, mtimes
 
 
 def describe_episode(d: Path, root: Path, is_root=False) -> dict:
@@ -60,12 +70,16 @@ def describe_episode(d: Path, root: Path, is_root=False) -> dict:
     else:
         name = d.name
         ep_id = str(d.relative_to(root))
+    try:
+        fallback_mtime = d.stat().st_mtime
+    except OSError:
+        fallback_mtime = 0.0
     return {
         "id": ep_id,
         "name": name,
         "path": str(d),
         "is_root": is_root,
-        "mtime": max(mtimes) if mtimes else d.stat().st_mtime,
+        "mtime": max(mtimes) if mtimes else fallback_mtime,
         "video": str(videos[0]) if videos else None,
         "videos": [str(v) for v in videos],
         "covers": {r: (str(covers[r]) if r in covers else None)
@@ -79,7 +93,11 @@ def describe_episode(d: Path, root: Path, is_root=False) -> dict:
 def scan_root(root) -> list:
     """Scan the episodes root; return the episode list, newest first."""
     root = Path(root).expanduser()
-    if not root.is_dir():
+    try:
+        if not root.is_dir():
+            return []
+        entries = list(root.iterdir())
+    except OSError:
         return []
     episodes = []
     # Loose files in the root count as one episode (only with a video or
@@ -87,8 +105,13 @@ def scan_root(root) -> list:
     root_ep = describe_episode(root, root, is_root=True)
     if root_ep["video"] or root_ep["meta_source"]:
         episodes.append(root_ep)
-    for child in root.iterdir():
-        if not child.is_dir() or child.name.startswith("."):
+    for child in entries:
+        if child.name.startswith("."):
+            continue
+        try:
+            if not child.is_dir():
+                continue
+        except OSError:
             continue
         episodes.append(describe_episode(child, root))
     episodes.sort(key=lambda e: e["mtime"], reverse=True)

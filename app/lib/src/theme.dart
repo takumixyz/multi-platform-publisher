@@ -33,18 +33,18 @@ class Mac {
       dark ? const Color(0xFFFFB340) : const Color(0xFFB25F00);
 
   Color get label => dark
-      ? Colors.white.withValues(alpha: 0.85)
-      : Colors.black.withValues(alpha: 0.85);
+      ? Colors.white.withValues(alpha: 0.88)
+      : Colors.black.withValues(alpha: 0.86);
   Color get secondary => dark
-      ? Colors.white.withValues(alpha: 0.60)
-      : Colors.black.withValues(alpha: 0.55);
+      ? Colors.white.withValues(alpha: 0.68)
+      : Colors.black.withValues(alpha: 0.62);
   // Non-text only (glyphs, disabled marks); never body copy.
   Color get tertiary => dark
-      ? Colors.white.withValues(alpha: 0.32)
-      : Colors.black.withValues(alpha: 0.28);
-  Color get placeholder => dark
       ? Colors.white.withValues(alpha: 0.36)
       : Colors.black.withValues(alpha: 0.32);
+  Color get placeholder => dark
+      ? Colors.white.withValues(alpha: 0.48)
+      : Colors.black.withValues(alpha: 0.45);
   Color get separator => dark
       ? Colors.white.withValues(alpha: 0.12)
       : Colors.black.withValues(alpha: 0.10);
@@ -123,7 +123,17 @@ class Mac {
     fontSize: 11,
     height: 14 / 11,
     fontFamily: 'monospace',
-    fontFamilyFallback: const ['SF Mono', 'Menlo', 'Consolas'],
+    fontFamilyFallback: const [
+      'SF Mono',
+      'Menlo',
+      'Consolas',
+      'JetBrains Mono',
+      'DejaVu Sans Mono',
+      'Noto Sans Mono',
+      'PingFang SC',
+      'Microsoft YaHei UI',
+      'Noto Sans CJK SC',
+    ],
     color: secondary,
   );
 
@@ -138,7 +148,8 @@ class Mac {
       sliderTheme: SliderThemeData(
         activeTrackColor: accentC,
         inactiveTrackColor: fillTertiary,
-        thumbColor: Colors.white,
+        // Avoid white-on-#F5F5F7 low contrast in light mode.
+        thumbColor: dark ? Colors.white : accentC,
         overlayColor: accentC.withValues(alpha: 0.14),
         trackHeight: 4,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
@@ -191,6 +202,7 @@ class Mac {
       ),
       colorScheme: base.colorScheme.copyWith(
         primary: accentC,
+        onPrimary: Colors.white,
         surface: groupBg,
         onSurface: label,
       ),
@@ -203,7 +215,19 @@ class Mac {
           'Segoe UI Variable Text',
           'Segoe UI',
           'PingFang SC',
+          'PingFang TC',
+          'Hiragino Sans',
+          'Apple SD Gothic Neo',
           'Microsoft YaHei UI',
+          'Microsoft JhengHei UI',
+          'Yu Gothic UI',
+          'Malgun Gothic',
+          'Noto Sans CJK SC',
+          'Noto Sans CJK TC',
+          'Noto Sans CJK JP',
+          'Noto Sans CJK KR',
+          'WenQuanYi Micro Hei',
+          'Noto Sans',
         ],
       ),
     );

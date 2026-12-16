@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 
@@ -18,12 +20,178 @@ const _bookmarkChannel = MethodChannel(
   'com.takumixyz.multiPlatformPublisher/bookmarks',
 );
 
+/// Lazily reads cover bytes from disk only when indexed (for legacy/test
+/// callers), so [IoBridge.scan] keeps zero cover image bytes in RAM.
+class LazyCoverBytesMap extends MapBase<String, Uint8List> {
+  final Map<String, String?> _covers;
+  LazyCoverBytesMap(this._covers);
+
+  @override
+  Uint8List? operator [](Object? key) {
+    if (key is! String) return null;
+    final path = _covers[key];
+    if (path == null || path.isEmpty) return null;
+    try {
+      return File(path).readAsBytesSync();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Iterable<String> get keys => [
+    for (final e in _covers.entries)
+      if (e.value != null && e.value!.isNotEmpty) e.key,
+  ];
+
+  @override
+  void operator []=(String key, Uint8List value) =>
+      throw UnsupportedError('Read-only lazy cover map');
+
+  @override
+  void clear() => throw UnsupportedError('Read-only lazy cover map');
+
+  @override
+  Uint8List? remove(Object? key) =>
+      throw UnsupportedError('Read-only lazy cover map');
+}
+
+Episode _describeDir(Directory d, Directory root, {bool isRoot = false}) {
+  final videos = <(File, int)>[];
+  final covers = <String, String?>{
+    '4x3': null,
+    '3x4': null,
+    '16x9': null,
+    '6x7': null,
+    'any': null,
+  };
+  var mtime = d.statSync().modified;
+  try {
+    for (final e in d.listSync()) {
+      if (e is! File) continue;
+      final name = e.uri.pathSegments.last;
+      if (name.startsWith('.')) continue;
+      final FileStat st;
+      try {
+        st = e.statSync();
+      } catch (_) {
+        continue;
+      }
+      final dot = name.lastIndexOf('.');
+      final ext = dot < 0 ? '' : name.substring(dot).toLowerCase();
+      if (_videoExts.contains(ext)) {
+        videos.add((e, st.size));
+      } else {
+        final ratio = classifyCover(name);
+        if (ratio != null && covers[ratio] == null) {
+          covers[ratio] = e.path;
+        }
+      }
+      if (st.modified.isAfter(mtime)) mtime = st.modified;
+    }
+  } catch (_) {}
+  videos.sort((a, b) => b.$2.compareTo(a.$2));
+  // metadata
+  Meta meta;
+  final pj = File('${d.path}/publish.json');
+  // metadata.md is the primary name; the legacy name is still read.
+  File? md;
+  for (final name in const ['metadata.md', '发布素材.md']) {
+    final f = File('${d.path}/$name');
+    if (f.existsSync()) {
+      md = f;
+      break;
+    }
+  }
+  if (pj.existsSync()) {
+    try {
+      meta = parsePublishJson(pj.readAsStringSync());
+    } catch (e) {
+      meta = emptyMeta('publish.json');
+      meta['error'] = 'err.publishParse|$e';
+    }
+  } else if (md != null) {
+    final mdName = md.uri.pathSegments.last;
+    try {
+      meta = parsePublishMd(md.readAsStringSync(), mdName);
+    } catch (e) {
+      meta = emptyMeta(mdName);
+      meta['error'] = 'err.mdRead|$e';
+    }
+  } else {
+    meta = emptyMeta(null);
+  }
+  final rel = isRoot
+      ? '.'
+      : d.path.substring(root.path.length).replaceAll(RegExp(r'^[/\\]'), '');
+  return Episode(
+    id: rel,
+    name: isRoot
+        ? ((meta['title'] as String).isNotEmpty
+              ? meta['title'] as String
+              : root.uri.pathSegments.lastWhere(
+                  (s) => s.isNotEmpty,
+                  orElse: () => root.path,
+                ))
+        : d.uri.pathSegments.lastWhere(
+            (s) => s.isNotEmpty,
+            orElse: () => d.path,
+          ),
+    path: d.path,
+    isRoot: isRoot,
+    mtime: mtime,
+    videoPath: videos.isEmpty ? null : videos.first.$1.path,
+    videoName: videos.isEmpty ? null : videos.first.$1.uri.pathSegments.last,
+    videoSize: videos.isEmpty ? 0 : videos.first.$2,
+    covers: covers,
+    coverBytes: LazyCoverBytesMap(covers),
+    metaSource: meta['_meta_source'] as String?,
+    meta: meta,
+  );
+}
+
+List<Episode> _scanRootIsolate(String expandedPath) {
+  final root = Directory(expandedPath);
+  if (!root.existsSync()) {
+    throw 'err.rootMissing|$expandedPath';
+  }
+  final eps = <Episode>[];
+  final rootEp = _describeDir(root, root, isRoot: true);
+  if (rootEp.videoName != null || rootEp.metaSource != null) eps.add(rootEp);
+  List<FileSystemEntity> entries;
+  try {
+    entries = root.listSync();
+  } catch (e) {
+    throw 'err.rootUnreadable|$expandedPath';
+  }
+  for (final e in entries) {
+    if (e is Directory &&
+        !e.uri.pathSegments
+            .lastWhere((s) => s.isNotEmpty, orElse: () => '')
+            .startsWith('.')) {
+      eps.add(_describeDir(e, root));
+    }
+  }
+  eps.sort((a, b) => b.mtime.compareTo(a.mtime));
+  return eps;
+}
+
+Future<List<Episode>> _runScanIsolate(String expandedPath) =>
+    Isolate.run(() => _scanRootIsolate(expandedPath));
+
 class IoBridge implements FsBridge {
   final _linksCache = <String, Map<String, String>>{};
+  Map<String, dynamic>? _settingsCache;
+  Future<void> _settingsWriteChain = Future<void>.value();
   Process? _engineProc;
+  Process? _engineBootProc;
+  Completer<String?>? _engineBootCompleter;
   String? _engineBaseUrl;
   String? _engineDir;
   Future<String?>? _engineStarting;
+  HttpClient? _engineHttp;
+  bool? _enginePlaywrightOk;
+  int _engineGen = 0;
 
   @override
   bool get isDesktop => true;
@@ -62,118 +230,9 @@ class IoBridge implements FsBridge {
   @override
   Future<List<Episode>> demoEpisodes() async => buildDemoEpisodes();
 
-  Episode _describe(Directory d, Directory root, {bool isRoot = false}) {
-    final videos = <File>[];
-    final covers = <String, String?>{
-      '4x3': null,
-      '3x4': null,
-      '16x9': null,
-      '6x7': null,
-      'any': null,
-    };
-    final coverBytes = <String, Uint8List>{};
-    var mtime = d.statSync().modified;
-    try {
-      for (final e in d.listSync()) {
-        if (e is! File) continue;
-        final name = e.uri.pathSegments.last;
-        if (name.startsWith('.')) continue;
-        final dot = name.lastIndexOf('.');
-        final ext = dot < 0 ? '' : name.substring(dot).toLowerCase();
-        if (_videoExts.contains(ext)) {
-          videos.add(e);
-        } else {
-          final ratio = classifyCover(name);
-          if (ratio != null && covers[ratio] == null) {
-            covers[ratio] = e.path;
-            try {
-              coverBytes[ratio] = e.readAsBytesSync();
-            } catch (_) {}
-          }
-        }
-        final m = e.statSync().modified;
-        if (m.isAfter(mtime)) mtime = m;
-      }
-    } catch (_) {}
-    videos.sort((a, b) => b.lengthSync().compareTo(a.lengthSync()));
-    // metadata
-    Meta meta;
-    final pj = File('${d.path}/publish.json');
-    // metadata.md is the primary name; the legacy name is still read.
-    File? md;
-    for (final name in const ['metadata.md', '发布素材.md']) {
-      final f = File('${d.path}/$name');
-      if (f.existsSync()) {
-        md = f;
-        break;
-      }
-    }
-    if (pj.existsSync()) {
-      try {
-        meta = parsePublishJson(pj.readAsStringSync());
-      } catch (e) {
-        meta = emptyMeta('publish.json');
-        meta['error'] = 'err.publishParse|$e';
-      }
-    } else if (md != null) {
-      final mdName = md.uri.pathSegments.last;
-      try {
-        meta = parsePublishMd(md.readAsStringSync(), mdName);
-      } catch (e) {
-        meta = emptyMeta(mdName);
-        meta['error'] = 'err.mdRead|$e';
-      }
-    } else {
-      meta = emptyMeta(null);
-    }
-    final rel = isRoot
-        ? '.'
-        : d.path.substring(root.path.length).replaceAll(RegExp(r'^[/\\]'), '');
-    return Episode(
-      id: rel,
-      name: isRoot
-          ? ((meta['title'] as String).isNotEmpty
-                ? meta['title'] as String
-                : root.uri.pathSegments.where((s) => s.isNotEmpty).last)
-          : d.uri.pathSegments.where((s) => s.isNotEmpty).last,
-      path: d.path,
-      isRoot: isRoot,
-      mtime: mtime,
-      videoPath: videos.isEmpty ? null : videos.first.path,
-      videoName: videos.isEmpty ? null : videos.first.uri.pathSegments.last,
-      videoSize: videos.isEmpty ? 0 : videos.first.lengthSync(),
-      covers: covers,
-      coverBytes: coverBytes,
-      metaSource: meta['_meta_source'] as String?,
-      meta: meta,
-    );
-  }
-
   @override
-  Future<List<Episode>> scan(String rootPath) async {
-    final p = _expandHome(rootPath);
-    final root = Directory(p);
-    if (!root.existsSync()) {
-      throw 'err.rootMissing|$p';
-    }
-    final eps = <Episode>[];
-    final rootEp = _describe(root, root, isRoot: true);
-    if (rootEp.videoName != null || rootEp.metaSource != null) eps.add(rootEp);
-    List<FileSystemEntity> entries;
-    try {
-      entries = root.listSync();
-    } catch (e) {
-      throw 'err.rootUnreadable|$p';
-    }
-    for (final e in entries) {
-      if (e is Directory &&
-          !e.uri.pathSegments.where((s) => s.isNotEmpty).last.startsWith('.')) {
-        eps.add(_describe(e, root));
-      }
-    }
-    eps.sort((a, b) => b.mtime.compareTo(a.mtime));
-    return eps;
-  }
+  Future<List<Episode>> scan(String rootPath) =>
+      _runScanIsolate(_expandHome(rootPath));
 
   @override
   Future<String> saveOverride(
@@ -316,31 +375,61 @@ class IoBridge implements FsBridge {
 
   File get _settingsFile => File('$_settingsDir/settings.json');
 
+  Map<String, dynamic> _ensureSettingsLoaded() {
+    final cached = _settingsCache;
+    if (cached != null) return cached;
+    _migrateSettings();
+    var loaded = <String, dynamic>{};
+    try {
+      if (_settingsFile.existsSync()) {
+        final decoded = jsonDecode(_settingsFile.readAsStringSync());
+        if (decoded is Map) loaded = Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {
+      // Recover from corrupt settings.json instead of permanently blocking saves.
+      loaded = <String, dynamic>{};
+    }
+    _settingsCache = loaded;
+    return loaded;
+  }
+
+  Future<void> _flushSettingsSnapshot(Map<String, dynamic> snapshot) {
+    final encoded = jsonEncode(snapshot);
+    final next = _settingsWriteChain.then((_) async {
+      File? tmp;
+      try {
+        final dir = Directory(_settingsDir);
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
+        }
+        tmp = File(
+          '${_settingsFile.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+        );
+        await tmp.writeAsString(encoded, flush: true);
+        await tmp.rename(_settingsFile.path);
+      } catch (_) {
+        try {
+          if (tmp != null && await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+        try {
+          await _settingsFile.writeAsString(encoded, flush: true);
+        } catch (_) {}
+      }
+    });
+    _settingsWriteChain = next.catchError((_) {});
+    return next;
+  }
+
   @override
   Future<String?> readSetting(String key) async {
-    _migrateSettings();
-    try {
-      if (!_settingsFile.existsSync()) return null;
-      final m = jsonDecode(_settingsFile.readAsStringSync());
-      return m is Map ? m[key]?.toString() : null;
-    } catch (_) {
-      return null;
-    }
+    return _ensureSettingsLoaded()[key]?.toString();
   }
 
   @override
   Future<void> writeSetting(String key, String value) async {
-    _migrateSettings();
-    try {
-      Directory(_settingsDir).createSync(recursive: true);
-      var m = <String, dynamic>{};
-      if (_settingsFile.existsSync()) {
-        final decoded = jsonDecode(_settingsFile.readAsStringSync());
-        if (decoded is Map) m = Map<String, dynamic>.from(decoded);
-      }
-      m[key] = value;
-      _settingsFile.writeAsStringSync(jsonEncode(m));
-    } catch (_) {}
+    final m = _ensureSettingsLoaded();
+    m[key] = value;
+    await _flushSettingsSnapshot(Map<String, dynamic>.from(m));
   }
 
   @override
@@ -349,7 +438,17 @@ class IoBridge implements FsBridge {
       final r = Platform.isMacOS
           ? await Process.run('open', [url])
           : Platform.isWindows
-          ? await Process.run('rundll32', ['url.dll,FileProtocolHandler', url])
+          ? await Process.run(
+              'powershell',
+              [
+                '-NoProfile',
+                '-WindowStyle',
+                'Hidden',
+                '-Command',
+                r'Start-Process -FilePath $env:FAMA_OPEN_URL',
+              ],
+              environment: {'FAMA_OPEN_URL': url},
+            )
           : await Process.run('xdg-open', [url]);
       return r.exitCode == 0;
     } catch (_) {
@@ -387,20 +486,43 @@ class IoBridge implements FsBridge {
         return out.isEmpty ? null : out;
       }
       if (Platform.isWindows) {
-        final r = await Process.run('powershell', [
-          '-NoProfile',
-          '-STA',
-          '-Command',
-          "Add-Type -AssemblyName System.Windows.Forms; \$d=New-Object System.Windows.Forms.FolderBrowserDialog; \$d.Description='${prompt.replaceAll("'", '')}'; if(\$d.ShowDialog() -eq 'OK'){ \$d.SelectedPath }",
-        ]);
+        final r = await Process.run(
+          'powershell',
+          [
+            '-NoProfile',
+            '-WindowStyle',
+            'Hidden',
+            '-STA',
+            '-Command',
+            r'[Console]::OutputEncoding=(New-Object System.Text.UTF8Encoding $false); '
+                r'Add-Type -AssemblyName System.Windows.Forms; '
+                r'$d=New-Object System.Windows.Forms.FolderBrowserDialog; '
+                r'$d.Description=$env:FAMA_PICK_PROMPT; '
+                r'if($d.ShowDialog() -eq "OK"){ [Console]::Out.Write($d.SelectedPath) }',
+          ],
+          environment: {'FAMA_PICK_PROMPT': prompt},
+          stdoutEncoding: utf8,
+        );
         final out = '${r.stdout}'.trim();
         return out.isEmpty ? null : out;
       }
-      final r = await Process.run('zenity', [
-        '--file-selection',
-        '--directory',
-        '--title=$prompt',
-      ]);
+      try {
+        final r = await Process.run('zenity', [
+          '--file-selection',
+          '--directory',
+          '--title=$prompt',
+        ], stdoutEncoding: utf8);
+        final out = '${r.stdout}'.trim();
+        if (out.isNotEmpty || r.exitCode == 1) return out.isEmpty ? null : out;
+      } catch (_) {
+        // zenity not installed; try KDE kdialog below.
+      }
+      final r = await Process.run('kdialog', [
+        '--getexistingdirectory',
+        _homeDir,
+        '--title',
+        prompt,
+      ], stdoutEncoding: utf8);
       final out = '${r.stdout}'.trim();
       return out.isEmpty ? null : out;
     } catch (_) {
@@ -434,11 +556,12 @@ class IoBridge implements FsBridge {
 
   @override
   Future<void> restoreFolderAccess(String path) async {
-    if (!Platform.isMacOS || path.trim().isEmpty) return;
+    final expanded = _expandHome(path);
+    if (!Platform.isMacOS || expanded.isEmpty) return;
     try {
       final map = await _loadMacosBookmarks();
-      final norm = normalizeWorkspacePath(path, isWindows: false);
-      final bookmark = map[norm] ?? map[path.trim()];
+      final norm = normalizeWorkspacePath(expanded, isWindows: false);
+      final bookmark = map[norm] ?? map[expanded] ?? map[path.trim()];
       if (bookmark == null || bookmark.isEmpty) return;
       final res = await _bookmarkChannel.invokeMapMethod<String, dynamic>(
         'resolveBookmark',
@@ -455,22 +578,119 @@ class IoBridge implements FsBridge {
     } catch (_) {}
   }
 
-  List<String> get _pythonCandidates => Platform.isWindows
-      ? const ['py', 'python', 'python3']
-      : const ['python3', 'python'];
+  List<String> _pythonCandidates([String engineDir = '']) {
+    final venvCandidates = <String>[];
+    if (engineDir.isNotEmpty) {
+      final sep = Platform.pathSeparator;
+      final paths = Platform.isWindows
+          ? [
+              '$engineDir$sep.venv${sep}Scripts${sep}python.exe',
+              '$engineDir$sep.venv${sep}Scripts${sep}python3.exe',
+            ]
+          : [
+              '$engineDir/.venv/bin/python3',
+              '$engineDir/.venv/bin/python',
+            ];
+      for (final p in paths) {
+        if (File(p).existsSync()) venvCandidates.add(p);
+      }
+    }
+    if (Platform.isWindows) {
+      return [...venvCandidates, 'py', 'python', 'python3'];
+    }
+    if (Platform.isMacOS) {
+      // Finder-launched GUI apps inherit a minimal PATH (/usr/bin:/bin); probe
+      // standard Homebrew, python.org, pyenv and Conda locations before falling
+      // back to PATH names.
+      final explicit = <String>[
+        '/opt/homebrew/bin/python3',
+        '/usr/local/bin/python3',
+        '/Library/Frameworks/Python.framework/Versions/Current/bin/python3',
+        '$_homeDir/.pyenv/shims/python3',
+        '$_homeDir/miniforge3/bin/python3',
+        '$_homeDir/miniconda3/bin/python3',
+        '$_homeDir/anaconda3/bin/python3',
+      ];
+      return [
+        ...venvCandidates,
+        for (final p in explicit)
+          if (File(p).existsSync()) p,
+        'python3',
+        'python',
+      ];
+    }
+    return [...venvCandidates, 'python3', 'python'];
+  }
+
+  Map<String, String> get _pythonEnv {
+    final env = <String, String>{
+      'PYTHONUTF8': '1',
+      'PYTHONIOENCODING': 'utf-8',
+    };
+    if (Platform.isMacOS) {
+      final currentPath = Platform.environment['PATH'] ?? '/usr/bin:/bin';
+      final extras = <String>[
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+        '/Library/Frameworks/Python.framework/Versions/Current/bin',
+        '$_homeDir/.pyenv/shims',
+      ];
+      final existing = currentPath.split(':').toSet();
+      final merged = [
+        for (final p in extras)
+          if (!existing.contains(p)) p,
+        currentPath,
+      ].join(':');
+      env['PATH'] = merged;
+    }
+    return env;
+  }
+
+  HttpClient _getEngineHttp() {
+    return _engineHttp ??= HttpClient()
+      ..idleTimeout = const Duration(seconds: 30);
+  }
+
+  Future<void> _killProcessTree(Process proc) async {
+    if (Platform.isWindows) {
+      try {
+        await Process.run('taskkill', ['/F', '/T', '/PID', '${proc.pid}']);
+        return;
+      } catch (_) {}
+    }
+    try {
+      proc.kill(ProcessSignal.sigterm);
+    } catch (_) {}
+    try {
+      await proc.exitCode.timeout(const Duration(seconds: 1));
+    } catch (_) {
+      try {
+        proc.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+    }
+  }
 
   Future<String?> _ensureEngine(String engineDir, {String rootPath = ''}) async {
-    final pending = _engineStarting;
-    if (pending != null) {
-      final existing = await pending;
-      if (existing != null && _engineDir == engineDir.trim()) return existing;
-    }
-    final f = _startOrReuseEngine(engineDir, rootPath: rootPath);
-    _engineStarting = f;
-    try {
-      return await f;
-    } finally {
-      if (identical(_engineStarting, f)) _engineStarting = null;
+    final targetDir = _expandHome(engineDir);
+    while (true) {
+      final pending = _engineStarting;
+      if (pending != null) {
+        final existing = await pending;
+        if (existing != null && _engineDir == targetDir) return existing;
+        if (_engineStarting != null) continue;
+      }
+      if (_engineProc != null &&
+          _engineBaseUrl != null &&
+          _engineDir == targetDir) {
+        return _engineBaseUrl;
+      }
+      final f = _startOrReuseEngine(targetDir, rootPath: rootPath);
+      _engineStarting = f;
+      try {
+        return await f;
+      } finally {
+        if (identical(_engineStarting, f)) _engineStarting = null;
+      }
     }
   }
 
@@ -478,7 +698,8 @@ class IoBridge implements FsBridge {
     String engineDir, {
     String rootPath = '',
   }) async {
-    final dir = engineDir.trim();
+    final gen = _engineGen;
+    final dir = _expandHome(engineDir);
     if (dir.isEmpty || !File('$dir/publisher/__main__.py').existsSync()) {
       return null;
     }
@@ -486,27 +707,41 @@ class IoBridge implements FsBridge {
       return _engineBaseUrl;
     }
     if (_engineProc != null && _engineDir != dir) {
-      await disposeEngine();
+      await _disposeRunningEngine();
     }
-    for (final exe in _pythonCandidates) {
+    if (gen != _engineGen) return null;
+    final expandedRoot = _expandHome(rootPath);
+    for (final exe in _pythonCandidates(dir)) {
+      if (gen != _engineGen) return null;
       Process? proc;
       try {
-        proc = await Process.start(exe, [
-          '-m',
-          'publisher',
-          'serve',
-          '--port',
-          '0',
-          '--no-open',
-          '--parent-stdin',
-          if (rootPath.trim().isNotEmpty) ...['--root', rootPath.trim()],
-        ], workingDirectory: dir);
+        proc = await Process.start(
+          exe,
+          [
+            '-m',
+            'publisher',
+            'serve',
+            '--port',
+            '0',
+            '--no-open',
+            '--parent-stdin',
+            if (expandedRoot.isNotEmpty) ...['--root', expandedRoot],
+          ],
+          workingDirectory: dir,
+          environment: _pythonEnv,
+        );
       } catch (_) {
         continue;
       }
+      if (gen != _engineGen) {
+        await _killProcessTree(proc);
+        return null;
+      }
       final urlCompleter = Completer<String?>();
+      _engineBootProc = proc;
+      _engineBootCompleter = urlCompleter;
       proc.stdout
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen(
             (line) {
@@ -523,29 +758,41 @@ class IoBridge implements FsBridge {
             },
           );
       unawaited(proc.stderr.drain<void>().catchError((_) {}));
-      final url = await urlCompleter.future.timeout(
-        const Duration(seconds: 12),
-        onTimeout: () => null,
-      );
+      String? url;
+      try {
+        url = await urlCompleter.future.timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => null,
+        );
+      } finally {
+        if (identical(_engineBootProc, proc)) _engineBootProc = null;
+        if (identical(_engineBootCompleter, urlCompleter)) {
+          _engineBootCompleter = null;
+        }
+      }
+      if (gen != _engineGen) {
+        await _killProcessTree(proc);
+        return null;
+      }
       if (url != null) {
         final started = proc;
         _engineProc = started;
         _engineBaseUrl = url;
         _engineDir = dir;
+        _enginePlaywrightOk = null;
         unawaited(
           started.exitCode.then((_) {
             if (_engineProc == started) {
               _engineProc = null;
               _engineBaseUrl = null;
               _engineDir = null;
+              _enginePlaywrightOk = null;
             }
           }),
         );
         return url;
       }
-      try {
-        proc.kill();
-      } catch (_) {}
+      await _killProcessTree(proc);
     }
     return null;
   }
@@ -555,16 +802,16 @@ class IoBridge implements FsBridge {
     String path, {
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    final client = HttpClient()..connectionTimeout = timeout;
+    final client = _getEngineHttp()..connectionTimeout = timeout;
     try {
-      final req = await client.getUrl(Uri.parse('$baseUrl$path')).timeout(timeout);
+      final req = await client
+          .getUrl(Uri.parse('$baseUrl$path'))
+          .timeout(timeout);
       final resp = await req.close().timeout(timeout);
       final body = await utf8.decoder.bind(resp).join().timeout(timeout);
       return (status: resp.statusCode, body: body);
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -574,7 +821,7 @@ class IoBridge implements FsBridge {
     Map<String, Object?> payload, {
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final client = HttpClient()..connectionTimeout = timeout;
+    final client = _getEngineHttp()..connectionTimeout = timeout;
     try {
       final req = await client
           .postUrl(Uri.parse('$baseUrl$path'))
@@ -586,8 +833,6 @@ class IoBridge implements FsBridge {
       return (status: resp.statusCode, body: body);
     } catch (_) {
       return null;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -605,21 +850,29 @@ class IoBridge implements FsBridge {
   }) async {
     final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
     if (baseUrl == null) return null;
-    final stateResp = await _engineGet(baseUrl, '/api/state?lang=$lang');
-    if (stateResp == null) return null;
-    try {
-      final st = jsonDecode(stateResp.body);
-      if (st is Map && st['playwright'] is Map) {
-        final pw = st['playwright'] as Map;
-        if (pw['available'] != true) {
-          return EngineFillStart(
-            error: pw['message']?.toString() ?? 'Playwright unavailable',
-          );
+    // Cache positive Playwright availability per running sidecar so repeated
+    // fills don't incur a full GET /api/state workspace rescan every time.
+    // Never cache a negative result so installing Playwright/Camoucat works
+    // immediately without restarting the sidecar.
+    if (_enginePlaywrightOk != true) {
+      final stateResp = await _engineGet(baseUrl, '/api/state?lang=$lang');
+      if (stateResp == null) return null;
+      try {
+        final st = jsonDecode(stateResp.body);
+        if (st is Map && st['playwright'] is Map) {
+          final pw = st['playwright'] as Map;
+          if (pw['available'] == true) {
+            _enginePlaywrightOk = true;
+          } else {
+            return EngineFillStart(
+              error: pw['message']?.toString() ?? 'Playwright unavailable',
+            );
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
     final fillResp = await _enginePost(baseUrl, '/api/fill', {
-      'root': rootPath,
+      'root': _expandHome(rootPath),
       'episode_id': episodeId,
       'platforms': platformIds,
       'parallel': parallel,
@@ -734,6 +987,7 @@ class IoBridge implements FsBridge {
   }) async {
     final baseUrl = await _ensureEngine(engineDir, rootPath: rootPath);
     if (baseUrl == null) return null;
+    _enginePlaywrightOk = null;
     final resp = await _enginePost(baseUrl, '/api/browser/install', {
       'target': target,
     });
@@ -756,29 +1010,60 @@ class IoBridge implements FsBridge {
     return null;
   }
 
-  @override
-  Future<void> disposeEngine() async {
+  Future<void> _disposeRunningEngine() async {
     final proc = _engineProc;
     final baseUrl = _engineBaseUrl;
     _engineProc = null;
     _engineBaseUrl = null;
     _engineDir = null;
+    _enginePlaywrightOk = null;
     if (baseUrl != null) {
       await _enginePost(
         baseUrl,
         '/api/shutdown',
         const {},
-        timeout: const Duration(seconds: 1),
+        timeout: const Duration(milliseconds: 1500),
       );
     }
     if (proc != null) {
       try {
         await proc.stdin.close();
       } catch (_) {}
+      // Give the Python sidecar time to cleanly close Playwright & browsers
+      // before force-killing the process tree.
+      var exited = false;
       try {
-        proc.kill();
+        await proc.exitCode.timeout(const Duration(seconds: 4));
+        exited = true;
+      } catch (_) {}
+      if (!exited) {
+        await _killProcessTree(proc);
+      }
+    }
+    _engineHttp?.close(force: true);
+    _engineHttp = null;
+  }
+
+  @override
+  Future<void> disposeEngine() async {
+    _engineGen++;
+    final bootCompleter = _engineBootCompleter;
+    _engineBootCompleter = null;
+    if (bootCompleter != null && !bootCompleter.isCompleted) {
+      bootCompleter.complete(null);
+    }
+    final bootProc = _engineBootProc;
+    _engineBootProc = null;
+    if (bootProc != null) {
+      await _killProcessTree(bootProc);
+    }
+    final pending = _engineStarting;
+    if (pending != null) {
+      try {
+        await pending.timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
+    await _disposeRunningEngine();
   }
 
   @override
@@ -786,11 +1071,11 @@ class IoBridge implements FsBridge {
     String engineDir,
     List<String> platformIds,
   ) async {
-    final dir = engineDir.trim();
+    final dir = _expandHome(engineDir);
     if (dir.isEmpty || platformIds.isEmpty) return null;
     if (!File('$dir/publisher/__main__.py').existsSync()) return null;
     // Reuse the active sidecar when running so Playwright browser-profile
-    // sessions do not collide across two Chromium processes.
+    // sessions do not collide across two browser processes.
     final baseUrl = _engineBaseUrl;
     if (_engineProc != null && baseUrl != null && _engineDir == dir) {
       final start = await _enginePost(baseUrl, '/api/check-login', {
@@ -806,13 +1091,19 @@ class IoBridge implements FsBridge {
           }
         } catch (_) {}
         if (runId != null && runId.isNotEmpty) {
+          var nullPolls = 0;
           for (var i = 0; i < 300; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 600));
             final poll = await _engineGet(
               baseUrl,
               '/api/run?id=${Uri.encodeQueryComponent(runId)}',
             );
-            if (poll == null) break;
+            if (poll == null) {
+              nullPolls++;
+              if (nullPolls >= 5) break;
+              continue;
+            }
+            nullPolls = 0;
             try {
               final raw = jsonDecode(poll.body);
               final status = raw is Map && raw['run'] is Map
@@ -828,21 +1119,44 @@ class IoBridge implements FsBridge {
         }
       }
     }
-    for (final exe in _pythonCandidates) {
+    for (final exe in _pythonCandidates(dir)) {
+      Process? proc;
       try {
-        final r = await Process.run(exe, [
-          '-m',
-          'publisher',
-          'check-login',
-          '--platforms',
-          platformIds.join(','),
-          '--json',
-        ], workingDirectory: dir).timeout(const Duration(seconds: 180));
-        final parsed = parseCheckLoginOutput('${r.stdout}', platformIds);
+        proc = await Process.start(
+          exe,
+          [
+            '-m',
+            'publisher',
+            'check-login',
+            '--platforms',
+            platformIds.join(','),
+            '--json',
+          ],
+          workingDirectory: dir,
+          environment: _pythonEnv,
+        );
+        final outFuture = proc.stdout
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .join();
+        final errDrain = proc.stderr.drain<void>().catchError((_) {});
+        try {
+          await proc.exitCode.timeout(const Duration(seconds: 180));
+        } on TimeoutException {
+          unawaited(outFuture.catchError((_) => ''));
+          await _killProcessTree(proc);
+          return null;
+        }
+        await errDrain;
+        final stdoutText = await outFuture.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => '',
+        );
+        final parsed = parseCheckLoginOutput(stdoutText, platformIds);
         if (parsed != null) return parsed;
         // No JSON from this interpreter (e.g. the Windows python3
         // Store stub): fall through to the next name.
       } catch (_) {
+        if (proc != null) await _killProcessTree(proc);
         continue; // try next interpreter name
       }
     }
@@ -851,14 +1165,10 @@ class IoBridge implements FsBridge {
 
   @override
   Future<void> clearSetting(String key) async {
-    _migrateSettings();
-    try {
-      if (!_settingsFile.existsSync()) return;
-      final decoded = jsonDecode(_settingsFile.readAsStringSync());
-      if (decoded is! Map) return;
-      final m = Map<String, dynamic>.from(decoded)..remove(key);
-      _settingsFile.writeAsStringSync(jsonEncode(m));
-    } catch (_) {}
+    final m = _ensureSettingsLoaded();
+    if (!m.containsKey(key) && !_settingsFile.existsSync()) return;
+    m.remove(key);
+    await _flushSettingsSnapshot(Map<String, dynamic>.from(m));
   }
 
   // ---- Diagnostics / Developer mode ----
@@ -906,16 +1216,16 @@ class IoBridge implements FsBridge {
   @override
   Future<SnapshotInfo> snapshotInfo() async {
     final dir = Directory(_snapshotDir);
-    if (!dir.existsSync()) {
+    if (!await dir.exists()) {
       return SnapshotInfo(path: _snapshotDir, supported: true, exists: false);
     }
     var count = 0;
     DateTime? latest;
     try {
-      for (final e in dir.listSync(recursive: true)) {
+      await for (final e in dir.list(recursive: true)) {
         if (e is! File) continue;
         count++;
-        final m = e.statSync().modified;
+        final m = (await e.stat()).modified;
         if (latest == null || m.isAfter(latest)) latest = m;
       }
     } catch (_) {}
@@ -991,12 +1301,13 @@ class IoBridge implements FsBridge {
 
   @override
   Future<List<DataLocation>> dataLocations({String rootPath = ''}) async {
-    DataLocation loc(String path, DataCategory c) => DataLocation(
+    final expandedRoot = _expandHome(rootPath);
+    Future<DataLocation> loc(String path, DataCategory c) async => DataLocation(
       path,
       c,
-      exists: FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound,
+      exists: (await FileSystemEntity.type(path)) != FileSystemEntityType.notFound,
     );
-    return [
+    return Future.wait([
       loc(_settingsDir, DataCategory.settings),
       loc(_diagnosticsDir, DataCategory.cachesLogs),
       loc(_snapshotDir, DataCategory.cachesLogs),
@@ -1006,27 +1317,27 @@ class IoBridge implements FsBridge {
       loc('$_engineHome/camoucat', DataCategory.engineConfig),
       loc(_legacySettingsDir, DataCategory.legacy),
       loc(_legacyEngineHome, DataCategory.legacy),
-      if (rootPath.trim().isNotEmpty) ...[
+      if (expandedRoot.isNotEmpty) ...[
         loc(
-          '$rootPath/.multi-platform-publisher/history.json',
+          '$expandedRoot/.multi-platform-publisher/history.json',
           DataCategory.history,
         ),
-        loc('$rootPath/.onefish/history.json', DataCategory.legacy),
+        loc('$expandedRoot/.onefish/history.json', DataCategory.legacy),
       ],
-    ];
+    ]);
   }
 
-  RemovalResult _deletePaths(List<String> paths) {
+  Future<RemovalResult> _deletePaths(List<String> paths) async {
     final removed = <String>[];
     final failures = <String, String>{};
     for (final path in paths) {
       try {
-        final type = FileSystemEntity.typeSync(path);
+        final type = await FileSystemEntity.type(path);
         if (type == FileSystemEntityType.notFound) continue;
         if (type == FileSystemEntityType.directory) {
-          Directory(path).deleteSync(recursive: true);
+          await Directory(path).delete(recursive: true);
         } else {
-          File(path).deleteSync();
+          await File(path).delete();
         }
         removed.add(path);
       } catch (e) {
@@ -1037,7 +1348,7 @@ class IoBridge implements FsBridge {
   }
 
   @override
-  Future<RemovalResult> clearCachesAndLogs() async =>
+  Future<RemovalResult> clearCachesAndLogs() =>
       _deletePaths([_snapshotDir, _diagnosticsDir]);
 
   @override
@@ -1047,32 +1358,35 @@ class IoBridge implements FsBridge {
   }) async {
     if (keepUserData) return clearCachesAndLogs();
     await disposeEngine();
+    await _settingsWriteChain;
+    _settingsCache = null;
     if (Platform.isMacOS) {
       try {
         await _bookmarkChannel.invokeMethod<void>('stopAccessing');
       } catch (_) {}
     }
+    final expandedRoot = _expandHome(rootPath);
     // Full wipe. Only exact known app paths under the home dir, plus
     // the two history files under the episodes root — episode
     // folders themselves are never touched. Nothing is recreated:
     // deletion runs last and no settings write follows it.
-    final result = _deletePaths([
+    final result = await _deletePaths([
       _settingsDir,
       _legacySettingsDir,
       _engineHome,
       _legacyEngineHome,
-      if (rootPath.trim().isNotEmpty) ...[
-        '$rootPath/.multi-platform-publisher/history.json',
-        '$rootPath/.onefish/history.json',
+      if (expandedRoot.isNotEmpty) ...[
+        '$expandedRoot/.multi-platform-publisher/history.json',
+        '$expandedRoot/.onefish/history.json',
       ],
     ]);
     _linksCache.clear();
     // Drop the now-empty history dot-dirs under the root, if empty.
-    if (rootPath.trim().isNotEmpty) {
+    if (expandedRoot.isNotEmpty) {
       for (final name in ['.multi-platform-publisher', '.onefish']) {
         try {
-          final d = Directory('$rootPath/$name');
-          if (d.existsSync() && d.listSync().isEmpty) d.deleteSync();
+          final d = Directory('$expandedRoot/$name');
+          if (await d.exists() && await d.list().isEmpty) await d.delete();
         } catch (_) {}
       }
     }
@@ -1089,40 +1403,69 @@ class IoBridge implements FsBridge {
     return p;
   }
 
-  /// Canonical form for same/nested checks: absolute, symlinks
-  /// resolved when the path exists, no trailing separator.
-  String _canonical(String path) {
-    var p = Directory(
-      _expandHome(path).replaceAll('/', Platform.pathSeparator),
-    ).absolute.path;
-    // Resolve symlinks on the longest existing ancestor, then
-    // re-append the remainder: a not-yet-existing nested target
-    // (e.g. <from>/sub) must canonicalize under the resolved
-    // <from> (/var -> /private/var on macOS), or the nested
-    // prefix check below misses it.
+  bool _isRootPath(String p) {
+    if (!Platform.isWindows) return p == '/';
+    if (p.length == 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) {
+      return true;
+    }
+    if (p.startsWith(r'\\')) {
+      final parts = p
+          .substring(2)
+          .split(r'\')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      return parts.length <= 2;
+    }
+    return false;
+  }
+
+  /// Canonical form preserving filesystem casing: absolute, symlinks resolved
+  /// on the longest existing ancestor, trailing separator stripped except on
+  /// filesystem roots (`/` and Windows `X:\`).
+  Future<String> _canonicalAsync(String path) async {
     final sep = Platform.pathSeparator;
-    var rest = <String>[];
+    var p = Directory(
+      _expandHome(path).replaceAll('/', sep),
+    ).absolute.path;
+    while (p.length > 1 &&
+        (p.endsWith('/') || p.endsWith('\\')) &&
+        !_isRootPath(p)) {
+      p = p.substring(0, p.length - 1);
+    }
+    // Resolve symlinks on the longest existing ancestor, then re-append the
+    // remainder without ever turning a Windows drive root ("D:\") into a
+    // drive-relative CWD path ("D:").
+    final rest = <String>[];
     var cur = p;
     while (true) {
       try {
-        cur = Directory(cur).resolveSymbolicLinksSync();
+        cur = await Directory(cur).resolveSymbolicLinks();
         break;
       } catch (_) {
+        if (_isRootPath(cur)) break;
         final i = cur.lastIndexOf(sep);
         if (i <= 0) break;
-        rest.insert(0, cur.substring(i + 1));
-        cur = cur.substring(0, i);
+        final segment = cur.substring(i + 1);
+        if (segment.isNotEmpty) rest.insert(0, segment);
+        if (Platform.isWindows && i == 2 && cur[1] == ':') {
+          cur = cur.substring(0, 3);
+        } else {
+          cur = cur.substring(0, i);
+        }
       }
     }
-    p = rest.isEmpty ? cur : [cur, ...rest].join(sep);
-    while (p.length > 1 && (p.endsWith('/') || p.endsWith('\\'))) {
+    if (rest.isNotEmpty) {
+      final base = cur.endsWith(sep) ? cur.substring(0, cur.length - 1) : cur;
+      p = [base, ...rest].join(sep);
+    } else {
+      p = cur;
+    }
+    while (p.length > 1 &&
+        (p.endsWith('/') || p.endsWith('\\')) &&
+        !_isRootPath(p)) {
       p = p.substring(0, p.length - 1);
     }
-    // Windows filesystems are case-insensitive; macOS APFS is
-    // usually too, but resolveSymbolicLinksSync already returns
-    // the on-disk casing there. Lowercasing only on Windows keeps
-    // same/nested detection identical in effect on both.
-    return Platform.isWindows ? p.toLowerCase() : p;
+    return p;
   }
 
   @override
@@ -1130,22 +1473,25 @@ class IoBridge implements FsBridge {
     String fromRoot,
     String toRoot,
   ) async {
-    final from = _canonical(fromRoot);
-    final to = _canonical(toRoot);
+    final from = await _canonicalAsync(fromRoot);
+    final to = await _canonicalAsync(toRoot);
     final sep = Platform.pathSeparator;
     final fold = (Platform.isWindows || Platform.isMacOS)
         ? (String x) => x.toLowerCase()
         : (String x) => x;
-    if (fold(from) == fold(to)) throw 'err.workspaceSame';
-    if (fold(to).startsWith('${fold(from)}$sep') ||
-        fold(from).startsWith('${fold(to)}$sep')) {
+    final fromFold = fold(from);
+    final toFold = fold(to);
+    final fromPrefix = fromFold.endsWith(sep) ? fromFold : '$fromFold$sep';
+    final toPrefix = toFold.endsWith(sep) ? toFold : '$toFold$sep';
+    if (fromFold == toFold) throw 'err.workspaceSame';
+    if (toFold.startsWith(fromPrefix) || fromFold.startsWith(toPrefix)) {
       throw 'err.workspaceNested';
     }
     final src = Directory(from);
-    if (!src.existsSync()) throw 'err.rootMissing|$from';
+    if (!await src.exists()) throw 'err.rootMissing|$from';
     final dst = Directory(to);
     try {
-      dst.createSync(recursive: true);
+      await dst.create(recursive: true);
     } catch (e) {
       throw 'err.writeFailed|$to';
     }
@@ -1154,21 +1500,22 @@ class IoBridge implements FsBridge {
     var copiedFiles = 0;
     final skipped = <String>[];
     final failures = <String, String>{};
+    final dstBase = to.endsWith(sep) ? to.substring(0, to.length - 1) : to;
 
     Future<void> copyFile(File file, String rel) async {
-      final target = File('$to$sep$rel');
-      if (target.existsSync() || Link(target.path).existsSync()) {
+      final target = File('$dstBase$sep$rel');
+      if (await target.exists() || await Link(target.path).exists()) {
         skipped.add(rel);
         return;
       }
       try {
-        target.parent.createSync(recursive: true);
+        await target.parent.create(recursive: true);
         await file.copy(target.path);
         // Verify: a truncated copy must not pass as migrated.
-        if (target.lengthSync() != file.lengthSync()) {
+        if (await target.length() != await file.length()) {
           failures[rel] = 'size mismatch after copy';
           try {
-            target.deleteSync();
+            await target.delete();
           } catch (_) {}
           return;
         }
@@ -1181,14 +1528,18 @@ class IoBridge implements FsBridge {
     Future<void> copyDir(Directory dir, String rel) async {
       List<FileSystemEntity> entries;
       try {
-        entries = dir.listSync(followLinks: false);
+        entries = await dir.list(followLinks: false).toList();
       } catch (e) {
         failures[rel] = '$e';
         return;
       }
       entries.sort((a, b) => a.path.compareTo(b.path));
       for (final e in entries) {
-        final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        final name = e.uri.pathSegments.lastWhere(
+          (s) => s.isNotEmpty,
+          orElse: () => '',
+        );
+        if (name.isEmpty) continue;
         final childRel = '$rel$sep$name';
         if (e is Link) {
           skipped.add(childRel);
@@ -1200,10 +1551,14 @@ class IoBridge implements FsBridge {
       }
     }
 
-    final entries = src.listSync(followLinks: false)
-      ..sort((a, b) => a.path.compareTo(b.path));
+    final entries = await src.list(followLinks: false).toList();
+    entries.sort((a, b) => a.path.compareTo(b.path));
     for (final e in entries) {
-      final name = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      final name = e.uri.pathSegments.lastWhere(
+        (s) => s.isNotEmpty,
+        orElse: () => '',
+      );
+      if (name.isEmpty) continue;
       if (e is Link) {
         skipped.add(name);
       } else if (e is Directory) {

@@ -52,7 +52,9 @@ class WorkspaceSettingsSection extends StatelessWidget {
               const SizedBox(width: 12),
               GlassButton(
                 label: s.t('workspace.change'),
-                onTap: () => chooseWorkspaceFolder(context, store),
+                onTap: store.workspaceSwitching
+                    ? null
+                    : () => chooseWorkspaceFolder(context, store),
               ),
             ],
           ),
@@ -69,6 +71,7 @@ Future<void> chooseWorkspaceFolder(
   BuildContext context,
   AppStore store,
 ) async {
+  if (store.workspaceSwitching) return;
   String? picked;
   if (store.fs.isDesktop) {
     picked = await store.fs.pickFolder(store.s.t('chooseRoot'));
@@ -83,52 +86,75 @@ Future<void> chooseWorkspaceFolder(
 }
 
 Future<String?> _enterPath(BuildContext context, AppStore store) {
-  final controller = TextEditingController(text: store.rootPath);
   return showGlassDialog<String>(
     context: context,
-    builder: (context) {
-      final mac = context.mac;
-      void confirm() => Navigator.of(context).pop(controller.text.trim());
-      return GlassSheet(
-        title: store.s.t('chooseRoot'),
-        width: 560,
-        onEnter: confirm,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              store.fs.isDesktop
-                  ? store.s.t('enterPath')
-                  : store.s.t('webNoFolder'),
-              style: mac.caption,
-            ),
-            const SizedBox(height: 14),
-            MacTextField(
-              controller: controller,
-              placeholder: store.s.t('pathPlaceholder'),
-              onSubmitted: (_) => confirm(),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                GlassButton(
-                  label: store.s.t('cancel'),
-                  onTap: () => Navigator.of(context).pop(),
-                ),
-                const SizedBox(width: 8),
-                GlassButton(
-                  label: store.s.t('ok'),
-                  prominent: true,
-                  onTap: confirm,
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    },
+    builder: (_) => _EnterPathSheet(store: store),
   );
+}
+
+class _EnterPathSheet extends StatefulWidget {
+  final AppStore store;
+  const _EnterPathSheet({required this.store});
+  @override
+  State<_EnterPathSheet> createState() => _EnterPathSheetState();
+}
+
+class _EnterPathSheetState extends State<_EnterPathSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.store.rootPath,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _confirm() => Navigator.of(context).pop(_controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    final mac = context.mac;
+    final store = widget.store;
+    return GlassSheet(
+      title: store.s.t('chooseRoot'),
+      width: 560,
+      onEnter: _confirm,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            store.fs.isDesktop
+                ? store.s.t('enterPath')
+                : store.s.t('webNoFolder'),
+            style: mac.caption,
+          ),
+          const SizedBox(height: 14),
+          MacTextField(
+            controller: _controller,
+            placeholder: store.s.t('pathPlaceholder'),
+            onSubmitted: (_) => _confirm(),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              GlassButton(
+                label: store.s.t('cancel'),
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              GlassButton(
+                label: store.s.t('ok'),
+                prominent: true,
+                onTap: _confirm,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Confirm switching to [next]. With no previous folder (or the
@@ -140,6 +166,7 @@ Future<bool> confirmWorkspaceSwitch(
   AppStore store,
   String next,
 ) async {
+  if (store.workspaceSwitching) return false;
   final s = store.s;
   final prev = normalizeWorkspacePath(
     store.rootPath,
@@ -157,7 +184,7 @@ Future<bool> confirmWorkspaceSwitch(
     if (choice == null) return false; // cancelled: no change
     migrate = choice;
   }
-  if (!context.mounted) return false;
+  if (!context.mounted || store.workspaceSwitching) return false;
   try {
     final result = await store.switchRoot(target, migrate: migrate);
     if (!context.mounted) return true;
@@ -209,6 +236,13 @@ class _SwitchWorkspaceSheet extends StatefulWidget {
 
 class _SwitchWorkspaceSheetState extends State<_SwitchWorkspaceSheet> {
   bool _migrate = defaultMigrateWorkspaceData;
+  bool _submitting = false;
+
+  void _finish(bool? result) {
+    if (_submitting) return;
+    _submitting = true;
+    Navigator.of(context).pop(result);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -267,13 +301,13 @@ class _SwitchWorkspaceSheetState extends State<_SwitchWorkspaceSheet> {
             children: [
               GlassButton(
                 label: s.t('cancel'),
-                onTap: () => Navigator.of(context).pop(),
+                onTap: () => _finish(null),
               ),
               const SizedBox(width: 8),
               GlassButton(
                 label: s.t('workspace.switchConfirm'),
                 prominent: true,
-                onTap: () => Navigator.of(context).pop(_migrate),
+                onTap: () => _finish(_migrate),
               ),
             ],
           ),

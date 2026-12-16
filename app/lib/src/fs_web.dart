@@ -21,7 +21,18 @@ extension type _Storage(JSObject _) implements JSObject {
 }
 
 @JS('window.open')
-external void _windowOpen(String url, String target);
+external JSObject? _windowOpen(String url, String target);
+
+@JS('Blob')
+extension type _Blob._(JSObject _) implements JSObject {
+  external factory _Blob(JSArray<JSAny> parts, JSObject options);
+}
+
+@JS('URL.createObjectURL')
+external String _createObjectUrl(JSObject blob);
+
+@JS('URL.revokeObjectURL')
+external void _revokeObjectUrl(String url);
 
 @JS('fetch')
 external JSPromise<JSObject> _fetch(String url, JSObject init);
@@ -35,6 +46,9 @@ extension type _AbortController._(JSObject _) implements JSObject {
 
 @JS('document.createElement')
 external JSObject _createElement(String tag);
+
+@JS('document.body')
+external JSObject? get _documentBody;
 
 @JS('encodeURIComponent')
 external String _encodeURIComponent(String s);
@@ -125,8 +139,7 @@ class WebBridge implements FsBridge {
   @override
   Future<bool> openUrl(String url) async {
     try {
-      _windowOpen(url, '_blank');
-      return true;
+      return _windowOpen(url, '_blank') != null;
     } catch (_) {
       return false;
     }
@@ -200,7 +213,11 @@ class WebBridge implements FsBridge {
   Future<ReachResult> checkUrl(String url, Duration timeout) async {
     final sw = Stopwatch()..start();
     final controller = _AbortController();
-    final timer = Timer(timeout, () => controller.abort());
+    var timedOut = false;
+    final timer = Timer(timeout, () {
+      timedOut = true;
+      controller.abort();
+    });
     try {
       // no-cors: the response is opaque (status unreadable, reported
       // as 0), but a resolved fetch still proves the host answered.
@@ -228,12 +245,11 @@ class WebBridge implements FsBridge {
         error: 'timeout',
       );
     } catch (e) {
-      final aborted = sw.elapsed >= timeout;
       return ReachResult(
         ok: false,
         elapsedMs: sw.elapsedMilliseconds,
-        timedOut: aborted,
-        error: aborted ? 'timeout' : '$e',
+        timedOut: timedOut,
+        error: timedOut ? 'timeout' : '$e',
       );
     } finally {
       timer.cancel();
@@ -267,20 +283,29 @@ class WebBridge implements FsBridge {
   // Web data is localStorage only; caches/logs live in memory.
 
   @override
-  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async => [
-    for (final key in knownSettingKeys)
-      DataLocation(
-        'localStorage: multi-platform-publisher.$key',
-        key == 'loginStates'
-            ? DataCategory.signIn
-            : key == 'history'
-            ? DataCategory.history
-            : DataCategory.settings,
-        exists:
-            _localStorage.getItem('multi-platform-publisher.$key') != null ||
-            _localStorage.getItem('onefish.$key') != null,
-      ),
-  ];
+  Future<List<DataLocation>> dataLocations({String rootPath = ''}) async {
+    bool hasKey(String key) {
+      try {
+        return _localStorage.getItem('multi-platform-publisher.$key') != null ||
+            _localStorage.getItem('onefish.$key') != null;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    return [
+      for (final key in knownSettingKeys)
+        DataLocation(
+          'localStorage: multi-platform-publisher.$key',
+          key == 'loginStates'
+              ? DataCategory.signIn
+              : key == 'history'
+              ? DataCategory.history
+              : DataCategory.settings,
+          exists: hasKey(key),
+        ),
+    ];
+  }
 
   @override
   Future<RemovalResult> clearCachesAndLogs() async => const RemovalResult();
@@ -306,19 +331,50 @@ class WebBridge implements FsBridge {
     return RemovalResult(removed: removed);
   }
 
+  void _triggerAnchorDownload(String href, String fileName) {
+    final a = _createElement('a');
+    a.setProperty('href'.toJS, href.toJS);
+    a.setProperty('download'.toJS, fileName.toJS);
+    final body = _documentBody;
+    body?.callMethod('appendChild'.toJS, a);
+    try {
+      a.callMethod('click'.toJS);
+    } finally {
+      try {
+        body?.callMethod('removeChild'.toJS, a);
+      } catch (_) {}
+    }
+  }
+
   @override
   Future<String?> exportTextFile(String fileName, String content) async {
     try {
-      final a = _createElement('a');
-      a.setProperty(
-        'href'.toJS,
-        'data:text/plain;charset=utf-8,${_encodeURIComponent(content)}'.toJS,
+      final blob = _Blob(
+        <JSAny>[content.toJS].toJS,
+        <String, Object?>{'type': 'text/plain;charset=utf-8'}.jsify()
+            as JSObject,
       );
-      a.setProperty('download'.toJS, fileName.toJS);
-      a.callMethod('click'.toJS);
+      final url = _createObjectUrl(blob);
+      try {
+        _triggerAnchorDownload(url, fileName);
+      } finally {
+        Timer(const Duration(seconds: 10), () {
+          try {
+            _revokeObjectUrl(url);
+          } catch (_) {}
+        });
+      }
       return fileName;
     } catch (_) {
-      return null;
+      try {
+        _triggerAnchorDownload(
+          'data:text/plain;charset=utf-8,${_encodeURIComponent(content)}',
+          fileName,
+        );
+        return fileName;
+      } catch (_) {
+        return null;
+      }
     }
   }
 

@@ -443,18 +443,28 @@ def serve(stdin=None, stdout=None) -> int:
             stdout.write(line_out)
             stdout.flush()
 
-    for line in stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            write_msg(_rpc_error(None, -32700, "Parse error"))
-            continue
-        response = handle_message(msg, notify=write_msg)
-        if response is not None:
-            write_msg(response)
+    try:
+        for line in stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                write_msg(_rpc_error(None, -32700, "Parse error"))
+                continue
+            response = handle_message(msg, notify=write_msg)
+            if response is not None:
+                write_msg(response)
+    finally:
+        filler_mod = sys.modules.get("publisher.filler")
+        if filler_mod is not None:
+            sess = getattr(filler_mod, "SESSION", None)
+            if sess is not None and callable(getattr(sess, "close", None)):
+                try:
+                    sess.close()
+                except Exception:
+                    pass
     return 0
 
 

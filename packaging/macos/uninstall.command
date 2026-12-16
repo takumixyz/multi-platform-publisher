@@ -119,7 +119,7 @@ if [ "$DRY_RUN" = 1 ]; then echo "(dry run: nothing will actually be removed)"; 
 echo
 
 # Quit the app if it is running so files are not recreated on exit.
-if [ "$DRY_RUN" = 0 ] && pgrep -x "multi_platform_publisher" >/dev/null 2>&1; then
+if [ "$DRY_RUN" = 0 ] && pgrep -f '(Multi-Platform Publisher\.app/Contents/MacOS/multi_platform_publisher|(^|/)multi_platform_publisher([[:space:]]|$))' >/dev/null 2>&1; then
   echo "Quitting the running app..."
   osascript -e 'tell application "Multi-Platform Publisher" to quit' 2>/dev/null || true
   sleep 1

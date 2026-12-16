@@ -15,7 +15,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from . import engine, filler
+from . import engine
 from .i18n import pick
 from .platforms import PLATFORMS
 
@@ -233,6 +233,7 @@ def _is_publish_element(el: dict, *, allow_schedule_toggle: bool = False) -> boo
         attrs.get("value", ""),
         attrs.get("title", ""),
     ]
+    from . import filler
     return any(
         filler.is_publish_action_text(c, allow_schedule_toggle=allow_schedule_toggle)
         for c in candidates if c and c.strip()
@@ -338,12 +339,29 @@ def inspect_snapshot(html_text: str, platform_id: str | None = None,
         cands = _selector_candidates(el)
         if not cands:
             continue
+        attrs = el["attrs"]
+        blob = " ".join([
+            el.get("text", ""),
+            attrs.get("aria-label", ""),
+            attrs.get("placeholder", ""),
+            attrs.get("data-placeholder", ""),
+            attrs.get("aria-placeholder", ""),
+            attrs.get("data-testid", ""),
+            attrs.get("id", ""),
+            attrs.get("name", ""),
+            attrs.get("accept", ""),
+        ]).lower()
         safe_elements.append({
             "tag": el["tag"],
-            "attrs": el["attrs"],
+            "attrs": attrs,
             "text": el["text"],
             "hint": _element_hint(el),
             "candidates": cands,
+            "blob": blob,
+            "is_publish_strict": (
+                _is_publish_element(el, allow_schedule_toggle=False)
+                if allow_sched else False
+            ),
         })
 
     if step_key:
@@ -364,19 +382,9 @@ def inspect_snapshot(html_text: str, platform_id: str | None = None,
         for el in safe_elements:
             attrs = el["attrs"]
             # Also exclude schedule controls from non-schedule suggestions
-            if skey != "schedule" and _is_publish_element(el, allow_schedule_toggle=False):
+            if skey != "schedule" and el["is_publish_strict"]:
                 continue
-            blob = " ".join([
-                el.get("text", ""),
-                attrs.get("aria-label", ""),
-                attrs.get("placeholder", ""),
-                attrs.get("data-placeholder", ""),
-                attrs.get("aria-placeholder", ""),
-                attrs.get("data-testid", ""),
-                attrs.get("id", ""),
-                attrs.get("name", ""),
-                attrs.get("accept", ""),
-            ]).lower()
+            blob = el["blob"]
             token_hits = sum(1 for tok in tokens if tok in blob)
             if skey == "upload" and el["tag"] == "input" and attrs.get("type", "").lower() == "file":
                 accept = attrs.get("accept", "").lower()
@@ -508,6 +516,7 @@ def calibrate_live(platform_id: str, step_keys=None, lang: str = "en",
     """
     if platform_id not in PLATFORMS:
         raise ValueError(f"Unknown platform id: {platform_id}")
+    from . import filler
     ok, pw_msg = filler.playwright_status(lang)
     if not ok:
         return {

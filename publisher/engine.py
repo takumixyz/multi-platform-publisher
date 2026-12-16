@@ -14,9 +14,11 @@ legacy history file is read until the next append writes the new one.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
+import tempfile
 import threading
 import uuid
 from datetime import datetime
@@ -25,6 +27,35 @@ from pathlib import Path
 from .i18n import localize_label, norm_lang, status_text
 from .metadata import load_meta
 from .platforms import PLATFORMS
+
+_FILE_LOCK = threading.RLock()
+_MIGRATE_LOCK = threading.Lock()
+_HISTORY_MAX_RECORDS = 500
+_RUN_REGISTRY_MAX = 100
+
+
+def write_json_atomic(path: Path, payload, *, indent: int = 2,
+                      trailing_newline: bool = False) -> None:
+    """Atomically write JSON to *path* via temp file + ``os.replace``."""
+    path = Path(path)
+    text = json.dumps(payload, ensure_ascii=False, indent=indent)
+    if trailing_newline:
+        text += "\n"
+    with _FILE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp_name, path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
 # ---------------------------------------------------------------- config
 
@@ -53,15 +84,22 @@ def app_home() -> Path:
     home = Path.home() / ".multi-platform-publisher"
     legacy = Path.home() / _LEGACY_HOME_DIR
     if not home.exists() and legacy.is_dir():
-        # One-time copy (config + browser profile, so sign-in state
-        # survives); staged beside the target so a failed copy never
-        # leaves a half-migrated directory that blocks a retry.
-        staging = home.with_name(home.name + f".migrating-{os.getpid()}")
-        try:
-            shutil.copytree(legacy, staging)
-            staging.rename(home)
-        except OSError:
-            shutil.rmtree(staging, ignore_errors=True)
+        with _MIGRATE_LOCK:
+            if not home.exists() and legacy.is_dir():
+                # One-time copy (config + browser profile, so sign-in state
+                # survives); staged beside the target so a failed copy never
+                # leaves a half-migrated directory that blocks a retry.
+                staging = home.with_name(
+                    home.name + f".migrating-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+                )
+                try:
+                    shutil.copytree(
+                        legacy, staging,
+                        symlinks=True, ignore_dangling_symlinks=True,
+                    )
+                    staging.rename(home)
+                except OSError:
+                    shutil.rmtree(staging, ignore_errors=True)
     return home
 
 
@@ -78,10 +116,7 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    home = app_home()
-    home.mkdir(parents=True, exist_ok=True)
-    (home / "config.json").write_text(
-        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(app_home() / "config.json", cfg)
 
 
 def selectors_file() -> Path:
@@ -135,29 +170,27 @@ def save_selector_overrides(platform_id: str, selectors: dict | None = None,
     """Update user selector overrides for one platform in selectors.json."""
     if platform_id not in PLATFORMS:
         raise ValueError("unknown_platform")
-    all_overrides = load_selector_overrides()
-    if reset:
-        all_overrides.pop(platform_id, None)
-        current = {}
-    else:
-        current = dict(all_overrides.get(platform_id) or {})
-    for key, val in (selectors or {}).items():
-        sels = _clean_selector_list(val)
-        if sels:
-            current[str(key)] = sels
+    with _FILE_LOCK:
+        all_overrides = load_selector_overrides()
+        if reset:
+            all_overrides.pop(platform_id, None)
+            current = {}
         else:
+            current = dict(all_overrides.get(platform_id) or {})
+        for key, val in (selectors or {}).items():
+            sels = _clean_selector_list(val)
+            if sels:
+                current[str(key)] = sels
+            else:
+                current.pop(str(key), None)
+        for key in (clear or ()):
             current.pop(str(key), None)
-    for key in (clear or ()):
-        current.pop(str(key), None)
-    if current:
-        all_overrides[platform_id] = current
-    else:
-        all_overrides.pop(platform_id, None)
-    f = selectors_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(all_overrides, ensure_ascii=False, indent=2) + "\n",
-                 encoding="utf-8")
-    return dict(all_overrides.get(platform_id) or {})
+        if current:
+            all_overrides[platform_id] = current
+        else:
+            all_overrides.pop(platform_id, None)
+        write_json_atomic(selectors_file(), all_overrides, trailing_newline=True)
+        return dict(all_overrides.get(platform_id) or {})
 
 
 def profile_dir(engine: str = "chromium") -> Path:
@@ -204,11 +237,13 @@ def load_history(root) -> list:
 
 
 def append_history(root, record: dict) -> None:
-    f = _history_file(root)
-    f.parent.mkdir(parents=True, exist_ok=True)
-    history = load_history(root)
-    history.append(record)
-    f.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _FILE_LOCK:
+        f = _history_file(root)
+        history = load_history(root)
+        history.append(record)
+        if len(history) > _HISTORY_MAX_RECORDS:
+            history = history[-_HISTORY_MAX_RECORDS:]
+        write_json_atomic(f, history)
 
 
 # ---------------------------------------------------------------- published links
@@ -232,23 +267,23 @@ def save_links(episode_path, links: dict, *, clear=None,
     With replace=True, rebuilds from links (keeping existing saved_at when
     a platform's URL is unchanged); clear removes any listed platform ids.
     """
-    existing = load_links(episode_path)
-    now = datetime.now().astimezone().isoformat(timespec="seconds")
-    current = {} if replace else dict(existing)
-    for pid, url in (links or {}).items():
-        url = (url or "").strip()
-        if pid in PLATFORMS and url:
-            prev = existing.get(pid)
-            if (replace and isinstance(prev, dict) and prev.get("url") == url
-                    and prev.get("saved_at")):
-                current[pid] = {"url": url, "saved_at": prev["saved_at"]}
-            else:
-                current[pid] = {"url": url, "saved_at": now}
-    for pid in (clear or ()):
-        current.pop(pid, None)
-    f = Path(episode_path) / "links.json"
-    f.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    return current
+    with _FILE_LOCK:
+        existing = load_links(episode_path)
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        current = {} if replace else dict(existing)
+        for pid, url in (links or {}).items():
+            url = (url or "").strip()
+            if pid in PLATFORMS and url:
+                prev = existing.get(pid)
+                if (replace and isinstance(prev, dict) and prev.get("url") == url
+                        and prev.get("saved_at")):
+                    current[pid] = {"url": url, "saved_at": prev["saved_at"]}
+                else:
+                    current[pid] = {"url": url, "saved_at": now}
+        for pid in (clear or ()):
+            current.pop(pid, None)
+        write_json_atomic(Path(episode_path) / "links.json", current)
+        return current
 
 
 
@@ -331,18 +366,39 @@ def migrate_workspace(from_root, to_root) -> dict:
 class RunRegistry:
     """In-memory run state, polled by the UI; written to history on completion."""
 
-    def __init__(self):
-        self._runs = {}
-        self._lock = threading.Lock()
+    def __init__(self, max_runs: int = _RUN_REGISTRY_MAX):
+        self._runs: dict[str, dict] = {}
+        self._lock = threading.RLock()
+        self._max_runs = max(10, int(max_runs))
 
     def create(self, run: dict) -> dict:
         with self._lock:
             self._runs[run["id"]] = run
+            if len(self._runs) > self._max_runs:
+                # Evict oldest non-running runs first.
+                for rid in list(self._runs.keys()):
+                    if len(self._runs) <= self._max_runs:
+                        break
+                    if rid != run["id"] and self._runs[rid].get("status") != "running":
+                        self._runs.pop(rid, None)
         return run
 
     def get(self, run_id: str):
         with self._lock:
             return self._runs.get(run_id)
+
+    def snapshot(self, run_id: str):
+        """Return a thread-safe deep copy of a run for JSON serialization."""
+        with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                return None
+            return copy.deepcopy(run)
+
+    def update(self, run: dict, fn):
+        """Run *fn(run)* while holding the registry lock."""
+        with self._lock:
+            return fn(run)
 
 
 REGISTRY = RunRegistry()
@@ -357,7 +413,9 @@ def make_log(run: dict):
         prefix = f"[{_now_str()}]"
         if platform_name:
             prefix += f" [{platform_name}]"
-        run["log"].append(f"{prefix} {message}")
+        line = f"{prefix} {message}"
+        with REGISTRY._lock:
+            run["log"].append(line)
     return log
 
 
@@ -394,10 +452,10 @@ def new_run(kind: str, mode: str, episode: dict, platform_ids, parallel=True,
 
 
 def _finish_run(run: dict, root) -> None:
-    run["status"] = "done"
-    run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-    if root:
-        append_history(root, {
+    with REGISTRY._lock:
+        run["status"] = "done"
+        run["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        record = {
             "run_id": run["id"], "kind": run["kind"], "mode": run["mode"],
             "episode_id": run["episode_id"], "episode_name": run["episode_name"],
             "started_at": run["started_at"], "finished_at": run["finished_at"],
@@ -405,7 +463,9 @@ def _finish_run(run: dict, root) -> None:
                            "name_zh": p.get("name_zh"), "name_en": p.get("name_en"),
                            "status": p["status"],
                            "status_key": p.get("status_key"),
-                           "steps": p["steps"]} for p in run["platforms"]],
-        })
+                           "steps": copy.deepcopy(p["steps"])} for p in run["platforms"]],
+        }
+    if root:
+        append_history(root, record)
 
 

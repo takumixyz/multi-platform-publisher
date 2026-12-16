@@ -548,58 +548,59 @@ def save_platform_override(episode_dir, platform_id: str, values: dict,
     """
     d = Path(episode_dir)
     pj = d / META_JSON
-    created = not pj.is_file()
-    if pj.is_file():
-        try:
-            raw = json.loads(pj.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
+    from .engine import _FILE_LOCK, write_json_atomic
+    with _FILE_LOCK:
+        created = not pj.is_file()
+        if pj.is_file():
+            try:
+                raw = json.loads(pj.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raw = {}
+            except (ValueError, OSError):
                 raw = {}
-        except (ValueError, OSError):
-            raw = {}
-        note = pick(lang, "已保存", "Saved")
-    else:
-        meta = load_meta(d)
-        raw = {k: v for k, v in meta.items() if k not in ("source", "error")}
-        if meta.get("source") in META_MD_NAMES:
-            note = pick(lang,
-                        f"已新建 publish.json（将优先于 {meta['source']} 使用）",
-                        f"Created publish.json (takes precedence over {meta['source']})")
+            note = pick(lang, "已保存", "Saved")
         else:
-            note = pick(lang, "已新建 publish.json", "Created publish.json")
-    platforms = raw.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}
-        raw["platforms"] = platforms
-    override = platforms.get(platform_id)
-    if not isinstance(override, dict):
-        override = {}
-        platforms[platform_id] = override
-    for key, val in (values or {}).items():
-        if key == "cover":
-            continue  # the cover is a file, not metadata
-        if key == "chapters" and isinstance(val, bool):
-            val = "智能生成" if val else ""
-        if "." in key:
-            head, _, tail = key.partition(".")
-            sub = override.get(head)
-            if not isinstance(sub, dict):
-                sub = {}
-                override[head] = sub
-            sub[tail] = val
-        elif key in LIST_KEYS:
-            override[key] = _clean_for_key(key, val)
-        elif key == "branded_content" and not isinstance(val, bool):
-            tmp = {}
-            _apply_branded_content(tmp, val, has_explicit_organic="brand_organic" in (values or {}))
-            if "brand_organic" in tmp:
-                override["brand_organic"] = tmp["brand_organic"]
-            override["branded_content"] = tmp["branded_content"]
-        elif key in BOOL_KEYS:
-            override[key] = _as_bool(val)
-        else:
-            override[key] = val
-    pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
-                  encoding="utf-8")
+            meta = load_meta(d)
+            raw = {k: v for k, v in meta.items() if k not in ("source", "error")}
+            if meta.get("source") in META_MD_NAMES:
+                note = pick(lang,
+                            f"已新建 publish.json（将优先于 {meta['source']} 使用）",
+                            f"Created publish.json (takes precedence over {meta['source']})")
+            else:
+                note = pick(lang, "已新建 publish.json", "Created publish.json")
+        platforms = raw.get("platforms")
+        if not isinstance(platforms, dict):
+            platforms = {}
+            raw["platforms"] = platforms
+        override = platforms.get(platform_id)
+        if not isinstance(override, dict):
+            override = {}
+            platforms[platform_id] = override
+        for key, val in (values or {}).items():
+            if key == "cover":
+                continue  # the cover is a file, not metadata
+            if key == "chapters" and isinstance(val, bool):
+                val = "智能生成" if val else ""
+            if "." in key:
+                head, _, tail = key.partition(".")
+                sub = override.get(head)
+                if not isinstance(sub, dict):
+                    sub = {}
+                    override[head] = sub
+                sub[tail] = val
+            elif key in LIST_KEYS:
+                override[key] = _clean_for_key(key, val)
+            elif key == "branded_content" and not isinstance(val, bool):
+                tmp = {}
+                _apply_branded_content(tmp, val, has_explicit_organic="brand_organic" in (values or {}))
+                if "brand_organic" in tmp:
+                    override["brand_organic"] = tmp["brand_organic"]
+                override["branded_content"] = tmp["branded_content"]
+            elif key in BOOL_KEYS:
+                override[key] = _as_bool(val)
+            else:
+                override[key] = val
+        write_json_atomic(pj, raw, trailing_newline=True)
     return {"created": created, "note": note}
 
 
@@ -608,43 +609,44 @@ def clear_platform_override(episode_dir, platform_id: str, keys=None,
     """Remove per-platform overrides from publish.json without creating it."""
     d = Path(episode_dir)
     pj = d / META_JSON
-    if not pj.is_file():
-        return {"changed": False,
-                "note": pick(lang, "无 publish.json，无需清理",
-                             "No publish.json to update")}
-    try:
-        raw = json.loads(pj.read_text(encoding="utf-8"))
-    except (ValueError, OSError) as exc:
-        raise ValueError(f"Could not parse publish.json: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise ValueError("publish.json must be a JSON object")
-    platforms = raw.get("platforms")
-    if not isinstance(platforms, dict) or not isinstance(platforms.get(platform_id), dict):
-        return {"changed": False,
-                "note": pick(lang, "无平台覆盖项", "No overrides for this platform")}
-    changed = False
-    if reset or keys is None:
-        platforms.pop(platform_id, None)
-        changed = True
-    else:
-        override = platforms[platform_id]
-        for key in keys:
-            if "." in key:
-                head, _, tail = key.partition(".")
-                sub = override.get(head)
-                if isinstance(sub, dict) and tail in sub:
-                    sub.pop(tail, None)
-                    changed = True
-                    if not sub:
-                        override.pop(head, None)
-            elif key in override:
-                override.pop(key, None)
-                changed = True
-        if not override:
+    from .engine import _FILE_LOCK, write_json_atomic
+    with _FILE_LOCK:
+        if not pj.is_file():
+            return {"changed": False,
+                    "note": pick(lang, "无 publish.json，无需清理",
+                                 "No publish.json to update")}
+        try:
+            raw = json.loads(pj.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"Could not parse publish.json: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("publish.json must be a JSON object")
+        platforms = raw.get("platforms")
+        if not isinstance(platforms, dict) or not isinstance(platforms.get(platform_id), dict):
+            return {"changed": False,
+                    "note": pick(lang, "无平台覆盖项", "No overrides for this platform")}
+        changed = False
+        if reset or keys is None:
             platforms.pop(platform_id, None)
-    if changed:
-        pj.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
-                      encoding="utf-8")
+            changed = True
+        else:
+            override = platforms[platform_id]
+            for key in keys:
+                if "." in key:
+                    head, _, tail = key.partition(".")
+                    sub = override.get(head)
+                    if isinstance(sub, dict) and tail in sub:
+                        sub.pop(tail, None)
+                        changed = True
+                        if not sub:
+                            override.pop(head, None)
+                elif key in override:
+                    override.pop(key, None)
+                    changed = True
+            if not override:
+                platforms.pop(platform_id, None)
+        if changed:
+            write_json_atomic(pj, raw, trailing_newline=True)
     return {"changed": changed,
             "note": pick(lang,
                          "已清除平台覆盖" if changed else "无需更改",

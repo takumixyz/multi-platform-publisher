@@ -14,7 +14,7 @@ import 'theme.dart' show Motion;
 enum ThemeChoice { system, light, dark }
 
 /// App version; base numeric X.Y.Z stays in sync with pubspec.yaml `version:`.
-const appVersion = '0.1.3-rc';
+const appVersion = '0.1.3';
 
 class HistoryEntry {
   final DateTime at;
@@ -131,6 +131,12 @@ class AppStore extends ChangeNotifier {
   bool fillRunning = false;
   bool fillUsedEngine = false;
   int _fillPollEpoch = 0;
+  int _wipeEpoch = 0;
+  int get wipeEpoch => _wipeEpoch;
+  int _browserStatusSeq = 0;
+  int _browserSyncSeq = 0;
+  int _loginCheckSeq = 0;
+  bool workspaceSwitching = false;
   BrowserStatusSnapshot? browserStatus;
   bool browserStatusLoading = false;
   bool browserInstalling = false;
@@ -161,10 +167,55 @@ class AppStore extends ChangeNotifier {
 
   PlatformDef get platform => platformById[selectedPlatformId]!;
 
+  final ValueNotifier<int> _appShellVersion = ValueNotifier<int>(0);
+  Listenable get appShellListenable => _appShellVersion;
+  void _notifyAppShell() => _appShellVersion.value++;
+
+  int _draftVersion = 0;
+  Episode? _cachedMetaEp;
+  Meta? _cachedMetaSrc;
+  int _cachedMetaDraftVer = -1;
+  Meta? _cachedEffectiveMeta;
+
+  Episode? _cachedReadyEp;
+  Meta? _cachedReadyMeta;
+  String _cachedReadyLocale = '';
+  int _cachedReadyDraftVer = -1;
+  DateTime? _cachedReadyAt;
+  Map<String, Readiness>? _cachedReadiness;
+
+  bool _disposed = false;
+  bool get isDisposed => _disposed;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _appShellVersion.dispose();
+    super.dispose();
+  }
+
   Map<String, Readiness> get readiness {
     final ep = episode;
     if (ep == null) return const {};
-    return platformReadiness(ep, effectiveMeta(), loc: s);
+    final now = DateTime.now();
+    final cached = _cachedReadiness;
+    if (cached != null &&
+        identical(_cachedReadyEp, ep) &&
+        identical(_cachedReadyMeta, ep.meta) &&
+        _cachedReadyLocale == localeCode &&
+        _cachedReadyDraftVer == _draftVersion &&
+        _cachedReadyAt != null &&
+        now.difference(_cachedReadyAt!) < const Duration(seconds: 5)) {
+      return cached;
+    }
+    final computed = platformReadiness(ep, effectiveMeta(), now: now, loc: s);
+    _cachedReadyEp = ep;
+    _cachedReadyMeta = ep.meta;
+    _cachedReadyLocale = localeCode;
+    _cachedReadyDraftVer = _draftVersion;
+    _cachedReadyAt = now;
+    _cachedReadiness = computed;
+    return computed;
   }
 
   /// Episode meta with unsaved drafts merged as platform overrides,
@@ -172,6 +223,13 @@ class AppStore extends ChangeNotifier {
   Meta effectiveMeta() {
     final ep = episode!;
     if (drafts.isEmpty) return ep.meta;
+    final cached = _cachedEffectiveMeta;
+    if (cached != null &&
+        identical(_cachedMetaEp, ep) &&
+        identical(_cachedMetaSrc, ep.meta) &&
+        _cachedMetaDraftVer == _draftVersion) {
+      return cached;
+    }
     final meta = Map<String, dynamic>.from(ep.meta);
     final plats = <String, dynamic>{
       for (final e in ((ep.meta['platforms'] as Map?) ?? const {}).entries)
@@ -203,6 +261,10 @@ class AppStore extends ChangeNotifier {
       plats[pid] = override;
     });
     meta['platforms'] = plats;
+    _cachedMetaEp = ep;
+    _cachedMetaSrc = ep.meta;
+    _cachedMetaDraftVer = _draftVersion;
+    _cachedEffectiveMeta = meta;
     return meta;
   }
 
@@ -212,7 +274,8 @@ class AppStore extends ChangeNotifier {
     ThemeChoice.dark => ThemeMode.dark,
   };
 
-  Future<void> init() async {
+  /// Fast settings bootstrap (safe to await before first frame).
+  Future<void> loadSettings() async {
     final savedLocale = await fs.readSetting('locale');
     final savedTheme = await fs.readSetting('theme');
     final savedRoot = await fs.readSetting('root');
@@ -224,7 +287,8 @@ class AppStore extends ChangeNotifier {
       savedTheme,
       savedRoot,
     ].any((v) => v != null && v.isNotEmpty);
-    onboardingDone = savedOnboarding == 'true' || hadSettings;
+    final isExampleQuery = Uri.base.queryParameters['example'] == '1';
+    onboardingDone = savedOnboarding == 'true' || hadSettings || isExampleQuery;
     needsOnboarding = !onboardingDone;
     if (hadSettings && savedOnboarding != 'true') {
       _persist('onboardingDone', 'true');
@@ -268,15 +332,9 @@ class AppStore extends ChangeNotifier {
     final savedCdp = (await fs.readSetting('cdpUrl') ?? '').trim();
     cdpUrl = isLoopbackCdpUrl(savedCdp) ? savedCdp : '';
     autoResume = (await fs.readSetting('autoResume')) == 'true';
-    if (rootPath.trim().isNotEmpty) {
-      await fs.restoreFolderAccess(rootPath);
-    }
-    if (pythonPath.trim().isNotEmpty) {
-      await fs.restoreFolderAccess(pythonPath);
-    }
-    loginRecords.addAll(
-      decodeLoginRecords(await fs.readSetting('loginStates')),
-    );
+    loginRecords
+      ..clear()
+      ..addAll(decodeLoginRecords(await fs.readSetting('loginStates')));
     final savedDefaults = await fs.readSetting('defaultPlatforms');
     if (savedDefaults != null && savedDefaults.isNotEmpty) {
       final ids = savedDefaults
@@ -286,6 +344,7 @@ class AppStore extends ChangeNotifier {
         ..clear()
         ..addAll(ids);
     }
+    history.clear();
     final hist = await fs.readSetting('history');
     if (hist != null) {
       try {
@@ -296,13 +355,31 @@ class AppStore extends ChangeNotifier {
         }
       } catch (_) {}
     }
-    await reload();
+    _notifyAppShell();
+    notifyListeners();
+  }
+
+  /// Restore folder bookmarks and scan workspace after first frame is painted.
+  Future<void> loadInitialEpisodes() async {
+    if (rootPath.trim().isNotEmpty) {
+      await fs.restoreFolderAccess(rootPath);
+    }
+    if (pythonPath.trim().isNotEmpty) {
+      await fs.restoreFolderAccess(pythonPath);
+    }
     // Screenshot hook: ?example=1 loads the example episodes.
     if (Uri.base.queryParameters['example'] == '1') {
       onboardingDone = true;
       needsOnboarding = false;
       await loadExample();
+    } else {
+      await reload();
     }
+  }
+
+  Future<void> init() async {
+    await loadSettings();
+    await loadInitialEpisodes();
   }
 
   Future<void> completeOnboarding({
@@ -322,7 +399,14 @@ class AppStore extends ChangeNotifier {
   }
 
   void setPythonPath(String path) {
-    pythonPath = path.trim();
+    final next = path.trim();
+    if (next == pythonPath) return;
+    pythonPath = next;
+    _browserStatusSeq++;
+    _browserSyncSeq++;
+    _loginCheckSeq++;
+    browserStatus = null;
+    browserStatusLoading = false;
     unawaited(fs.disposeEngine());
     _persist('pythonPath', pythonPath);
     notifyListeners();
@@ -347,7 +431,10 @@ class AppStore extends ChangeNotifier {
   /// caller can fall back to the guided confirm dialog.
   Future<List<String>> checkLoginWithEngine(List<String> ids) async {
     if (ids.isEmpty) return const [];
+    final seq = ++_loginCheckSeq;
+    final wipe = _wipeEpoch;
     final result = await fs.checkLoginEngine(pythonPath, ids);
+    if (seq != _loginCheckSeq || wipe != _wipeEpoch) return const [];
     if (result == null) return ids;
     final undecided = <String>[];
     for (final id in ids) {
@@ -396,6 +483,7 @@ class AppStore extends ChangeNotifier {
     }
     drafts.clear();
     draftEpoch++;
+    _draftVersion++;
     loading = false;
     notifyListeners();
   }
@@ -411,6 +499,9 @@ class AppStore extends ChangeNotifier {
     selectedEpisodeId = id;
     drafts.clear();
     draftEpoch++;
+    _draftVersion++;
+    _fillPollEpoch++;
+    fillRunning = false;
     progress = null;
     notifyListeners();
   }
@@ -467,12 +558,14 @@ class AppStore extends ChangeNotifier {
 
   void setDraftValue(String platformId, String key, dynamic value) {
     draftFor(platformId)[key] = value;
+    _draftVersion++;
     notifyListeners();
   }
 
   void discardDraft(String platformId) {
     drafts.remove(platformId);
     draftEpoch++;
+    _draftVersion++;
     notifyListeners();
   }
 
@@ -482,9 +575,40 @@ class AppStore extends ChangeNotifier {
     final note = await fs.saveOverride(ep, platformId, draft);
     drafts.remove(platformId);
     draftEpoch++;
+    _draftVersion++;
     notifyListeners();
     return note;
   }
+
+  List<PlatformResult> _failStuckCards(
+    List<PlatformResult> cards,
+    String reason,
+  ) {
+    return [
+      for (final r in cards)
+        if (r.statusKey == 'Running')
+          PlatformResult(
+            r.platform,
+            r.steps.isNotEmpty
+                ? r.steps
+                : [
+                    StepResult(
+                      const StepDef('engine', 'statusFailed', kind: 'env'),
+                      'fail',
+                      reason,
+                    ),
+                  ],
+            opened: false,
+            engineStatusKey: 'Failed',
+            viaEngine: r.viaEngine,
+            challenge: r.challenge,
+          )
+        else
+          r,
+    ];
+  }
+
+  bool _fillStarting = false;
 
   // ---- fill ----
   /// Real fill: when the Python engine path is configured (desktop + real
@@ -493,130 +617,149 @@ class AppStore extends ChangeNotifier {
   /// upload pages + copy-text when Python/Playwright is unavailable or on
   /// example data. Publish is never clicked.
   Future<List<PlatformResult>> runFill({VoidCallback? onStarted}) async {
-    final ep = episode!;
-    final meta = effectiveMeta();
-    final targets = platforms.where((p) => included.contains(p.id)).toList();
-    // Diagnostics keeps history across runs; normal mode starts fresh.
-    if (diagnosticsMode) {
-      addLog(
-        'fill episode=${ep.id} parallel=$parallel '
-        'platforms=${targets.map((p) => p.id).join(',')}',
-      );
-    } else {
-      log.clear();
-    }
-    activeEngineRunId = null;
-    fillRunning = false;
-    fillUsedEngine = false;
-    activeEffectiveEngine = '';
-    activeFallbackReason = '';
-
-    final canUseEngine =
-        fs.isDesktop &&
-        pythonPath.trim().isNotEmpty &&
-        rootPath.trim().isNotEmpty &&
-        !ep.path.startsWith('示例数据') &&
-        targets.isNotEmpty;
-    if (canUseEngine) {
-      final start = await fs.startEngineFill(
-        engineDir: pythonPath.trim(),
-        rootPath: rootPath,
-        episodeId: ep.id,
-        platformIds: [for (final p in targets) p.id],
-        parallel: parallel,
-        debug: debugLog,
-        lang: engineLanguageCode(localeCode),
-        meta: meta,
-        browser: browserSettings.toFillOverrideJson(),
-      );
-      if (start != null && start.ok) {
-        activeEngineRunId = start.runId;
-        fillRunning = true;
-        fillUsedEngine = true;
-        progressIsLogin = false;
-        progress = [
-          for (final p in targets)
-            PlatformResult(
-              p,
-              const [],
-              opened: true,
-              engineStatusKey: 'Running',
-              viaEngine: true,
-            ),
-        ];
-        notifyListeners();
-        onStarted?.call();
-        return _pollEngineRun(start.runId, ep);
-      }
-      final reason = (start?.error ?? '').trim().isNotEmpty
-          ? start!.error!.trim()
-          : 'engine unreachable';
-      log.add(s.t('engineFallback', {'reason': reason}));
-      if (diagnosticsMode) {
-        addLog('engine fallback: $reason');
-      }
-    }
-
-    Future<PlatformResult> one(PlatformDef p) async {
-      final derived = derivePlatformResult(p.id, ep, meta, loc: s);
-      if (derived.criticalFail) return derived;
-      final opened = await fs.openUrl(p.uploadUrl);
-      return derived.withOpened(opened);
-    }
-
-    final List<PlatformResult> results;
-    if (parallel) {
-      results = await Future.wait(targets.map(one));
-    } else {
-      results = [for (final p in targets) await one(p)];
-    }
-    for (final derived in results) {
-      final p = derived.platform;
-      if (derived.criticalFail) {
-        log.add(s.t('log.notOpened', {'name': s.platformName(p.id)}));
-      } else {
-        log.add(
-          s.t(derived.opened == true ? 'log.opened' : 'log.openFailed', {
-            'name': s.platformName(p.id),
-          }),
-        );
-      }
+    if (fillRunning || _fillStarting) return progress ?? const [];
+    final ep = episode;
+    if (ep == null) return const [];
+    _fillStarting = true;
+    final startEpoch = _fillPollEpoch;
+    final startWipe = _wipeEpoch;
+    final startSelectedId = selectedEpisodeId;
+    final startEpId = ep.id;
+    bool aborted() =>
+        startEpoch != _fillPollEpoch ||
+        startWipe != _wipeEpoch ||
+        selectedEpisodeId != startSelectedId ||
+        episode?.id != startEpId;
+    try {
+      final meta = effectiveMeta();
+      final targets = platforms.where((p) => included.contains(p.id)).toList();
+      // Diagnostics keeps history across runs; normal mode starts fresh.
       if (diagnosticsMode) {
         addLog(
-          '[${p.id}] url=${p.uploadUrl} opened=${derived.opened} '
-          'criticalFail=${derived.criticalFail}',
+          'fill episode=${ep.id} parallel=$parallel '
+          'platforms=${targets.map((p) => p.id).join(',')}',
         );
+      } else {
+        log.clear();
       }
-      for (final st in derived.steps) {
-        final mark = switch (st.status) {
-          'done' => '✓',
-          'skip' => '–',
-          _ => '✗',
-        };
-        log.add(
-          '[${s.platformName(p.id)}] $mark '
-          '${s.t(st.step.labelKey, st.step.labelParams)}'
-          '${st.note.isEmpty ? '' : ' · ${st.note}'}',
+      activeEngineRunId = null;
+      fillRunning = false;
+      fillUsedEngine = false;
+      activeEffectiveEngine = '';
+      activeFallbackReason = '';
+
+      final canUseEngine =
+          fs.isDesktop &&
+          pythonPath.trim().isNotEmpty &&
+          rootPath.trim().isNotEmpty &&
+          !ep.path.startsWith('示例数据') &&
+          targets.isNotEmpty;
+      if (canUseEngine) {
+        final start = await fs.startEngineFill(
+          engineDir: pythonPath.trim(),
+          rootPath: rootPath,
+          episodeId: ep.id,
+          platformIds: [for (final p in targets) p.id],
+          parallel: parallel,
+          debug: debugLog,
+          lang: engineLanguageCode(localeCode),
+          meta: meta,
+          browser: browserSettings.toFillOverrideJson(),
         );
+        if (aborted()) return const [];
+        if (start != null && start.ok) {
+          activeEngineRunId = start.runId;
+          fillRunning = true;
+          fillUsedEngine = true;
+          progressIsLogin = false;
+          progress = [
+            for (final p in targets)
+              PlatformResult(
+                p,
+                const [],
+                opened: true,
+                engineStatusKey: 'Running',
+                viaEngine: true,
+              ),
+          ];
+          notifyListeners();
+          onStarted?.call();
+          _fillStarting = false;
+          return await _pollEngineRun(start.runId, ep);
+        }
+        final reason = (start?.error ?? '').trim().isNotEmpty
+            ? start!.error!.trim()
+            : 'engine unreachable';
+        log.add(s.t('engineFallback', {'reason': reason}));
+        if (diagnosticsMode) {
+          addLog('engine fallback: $reason');
+        }
       }
+
+      Future<PlatformResult> one(PlatformDef p) async {
+        final derived = derivePlatformResult(p.id, ep, meta, loc: s);
+        if (derived.criticalFail) return derived;
+        final opened = await fs.openUrl(p.uploadUrl);
+        return derived.withOpened(opened);
+      }
+
+      final List<PlatformResult> results;
+      if (parallel) {
+        results = await Future.wait(targets.map(one));
+      } else {
+        results = [for (final p in targets) await one(p)];
+      }
+      if (aborted()) return const [];
+      for (final derived in results) {
+        final p = derived.platform;
+        if (derived.criticalFail) {
+          log.add(s.t('log.notOpened', {'name': s.platformName(p.id)}));
+        } else {
+          log.add(
+            s.t(derived.opened == true ? 'log.opened' : 'log.openFailed', {
+              'name': s.platformName(p.id),
+            }),
+          );
+        }
+        if (diagnosticsMode) {
+          addLog(
+            '[${p.id}] url=${p.uploadUrl} opened=${derived.opened} '
+            'criticalFail=${derived.criticalFail}',
+          );
+        }
+        for (final st in derived.steps) {
+          final mark = switch (st.status) {
+            'done' => '✓',
+            'skip' => '–',
+            _ => '✗',
+          };
+          log.add(
+            '[${s.platformName(p.id)}] $mark '
+            '${s.t(st.step.labelKey, st.step.labelParams)}'
+            '${st.note.isEmpty ? '' : ' · ${st.note}'}',
+          );
+        }
+      }
+      progress = results;
+      progressIsLogin = false;
+      _addHistory(
+        HistoryEntry(
+          DateTime.now(),
+          'fill',
+          ep.displayTitle,
+          results
+              .map(
+                (r) =>
+                    '${s.platformName(r.platform.id)}: ${s.t('status${r.statusKey}')}',
+              )
+              .join(s.t('joiner')),
+        ),
+      );
+      notifyListeners();
+      return results;
+    } finally {
+      _fillStarting = false;
     }
-    progress = results;
-    progressIsLogin = false;
-    _addHistory(
-      HistoryEntry(
-        DateTime.now(),
-        'fill',
-        ep.displayTitle,
-        results
-            .map(
-              (r) =>
-                  '${s.platformName(r.platform.id)}: ${s.t('status${r.statusKey}')}',
-            )
-            .join(s.t('joiner')),
-      ),
-    );
-    notifyListeners();
-    return results;
   }
 
   Future<List<PlatformResult>> _pollEngineRun(
@@ -626,6 +769,7 @@ class AppStore extends ChangeNotifier {
   }) async {
     final epoch = ++_fillPollEpoch;
     final preRunLog = List<String>.from(log);
+    var consecutiveNulls = 0;
     for (var i = 0; i < 3000; i++) {
       if (progress == null || epoch != _fillPollEpoch) {
         return progress ?? const [];
@@ -634,47 +778,75 @@ class AppStore extends ChangeNotifier {
       if (progress == null || epoch != _fillPollEpoch) {
         return progress ?? const [];
       }
-      if (snap != null) {
-        log
-          ..clear()
-          ..addAll(preRunLog)
-          ..addAll(snap.log);
-        if (log.length > 300) {
-          log.removeRange(0, log.length - 300);
-        }
-        if (snap.effectiveEngine.isNotEmpty) {
-          activeEffectiveEngine = snap.effectiveEngine;
-          activeFallbackReason = snap.fallbackReason;
-        }
-        if (snap.platforms.isNotEmpty) {
-          progress = snap.platforms;
-        }
-        if (!snap.isRunning) {
+      if (snap == null) {
+        consecutiveNulls++;
+        if (consecutiveNulls >= 5) {
           fillRunning = false;
-          final finalResults = progress ?? snap.platforms;
-          if (recordHistory && finalResults.isNotEmpty) {
-            _addHistory(
-              HistoryEntry(
-                DateTime.now(),
-                'fill',
-                ep.displayTitle,
-                finalResults
-                    .map(
-                      (r) =>
-                          '${s.platformName(r.platform.id)}: ${s.t('status${r.statusKey}')}',
-                    )
-                    .join(s.t('joiner')),
-              ),
-            );
+          const reason = 'engine_disconnected';
+          log.add('Engine sidecar disconnected while polling fill status.');
+          if (progress != null) {
+            progress = _failStuckCards(progress!, reason);
           }
           notifyListeners();
-          return finalResults;
+          return progress ?? const [];
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        continue;
+      }
+      consecutiveNulls = 0;
+      log
+        ..clear()
+        ..addAll(preRunLog)
+        ..addAll(snap.log);
+      if (log.length > 300) {
+        log.removeRange(0, log.length - 300);
+      }
+      if (snap.effectiveEngine.isNotEmpty) {
+        activeEffectiveEngine = snap.effectiveEngine;
+        activeFallbackReason = snap.fallbackReason;
+      }
+      if (snap.platforms.isNotEmpty) {
+        progress = snap.platforms;
+      }
+      if (!snap.isRunning) {
+        fillRunning = false;
+        if (snap.isError) {
+          final errMsg = (snap.error ?? '').trim().isNotEmpty
+              ? snap.error!.trim()
+              : 'engine_error';
+          if (log.isEmpty || !log.last.contains(errMsg)) {
+            log.add(errMsg);
+          }
+          if (progress != null) {
+            progress = _failStuckCards(progress!, errMsg);
+          }
+        }
+        final finalResults = progress ?? snap.platforms;
+        if (recordHistory && finalResults.isNotEmpty) {
+          _addHistory(
+            HistoryEntry(
+              DateTime.now(),
+              'fill',
+              ep.displayTitle,
+              finalResults
+                  .map(
+                    (r) =>
+                        '${s.platformName(r.platform.id)}: ${s.t('status${r.statusKey}')}',
+                  )
+                  .join(s.t('joiner')),
+            ),
+          );
         }
         notifyListeners();
+        return finalResults;
       }
+      notifyListeners();
       await Future<void>.delayed(const Duration(milliseconds: 600));
     }
     fillRunning = false;
+    if (progress != null) {
+      progress = _failStuckCards(progress!, 'timeout');
+    }
     notifyListeners();
     return progress ?? const [];
   }
@@ -690,25 +862,39 @@ class AppStore extends ChangeNotifier {
       engineLanguageCode(localeCode),
     );
     if (!ok) return false;
-    fillRunning = true;
+    // If the user closed the progress sheet or switched runs while the retry
+    // POST was in flight, do not leave fillRunning stuck true.
     final cur = progress;
-    if (cur != null) {
-      progress = [
-        for (final r in cur)
-          if (r.platform.id == platformId)
-            PlatformResult(
-              r.platform,
-              const [],
-              opened: true,
-              engineStatusKey: 'Running',
-              viaEngine: true,
-            )
-          else
-            r,
-      ];
+    if (activeEngineRunId != runId || cur == null) {
+      fillRunning = false;
+      notifyListeners();
+      return false;
     }
+    fillRunning = true;
+    progress = [
+      for (final r in cur)
+        if (r.platform.id == platformId)
+          PlatformResult(
+            r.platform,
+            const [],
+            opened: true,
+            engineStatusKey: 'Running',
+            viaEngine: true,
+          )
+        else
+          r,
+    ];
     notifyListeners();
-    unawaited(_pollEngineRun(runId, ep, recordHistory: false));
+    unawaited(
+      _pollEngineRun(runId, ep, recordHistory: false).catchError((_) {
+        fillRunning = false;
+        if (progress != null) {
+          progress = _failStuckCards(progress!, 'engine_disconnected');
+        }
+        notifyListeners();
+        return progress ?? const <PlatformResult>[];
+      }),
+    );
     return true;
   }
 
@@ -791,18 +977,21 @@ class AppStore extends ChangeNotifier {
   void setLocale(String code) {
     localeCode = S.of(code).code;
     _persist('locale', localeCode);
+    _notifyAppShell();
     notifyListeners();
   }
 
   void setTheme(ThemeChoice c) {
     themeChoice = c;
     _persist('theme', c.name);
+    _notifyAppShell();
     notifyListeners();
   }
 
-  void setGlass(double v) {
+  void setGlass(double v, {bool persist = true}) {
     glassTransparency = v;
-    _persist('glass', '$v');
+    if (persist) _persist('glass', '$v');
+    _notifyAppShell();
     notifyListeners();
   }
 
@@ -820,6 +1009,8 @@ class AppStore extends ChangeNotifier {
 
   // ---- browser engine & anti-fingerprint settings (C1 / C7 / C8) ----
   Future<BrowserStatusSnapshot?> refreshBrowserStatus() async {
+    final seq = ++_browserStatusSeq;
+    final wipe = _wipeEpoch;
     final dir = pythonPath.trim();
     if (!fs.isDesktop || dir.isEmpty) {
       browserStatus = null;
@@ -831,6 +1022,7 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     try {
       final snap = await fs.fetchBrowserStatus(dir, rootPath: rootPath);
+      if (seq != _browserStatusSeq || wipe != _wipeEpoch) return null;
       browserStatus = snap;
       if (snap != null && snap.effectiveEngine.isNotEmpty) {
         activeEffectiveEngine = snap.effectiveEngine;
@@ -838,8 +1030,10 @@ class AppStore extends ChangeNotifier {
       }
       return snap;
     } finally {
-      browserStatusLoading = false;
-      notifyListeners();
+      if (seq == _browserStatusSeq && wipe == _wipeEpoch) {
+        browserStatusLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -847,9 +1041,11 @@ class AppStore extends ChangeNotifier {
     bool includeAutoResume = false,
     bool acceptRisk = false,
   }) async {
+    final seq = ++_browserSyncSeq;
+    final wipe = _wipeEpoch;
     final dir = pythonPath.trim();
     if (!fs.isDesktop || dir.isEmpty) return null;
-    if (!isLoopbackCdpUrl(cdpUrl)) {
+    if (browserEngine == 'cdp' && !isLoopbackCdpUrl(cdpUrl)) {
       return const BrowserSaveResult(ok: false, error: 'cdp_not_loopback');
     }
     final res = await fs.saveBrowserSettings(
@@ -859,6 +1055,7 @@ class AppStore extends ChangeNotifier {
       acceptRisk: acceptRisk,
       rootPath: rootPath,
     );
+    if (seq != _browserSyncSeq || wipe != _wipeEpoch) return null;
     if (res != null && res.ok && res.status != null) {
       browserStatus = res.status;
       if (res.status!.effectiveEngine.isNotEmpty) {
@@ -898,6 +1095,7 @@ class AppStore extends ChangeNotifier {
     final trimmed = v.trim();
     cdpUrl = trimmed;
     if (!isLoopbackCdpUrl(trimmed)) {
+      _browserSyncSeq++;
       notifyListeners();
       return const BrowserSaveResult(ok: false, error: 'cdp_not_loopback');
     }
@@ -914,6 +1112,7 @@ class AppStore extends ChangeNotifier {
     if (v && !acceptRisk) {
       return const BrowserSaveResult(ok: false, error: 'risk_not_accepted');
     }
+    final wipe = _wipeEpoch;
     final prev = autoResume;
     autoResume = v;
     notifyListeners();
@@ -921,6 +1120,7 @@ class AppStore extends ChangeNotifier {
       includeAutoResume: true,
       acceptRisk: v && acceptRisk,
     );
+    if (wipe != _wipeEpoch) return null;
     if (res != null && !res.ok) {
       autoResume = prev;
       notifyListeners();
@@ -961,28 +1161,39 @@ class AppStore extends ChangeNotifier {
         notifyListeners();
         return false;
       }
+      var consecutiveNulls = 0;
       for (var i = 0; i < 1500; i++) {
         if (epoch != _installPollEpoch) return false;
         final snap = await fs.pollEngineRun(start.runId);
         if (epoch != _installPollEpoch) return false;
-        if (snap != null) {
-          browserInstallLog
-            ..clear()
-            ..addAll(snap.log);
-          if (browserInstallLog.length > 300) {
-            browserInstallLog.removeRange(0, browserInstallLog.length - 300);
-          }
-          if (!snap.isRunning) {
+        if (snap == null) {
+          consecutiveNulls++;
+          if (consecutiveNulls >= 5) {
             browserInstalling = false;
-            if (snap.isError) {
-              browserInstallError = snap.error ?? 'install_failed';
-            }
+            browserInstallError = 'engine_disconnected';
             notifyListeners();
-            await refreshBrowserStatus();
-            return !snap.isError;
+            return false;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          continue;
+        }
+        consecutiveNulls = 0;
+        browserInstallLog
+          ..clear()
+          ..addAll(snap.log);
+        if (browserInstallLog.length > 300) {
+          browserInstallLog.removeRange(0, browserInstallLog.length - 300);
+        }
+        if (!snap.isRunning) {
+          browserInstalling = false;
+          if (snap.isError) {
+            browserInstallError = snap.error ?? 'install_failed';
           }
           notifyListeners();
+          await refreshBrowserStatus();
+          return !snap.isError;
         }
+        notifyListeners();
         await Future<void>.delayed(const Duration(milliseconds: 600));
       }
       browserInstalling = false;
@@ -1016,6 +1227,7 @@ class AppStore extends ChangeNotifier {
     _persist('devMode', '$v');
     _applyMotionScale();
     if (diagnosticsMode) addLog('developer mode ${v ? 'on' : 'off'}');
+    _notifyAppShell();
     notifyListeners();
   }
 
@@ -1023,24 +1235,28 @@ class AppStore extends ChangeNotifier {
     slowMotion = v;
     _persist('slowMotion', '$v');
     _applyMotionScale();
+    _notifyAppShell();
     notifyListeners();
   }
 
-  void setGlassBlurScale(double v) {
+  void setGlassBlurScale(double v, {bool persist = true}) {
     glassBlurScale = v;
-    _persist('glassBlur', '$v');
+    if (persist) _persist('glassBlur', '$v');
+    _notifyAppShell();
     notifyListeners();
   }
 
-  void setGlassSaturation(double v) {
+  void setGlassSaturation(double v, {bool persist = true}) {
     glassSaturation = v;
-    _persist('glassSaturation', '$v');
+    if (persist) _persist('glassSaturation', '$v');
+    _notifyAppShell();
     notifyListeners();
   }
 
-  void setGlassDevTransparency(double v) {
+  void setGlassDevTransparency(double v, {bool persist = true}) {
     glassDevTransparency = v;
-    _persist('glassDevTransparency', '$v');
+    if (persist) _persist('glassDevTransparency', '$v');
+    _notifyAppShell();
     notifyListeners();
   }
 
@@ -1051,6 +1267,7 @@ class AppStore extends ChangeNotifier {
     _persist('glassBlur', '1');
     _persist('glassSaturation', '1.25');
     _persist('glassDevTransparency', '1');
+    _notifyAppShell();
     notifyListeners();
   }
 
@@ -1071,6 +1288,10 @@ class AppStore extends ChangeNotifier {
     loginRecords.clear();
     drafts.clear();
     draftEpoch++;
+    _draftVersion++;
+    _fillPollEpoch++;
+    _loginCheckSeq++;
+    fillRunning = false;
     progress = null;
     log.clear();
     await _clearPersisted('history');
@@ -1101,8 +1322,12 @@ class AppStore extends ChangeNotifier {
     );
     log.clear();
     if (!keepUserData) {
+      _wipeEpoch++;
       _fillPollEpoch++;
       _installPollEpoch++;
+      _browserStatusSeq++;
+      _browserSyncSeq++;
+      _loginCheckSeq++;
       activeEngineRunId = null;
       fillRunning = false;
       fillUsedEngine = false;
@@ -1118,6 +1343,7 @@ class AppStore extends ChangeNotifier {
       loginRecords.clear();
       drafts.clear();
       draftEpoch++;
+      _draftVersion++;
       progress = null;
       episodes = [];
       selectedEpisodeId = null;
@@ -1150,6 +1376,7 @@ class AppStore extends ChangeNotifier {
       onboardingDone = false;
       needsOnboarding = true;
       // Locale stays for this session only; it is not persisted.
+      _notifyAppShell();
     }
     notifyListeners();
     return result;
@@ -1191,6 +1418,7 @@ class AppStore extends ChangeNotifier {
     await fs.writePublishJson(ep, rawText);
     drafts.clear();
     draftEpoch++;
+    _draftVersion++;
     if (diagnosticsMode) addLog('publish.json saved episode=${ep.id}');
     notifyListeners();
   }
@@ -1215,27 +1443,35 @@ class AppStore extends ChangeNotifier {
     String path, {
     required bool migrate,
   }) async {
-    final next = normalizeWorkspacePath(path, isWindows: fs.isWindows);
-    final prev = normalizeWorkspacePath(rootPath, isWindows: fs.isWindows);
-    MigrationResult? result;
-    if (migrate &&
-        fs.isDesktop &&
-        prev.isNotEmpty &&
-        next.isNotEmpty &&
-        next != prev) {
-      result = await fs.migrateWorkspace(prev, next);
-      if (diagnosticsMode) {
-        addLog(
-          'workspace migrate $prev -> $next '
-          'episodes=${result.copiedEpisodes} '
-          'files=${result.copiedFiles} '
-          'skipped=${result.skipped.length} '
-          'failures=${result.failures.length}',
-        );
+    if (workspaceSwitching) return null;
+    workspaceSwitching = true;
+    notifyListeners();
+    try {
+      final next = normalizeWorkspacePath(path, isWindows: fs.isWindows);
+      final prev = normalizeWorkspacePath(rootPath, isWindows: fs.isWindows);
+      MigrationResult? result;
+      if (migrate &&
+          fs.isDesktop &&
+          prev.isNotEmpty &&
+          next.isNotEmpty &&
+          next != prev) {
+        result = await fs.migrateWorkspace(prev, next);
+        if (diagnosticsMode) {
+          addLog(
+            'workspace migrate $prev -> $next '
+            'episodes=${result.copiedEpisodes} '
+            'files=${result.copiedFiles} '
+            'skipped=${result.skipped.length} '
+            'failures=${result.failures.length}',
+          );
+        }
       }
+      await setRoot(next);
+      return result;
+    } finally {
+      workspaceSwitching = false;
+      notifyListeners();
     }
-    await setRoot(next);
-    return result;
   }
 }
 

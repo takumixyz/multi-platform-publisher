@@ -3,14 +3,18 @@ chcp 65001 >nul
 title 多平台发布助手
 cd /d "%~dp0"
 
-rem Prefer the py launcher (bundled with the python.org installer), then python
+rem Find a real Python >= 3.10 (skipping the Microsoft Store AppExecutionAlias stub)
 set "PY="
-where py >nul 2>nul && set "PY=py -3"
+py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=py -3"
 if not defined PY (
-  where python >nul 2>nul && set "PY=python"
+  python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=python"
 )
 if not defined PY (
-  echo [错误] 没找到 Python。请先到 https://www.python.org/downloads/ 安装 Python 3.10 或更新版本，
+  python3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=python3"
+)
+if not defined PY (
+  echo [错误] 没找到 Python 3.10 或更新版本（已跳过微软商店空占位符）。
+  echo        请先到 https://www.python.org/downloads/ 安装 Python 3.11+，
   echo        安装时记得勾选 "Add python.exe to PATH"，然后重新双击本文件。
   pause
   exit /b 1

@@ -1,12 +1,12 @@
 {
-    "name": "Multi-Platform Publisher",
-    "short_name": "Multi-Platform Publisher",
+    "name": "Fama — Multi-Platform Publisher",
+    "short_name": "Fama",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#1C1C1E",
+    "theme_color": "#007AFF",
+    "description": "Fama — Multi-platform video publishing workbench.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

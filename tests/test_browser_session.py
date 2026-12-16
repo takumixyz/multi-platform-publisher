@@ -431,15 +431,16 @@ class ProfileLockTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"^profile_locked:"):
             bs.check_profile_lock(self.dir, "camoucat")
 
-        # Empty 0-byte unlocked parent.lock on Windows is Firefox's clean-exit
+        # Empty 0-byte unlocked parent.lock is Firefox's clean-exit
         # artifact and must NOT false-positive, while an active OS lock MUST raise.
         parent_lock.write_text("", encoding="utf-8")
-        if sys.platform.startswith("win"):
-            bs.check_profile_lock(self.dir, "camoucat")
-            with mock.patch.object(bs, "_is_windows_file_locked", return_value=True):
-                with self.assertRaisesRegex(RuntimeError, r"^profile_locked:"):
-                    bs.check_profile_lock(self.dir, "camoucat")
-        else:
+        bs.check_profile_lock(self.dir, "camoucat")
+        lock_probe = (
+            "_is_windows_file_locked"
+            if sys.platform.startswith("win")
+            else "_is_posix_file_locked"
+        )
+        with mock.patch.object(bs, lock_probe, return_value=True):
             with self.assertRaisesRegex(RuntimeError, r"^profile_locked:"):
                 bs.check_profile_lock(self.dir, "camoucat")
         parent_lock.unlink()

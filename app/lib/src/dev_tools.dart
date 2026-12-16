@@ -285,11 +285,9 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
       ),
       child: SelectableText(
         text,
-        style: const TextStyle(
-          fontSize: 11,
+        style: context.mac.mono.copyWith(
           height: 1.55,
-          fontFamily: 'monospace',
-          color: Color(0xFFE8E8ED),
+          color: const Color(0xFFE8E8ED),
         ),
       ),
     );
@@ -629,7 +627,8 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
                     store.glassBlurScale,
                     0,
                     2.5,
-                    store.setGlassBlurScale,
+                    (v) => store.setGlassBlurScale(v, persist: false),
+                    (v) => store.setGlassBlurScale(v),
                   ),
                   _glassSlider(
                     context,
@@ -638,7 +637,8 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
                     store.glassSaturation,
                     0,
                     2,
-                    store.setGlassSaturation,
+                    (v) => store.setGlassSaturation(v, persist: false),
+                    (v) => store.setGlassSaturation(v),
                   ),
                   _glassSlider(
                     context,
@@ -647,7 +647,8 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
                     store.glassDevTransparency,
                     0.1,
                     1.8,
-                    store.setGlassDevTransparency,
+                    (v) => store.setGlassDevTransparency(v, persist: false),
+                    (v) => store.setGlassDevTransparency(v),
                   ),
                   const SizedBox(height: 4),
                   GlassButton(
@@ -714,6 +715,7 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
     double min,
     double max,
     ValueChanged<double> onChanged,
+    ValueChanged<double> onChangeEnd,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -730,6 +732,7 @@ class _AdvancedSettingsSectionsState extends State<AdvancedSettingsSections> {
           max: max,
           activeColor: mac.accentC,
           onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
         ),
       ],
     );

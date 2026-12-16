@@ -151,9 +151,10 @@ Future<void> runLoginCheck(
   if (ids.isEmpty) return;
   var pending = ids;
   if (store.pythonPath.trim().isNotEmpty) {
+    final startWipe = store.wipeEpoch;
     showToast(context, store.s.t('login.checking'));
     pending = await store.checkLoginWithEngine(ids);
-    if (!context.mounted) return;
+    if (!context.mounted || store.wipeEpoch != startWipe) return;
     if (pending.isEmpty) {
       final bad = ids
           .where((id) => store.loginStatus(id) != LoginStatus.confirmed)

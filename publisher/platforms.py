@@ -1231,7 +1231,11 @@ def parse_schedule(raw):
     """Parse a schedule string into an aware datetime; None if unparsable."""
     if not raw:
         return None
-    s = str(raw).strip().replace(" ", "T", 1) if "T" not in str(raw) else str(raw).strip()
+    s = str(raw).strip()
+    if "T" not in s and " " in s:
+        s = s.replace(" ", "T", 1)
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
     try:
         dt = datetime.fromisoformat(s)
     except ValueError:

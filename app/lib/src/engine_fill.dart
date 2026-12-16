@@ -283,11 +283,13 @@ EngineRunSnapshot? parseEngineRunJson(String body) {
       if (p == null) continue;
       final sKeyRaw = '${rawCard['status_key'] ?? ''}';
       final mappedStatus = switch (sKeyRaw) {
-        'running' => 'Running',
+        'running' => runStatus == 'error' ? 'Failed' : 'Running',
         'pending' => 'Pending',
         'failed' => 'Failed',
         'needs_human' => 'NeedsHuman',
-        _ => runStatus == 'running' ? 'Running' : 'Pending',
+        _ => runStatus == 'running'
+            ? 'Running'
+            : (runStatus == 'error' ? 'Failed' : 'Pending'),
       };
       ChallengeInfo? challenge;
       final rawChallenge = rawCard['challenge'];

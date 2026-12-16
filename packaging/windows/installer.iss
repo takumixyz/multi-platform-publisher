@@ -1,4 +1,4 @@
-; Inno Setup script for Multi-Platform Publisher (Windows).
+﻿; Inno Setup script for Multi-Platform Publisher (Windows).
 ; Built in CI (.github/workflows/release.yml) with:
 ;   iscc /DAppVersion=<version> packaging\windows\installer.iss
 ; Expects the Flutter release build at
@@ -23,7 +23,7 @@
 ;   the next reboot (RestartReplace) instead of failing the uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.3-rc"
+  #define AppVersion "0.1.3"
 #endif
 
 #define AppName "Multi-Platform Publisher"
@@ -127,6 +127,25 @@ begin
   end;
 end;
 
+function HasDeleteUserDataParam(): Boolean;
+var
+  I: Integer;
+  Arg: String;
+begin
+  Result := ExpandConstant('{param:DELETEUSERDATA|0}') = '1';
+  if Result then
+    Exit;
+  for I := 1 to ParamCount do
+  begin
+    Arg := UpperCase(ParamStr(I));
+    if (Arg = '/DELETEUSERDATA') or (Arg = '/DELETEUSERDATA=1') or (Arg = '/DELETEUSERDATA=TRUE') then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
 function InitializeUninstall(): Boolean;
 var
   Form: TSetupForm;
@@ -136,7 +155,7 @@ var
 begin
   Result := True;
   { Default: keep user data. Only an explicit user action deletes it. }
-  DeleteUserData := ExpandConstant('{param:DELETEUSERDATA|0}') = '1';
+  DeleteUserData := HasDeleteUserDataParam();
   if UninstallSilent then
     Exit;
 
@@ -161,7 +180,7 @@ begin
     CheckBox.Top := ScaleY(128);
     CheckBox.Width := Form.ClientWidth - ScaleX(32);
     CheckBox.Caption := CustomMessage('KeepUserDataCheck');
-    CheckBox.Checked := True;
+    CheckBox.Checked := not DeleteUserData;
 
     OKButton := TNewButton.Create(Form);
     OKButton.Parent := Form;
